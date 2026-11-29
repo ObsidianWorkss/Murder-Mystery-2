@@ -56,6 +56,22 @@ local known={Character=other,Name="Bystander",Centre=vec(5,0,0),Radius=2,MaxSpee
 check(State.GunPathClear(snapshot({known}),origin,destination,target)==false
     and seenWidth>=1.6 and State.LastGunPathBlock.Part=="Torso",
     "stationary bystander receives a small conservative collision margin")
+local targetBody={Name="Torso",Parent=target,IsDescendantOf=function(_,char) return char==target end}
+local targetEquipment={Name="KnifeHandle",Parent={Parent=target},
+    IsDescendantOf=function(_,char) return char==target end}
+local held={Character=target,Name="SelectedTarget",Centre=vec(5,0,0),Radius=2,MaxSpeed=0,
+    Parts={{Part=targetBody,Frame=identity,Size=vec(1,1,1),Velocity=vec(0,0,0),Time=10}}}
+check(State.GunPathClear(snapshot({held}),origin,destination,target)==true,
+    "selected target's real body remains hittable")
+table.insert(held.Parts,{Part=targetEquipment,Frame=identity,
+    Size=vec(1,1,1),Velocity=vec(0,0,0),Time=10})
+check(State.GunPathClear(snapshot({held}),origin,destination,target)==false
+    and State.LastGunPathBlock.Part=="KnifeHandle" and State.LastGunPathBlock.Kind=="TargetEquipment",
+    "selected target's equipped weapon blocks a shot through it")
+held.Parts[2].Velocity=vec(16,0,0)
+check(State.GunPathClear(snapshot({held}),origin,destination,target)==false
+    and State.LastGunPathBlock.Kind=="TargetEquipment",
+    "moving target equipment remains part of the swept-ray obstruction check")
 now=10.3
 check(State.GunPathClear(snapshot({known}),origin,destination,target)==false,
     "stale bystander snapshot blocks rather than firing blind")

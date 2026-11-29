@@ -17903,7 +17903,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.71"
+State.Version = "1.0.0-rc.72"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -23008,6 +23008,7 @@ local installGunPathGuard=function(C)
         return snapshot
     end
     function State.GunPathClear(snapshot,origin,point,targetCharacter)
+        State.LastGunPathBlock=nil
         if not snapshot then return true end
         local now=clock()
         local age=now-snapshot.Time
@@ -23016,22 +23017,27 @@ local installGunPathGuard=function(C)
         local lengthSquared=delta:Dot(delta)
         if lengthSquared<.000001 then return false end
         for _,group in ipairs(snapshot.Groups) do
-            if group.Character~=targetCharacter then
+            -- A target's visible body is intended to be hit, but accessories
+            -- and equipped weapons can intercept the server ray before it
+            -- reaches the body. Check their swept geometry as well.
+            if group.Character then
                 local t=math.clamp((group.Centre-origin):Dot(delta)/lengthSquared,0,1)
                 local distance=group.Centre-(origin+delta*t)
                 local radius=group.Radius+(group.MaxSpeed or 0)*age
                 if distance:Dot(distance)<=radius*radius then
-                    if group.Untracked then
+                    if group.Untracked and group.Character~=targetCharacter then
                         State.LastGunPathBlock={Player=group.Name,Part="Unreplicated body",
                             LookAhead=snapshot.Horizon or snapshot.Times[4],SnapshotAge=age}
                         return false
                     end
                     for _,entry in ipairs(group.Parts) do
-                        if entry.Part:IsDescendantOf(group.Character) then
+                        if (group.Character~=targetCharacter or entry.Part.Parent~=targetCharacter)
+                            and entry.Part:IsDescendantOf(group.Character) then
                             local elapsed=math.max(0,now-(entry.Time or snapshot.Time))
                             local horizon=snapshot.Horizon or snapshot.Times[4]
                             if sweptIntersects(origin,point,entry,elapsed,horizon) then
                                 State.LastGunPathBlock={Player=group.Name,Part=entry.Part.Name,
+                                    Kind=group.Character==targetCharacter and "TargetEquipment" or "OtherAvatar",
                                     LookAhead=horizon,SnapshotAge=elapsed,Continuous=true}
                                 return false
                             end
@@ -23173,7 +23179,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         return skip("Shot skipped: firing path became blocked")
     end
     if not manual and State.GunPathClear and not State.GunPathClear(snapshot,origin,targetFrame.Position,targetCharacter) then
-        return skip("Shot skipped: another player may cross the firing path")
+        local blocker=State.LastGunPathBlock
+        return skip(blocker and blocker.Kind=="TargetEquipment"
+            and "Shot skipped: target equipment may obstruct the body"
+            or "Shot skipped: another player may cross the firing path")
     end
     if State.ExcludedPlayerInShotPath(origin,targetFrame.Position) then
         return skip("Shot skipped: excluded player in firing path")
@@ -29141,14 +29150,41 @@ local installTriggerbot=function(C)
         local camera=world.CurrentCamera
         local char=player.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
+        -- A moving target can emerge from cover even while the camera and
+        -- shooter are stationary. Record its root without resampling bodies.
+        local targets={}
+        if C.Players and C.IsTarget and State.Config.Triggerbot then
+            for _,other in ipairs(C.Players:GetPlayers()) do
+                local enemyRoot=other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+                if other~=player and enemyRoot and C.Alive(other)
+                    and not State.IsPlayerExcluded(other) and C.IsTarget("Gun",other) then
+                    table.insert(targets,{Player=other,Root=enemyRoot,Position=enemyRoot.Position,
+                        Velocity=enemyRoot.AssemblyLinearVelocity})
+                end
+            end
+        end
         return {Item=item,At=now,Until=now+rejectInterval,Camera=camera,Frame=camera and camera.CFrame,
-            OwnRoot=root,OwnPosition=root and root.Position,OwnVelocity=root and root.AssemblyLinearVelocity}
+            OwnRoot=root,OwnPosition=root and root.Position,OwnVelocity=root and root.AssemblyLinearVelocity,
+            Targets=targets}
+    end
+    local function opponentMovementChanged(rejection)
+        for _,target in ipairs(rejection.Targets or {}) do
+            if target.Player.Character~=target.Root.Parent then return true end
+            local root=target.Root
+            local velocity=root.AssemblyLinearVelocity
+            if (root.Position-target.Position).Magnitude>.18
+                or (velocity and target.Velocity and (velocity-target.Velocity).Magnitude>4) then
+                return true
+            end
+        end
+        return false
     end
     local function deferred(rejection,item,now)
         if not rejection or rejection.Item~=item or now>=rejection.Until or cameraChanged(rejection) then return false end
         -- A moving shooter can invalidate a rejection sooner, but never turn
         -- high-speed movement into a full body scan on every 240 Hz heartbeat.
-        return not ownMovementChanged(rejection) or now-rejection.At<1/75
+        return (not ownMovementChanged(rejection) and not opponentMovementChanged(rejection))
+            or now-rejection.At<1/75
     end
     local function reset(message)
         if message:sub(1,6)=="Paused" then
@@ -29304,7 +29340,7 @@ local installTriggerbot=function(C)
     end)
 end
 
-installTriggerbot({State=State,Player=player,UIS=UIS,World=workspace,Heartbeat=RunService.Heartbeat,
+installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=workspace,Heartbeat=RunService.Heartbeat,
     Connect=connect,Equipped=equippedWeapon,Alive=alive,Ready=ready,Role=roleFor,
     CanUseWeapon=State.CanUseCombatWeapon,IsTarget=State.IsCombatTarget,
     ClearPath=clearPath,SendGun=sendGun,StabKnife=stabKnife,ReportContact=reportStabContact,

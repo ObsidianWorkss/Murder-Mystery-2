@@ -12,7 +12,7 @@ end
 local function fixture(gun_enabled)
     local f={Now=10,Attempts=0,Contacts=0,Selections=0,Ready=true,Clear=true,Send=true,OnScreen=true}
     function f.Character(x)
-        local c={}; c.HumanoidRootPart={Position=vec(x),Parent=c}; c.Head={Position=vec(x),Parent=c}
+        local c={}; c.HumanoidRootPart={Position=vec(x),Parent=c,AssemblyLinearVelocity=vec(0)}; c.Head={Position=vec(x),Parent=c}
         function c:FindFirstChild(key) return self[key] end
         return c
     end
@@ -28,7 +28,11 @@ local function fixture(gun_enabled)
     function UIS:GetMouseLocation() error("trigger must not depend on cursor position") end
     local heartbeat,callbacks={},{}
     local world={CurrentCamera={}}
-    local C={State=State,Player=own,UIS=UIS,World=world,Heartbeat=heartbeat,Clock=function() return f.Now end,
+    local C={State=State,Player=own,Players={GetPlayers=function() return {own,target} end},
+        IsTarget=function(kind,p)
+            return kind=="Gun" and p.Role=="Murderer" or kind=="Knife" and p.Role~="Murderer"
+        end,
+        UIS=UIS,World=world,Heartbeat=heartbeat,Clock=function() return f.Now end,
         Connect=function(signal,callback) callbacks[signal]=callback end,
         InputBlocked=function() return f.Blocked==true end,Ready=function() return f.Ready end,
         Alive=function(p) return p.Alive end,Role=function(p) return p.Role end,
@@ -134,6 +138,22 @@ do
     f.Step(.014)
     check(f.Attempts==2 and f.Bot.Shots==1,
         "shooter movement retriggers aim even if the camera remains unchanged")
+    f=fixture(); f.State.SetTriggerbot(true); f.Send=false
+    f.World.CurrentCamera={CFrame={Position=vec(0),LookVector=vec(1)}}
+    f.Step(.01); f.Send=true
+    f.Target.Character.HumanoidRootPart.Position=vec(5.25)
+    f.Step(.004)
+    check(f.Attempts==1,"moving opponent does not cause an unlimited scan on every heartbeat")
+    f.Step(.010)
+    check(f.Attempts==2 and f.Bot.Shots==1,
+        "opponent emerging from cover invalidates a cached rejection within 14 ms")
+    f=fixture(); f.State.SetTriggerbot(true); f.Send=false
+    f.World.CurrentCamera={CFrame={Position=vec(0),LookVector=vec(1)}}
+    f.Step(.01); f.Send=true
+    f.Target.Character.HumanoidRootPart.AssemblyLinearVelocity=vec(32)
+    f.Step(.014)
+    check(f.Attempts==2 and f.Bot.Shots==1,
+        "opponent acceleration refreshes a previously rejected target scan")
     f=fixture(); f.State.SetTriggerbot(true); f.Send=false
     f.World.CurrentCamera={CFrame={Position=vec(0),LookVector=vec(1)}}
     local moving=f.Own.Character.HumanoidRootPart

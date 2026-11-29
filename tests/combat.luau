@@ -705,6 +705,15 @@ do
     check(sendGun(record()),"fully sampled conservative gun solution sends")
     check(sendGun(record(),nil,false,true) and seenScreenPolicy==true and State.LastRequest.Mode=="OnScreenAssist",
         "screen-only shot uses the assisted pipeline and records its policy")
+    State.GunPathClear=function()
+        State.LastGunPathBlock={Kind="TargetEquipment"}
+        return false
+    end
+    payloadOrigin=nil
+    check(not sendGun(record(),nil,false,true) and payloadOrigin==nil
+        and State.LastGunSkip.Message=="Shot skipped: target equipment may obstruct the body",
+        "automatic gun skips equipped-weapon interceptions with a specific reason")
+    State.GunPathClear=nil
     coverage=.8; passes=4; payloadOrigin=nil
     check(sendGun(record(),nil,false,true) and payloadOrigin~=nil,
         "automatic on-screen gun fires with four verified timing hypotheses")

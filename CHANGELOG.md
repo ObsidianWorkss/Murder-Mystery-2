@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.72 — 2026-11-29
+
+- Guard shots against the selected target's moving equipment and accessories as well as unrelated avatars. Continue allowing intersections with the selected target's actual body. Report target-equipment obstruction separately from other-player obstruction.
+- Refresh a failed gun scan if an eligible opponent changes position or velocity, even with a stationary shooter and camera. Keep a 13 ms minimum between movement-triggered rechecks, the existing 25 ms cap for an unchanged scene, and normal weapon cooldown restrictions.
+- Regression tests cover target body vs. moving equipment, opponent movement and acceleration, unchanged high-refresh-rate throttling, and equipment-specific skip diagnostics.
+
 ## 1.0.0-rc.71 — 2026-11-29
 
 - Replace the hard 1.5-stud gun muzzle movement cap with a bounded speed-and-time check (maximum 5 studs), still requiring that the attachment follows the player's actual rig; teleport-like movement remains rejected.

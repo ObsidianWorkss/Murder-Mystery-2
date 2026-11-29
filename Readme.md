@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.71-7499ff" alt="Version 1.0.0-rc.71">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.72-7499ff" alt="Version 1.0.0-rc.72">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.71.** Fast strafes and jumps no longer cancel otherwise valid shots merely because the gun muzzle moves over 1.5 studs during a target scan: the movement guard now checks the measured velocity, elapsed time, and the actual rig transform. High-ping gun prediction stays within the 200 ms ray-validation window. The new `MM2Assist.GetGunMissDiagnostics()` reports recent server-ray outcomes, player movement, and observed response delays without treating unmatched replies as misses. Nearby players and blocked shots remain protected. Live hit-rate improvement is not yet measured. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.72.** Moving opponents can immediately invalidate a recent failed target scan after a bounded 13 ms interval, without restoring excessive 240 Hz scanning. The firing-path guard also predicts equipment and accessories carried by the selected target, rather than checking only unrelated players, to avoid shots intercepted by a moving handle. Different skip messages identify equipment obstruction versus another player in the way. Existing movement guards, server-reply diagnostics, visibility checks and gun cooldown remain intact. Actual hit-rate improvement is not yet measured. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
