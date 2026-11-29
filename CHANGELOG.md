@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.74 — 2026-11-29
+
+- Skip full aim selection, roster collision snapshots, and body-ray sweeps when the gun triggerbot has no eligible living opponent. Check the cheap eligibility predicate after the bounded negative-cache gate and retry promptly when a valid opponent appears; preserve the existing reload, menu, role and exclusion checks.
+- Fix clamped high-ping timing hypotheses: shift the entire sample window inside 0–200 ms instead of clamping each sample separately. Five conservative timing checks now represent five distinct arrival times rather than several votes for one identical ray, reducing false confidence near the prediction horizon.
+- Differentiate automatic gun rejection reasons: no eligible opponent, no eligible opponent visible on screen, and visible targets that fail cover/prediction checks. Expose recent scan eligibility and candidate counts through `MM2Assist.LastGunScan`; this changes diagnostics, not the server's authority over hits.
+- Add source-extracted regressions for all rejection classes, early eligibility gating, 25 ms retry, and unique sample times at both ends of the 200 ms window.
+
 ## 1.0.0-rc.73 — 2026-11-29
 
 - Add **Kill Aura → Aura targets** dropdown with **All eligible** (default) and **Selected player only**. Exclusive mode uses **Players → Specific player** and never substitutes another player when the selection disappears, is protected, is eliminated, changes team, or leaves reach.

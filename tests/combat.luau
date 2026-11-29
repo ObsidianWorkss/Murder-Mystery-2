@@ -249,6 +249,13 @@ do
     local latest=0
     State.GunTimingShifts(function(t) latest=math.max(latest,t); return vec(t) end,.15,vec(0))
     check(latest<=.2,"high-ping timing hypotheses remain bounded")
+    local high=State.GunTimingShifts(function(t) return vec(t*100) end,.2,vec(0))
+    check(#high==5 and math.abs(high[5].X-20)<.000001 and high[1].X<high[2].X
+        and high[2].X<high[3].X and high[3].X<high[4].X and high[4].X<high[5].X,
+        "high-ping conservative shots test five distinct arrival times instead of duplicate capped rays")
+    local low=State.GunTimingShifts(function(t) return vec(t*100) end,0,vec(0))
+    check(low[1].X==0 and low[1].X<low[2].X and low[2].X<low[3].X,
+        "near-zero lead times slide forward without duplicating the first arrival ray")
     check(gunPartAimPriority("Gun","UpperTorso",{}) > gunPartAimPriority("Gun","LeftLowerArm",{})
         and gunPartAimPriority("Gun","Torso",{}) > gunPartAimPriority("Gun","LeftUpperLeg",{}),
         "assisted gun shots favor exposed center mass over small limb targets")
@@ -735,6 +742,18 @@ do
     payloadOrigin=nil
     check(not sendGun(record(),nil,false,true) and payloadOrigin==nil,
         "automatic triggerbot still refuses all cursor fallback shots")
+    State.LastGunScan={Eligible=0,OnScreen=0}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: no eligible gun opponent",
+        "gun skip reason distinguishes no eligible opponent from a failed timing check")
+    State.LastGunScan={Eligible=1,OnScreen=0}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: no eligible opponent visible on screen",
+        "gun skip reason distinguishes an offscreen opponent from an inaccurate prediction")
+    State.LastGunScan={Eligible=1,OnScreen=1}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: visible target did not pass cover and timing checks",
+        "visible targets have a distinct covered-or-uncertain rejection reason")
     check(not sendGun(record(),target,true) and payloadOrigin==nil,
         "explicit locked target refuses cursor fallback")
     State.ExcludedPlayerInShotPath=function() return blockedManual end

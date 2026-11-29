@@ -44,6 +44,7 @@ local function fixture(gun_enabled)
             if f.Send then r.LastGun=f.Now else State.LastGunFeedback={Message="No clear on-screen shot"} end
             return f.Send
         end,
+        GunTargetEligible=function() return f.TargetEligible~=false end,
         ScreenKnifeTarget=function()
             f.Selections+=1
             if f.OnScreen and not f.NoTarget then return f.Target,f.Part or f.Target.Character.Head end
@@ -189,6 +190,17 @@ do
     check(f.Bot.BeforePause=="No clear on-screen shot" and f.Bot.LastAimCheck.Message=="No clear on-screen shot","pause preserves last rejection")
     f=fixture(); f.State.SetTriggerbot(true); f.ThrowError=true; f.Step()
     check(not f.State.Config.Triggerbot and f.Bot.Shots==0 and f.Bot.Status:find("injected failure",1,true),"callback failure stops trigger")
+end
+do
+    local f=fixture(); f.State.SetTriggerbot(true)
+    f.TargetEligible=false
+    f.Step(1/60)
+    check(f.Bot.AimChecks==0 and f.Attempts==0
+        and f.Bot.Status=="Waiting for an eligible gun opponent",
+        "trigger skips expensive gun targeting when no eligible opponent is known")
+    f.TargetEligible=true; f.Step(.026)
+    check(f.Attempts==1 and f.Bot.Shots==1,
+        "new eligible opponent is acquired promptly without an unnecessary target scan")
 end
 do
     local f=fixture(); f.EnableKnife(); f.Step(1/60)

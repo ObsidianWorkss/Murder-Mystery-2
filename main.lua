@@ -17904,7 +17904,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.73"
+State.Version = "1.0.0-rc.74"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21722,9 +21722,13 @@ function State.GunTimingShifts(positionAt, lead, position)
     local times = State.Config.ConservativeGun
         and {lead - window, lead - window * 0.5, lead, lead + window * 0.5, lead + window}
         or {lead - window, lead, lead + window}
+    -- Clamp the whole timing window rather than each ray. Otherwise high
+    -- latency turns the last three hypotheses into one identical 200 ms ray,
+    -- incorrectly counting one body intersection as multiple independent hits.
+    local slide=math.max(0,times[#times]-.2)-math.max(0,-times[1])
     local shifts = {}
     for _, t in ipairs(times) do
-        table.insert(shifts, positionAt(math.clamp(t, 0, 0.2)) - position)
+        table.insert(shifts, positionAt(math.clamp(t-slide, 0, 0.2)) - position)
     end
     return shifts
 end
@@ -21990,8 +21994,11 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     local cursor = UIS:GetMouseLocation()
     if camera and touchInput() then cursor = camera.ViewportSize / 2 end
     local candidates = {}
+    local eligible=0
+    local evaluatedBefore=State.Performance.CandidateEvaluations
     for order, other in ipairs(Players:GetPlayers()) do
         if other ~= player and not State.IsPlayerExcluded(other) and alive(other) and (not strict or other == preferred) and State.IsCombatTarget(kind,other) then
+            eligible+=1
             local char = other.Character
             local root = char:FindFirstChild("HumanoidRootPart")
             local lower, body = visibleBodySamples(char, kind, origin, camera, cursor, nil,
@@ -22040,6 +22047,10 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     State.Performance.LastSelectionMs = (os.clock() - started) * 1000
     State.Performance.MaxSelectionMs = math.max(State.Performance.MaxSelectionMs or 0,
         State.Performance.LastSelectionMs)
+    if kind=="Gun" and onScreenOnly then
+        State.LastGunScan={At=os.clock(),Eligible=eligible,OnScreen=#candidates,
+            Evaluated=State.Performance.CandidateEvaluations-evaluatedBefore,Found=best~=nil}
+    end
     return best
 end
 
@@ -23135,7 +23146,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         end
     end
     if not targetFrame or typeof(targetFrame)~="CFrame" or not finite(targetFrame.Position) then
-        return skip(State.Config.ConservativeGun and "Shot skipped: no clear target passes timing checks; reposition and fire again"
+        local scan=onScreenOnly and State.LastGunScan
+        return skip(scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
+            or scan and scan.OnScreen==0 and "Shot skipped: no eligible opponent visible on screen"
+            or State.Config.ConservativeGun and "Shot skipped: visible target did not pass cover and timing checks"
             or "Shot skipped: no clear finite target")
     end
     -- Automatic on-screen shots still require a clear body path, but need not
@@ -29281,6 +29295,13 @@ local installTriggerbot=function(C)
                 bot.SkippedGunChecks+=1
                 return
             end
+            -- Avoid constructing every player's collision snapshot and scoring
+            -- dozens of hit points when no eligible opponent is known.
+            if C.GunTargetEligible and not C.GunTargetEligible() then
+                bot.GunRejection=reject(item,now)
+                reset("Waiting for an eligible gun opponent")
+                return
+            end
             bot.AimChecks+=1
             -- Reuse gun prediction and path validation with an explicit screen-only
             -- policy. Both the visible body point and the lead point must stay on screen.
@@ -29372,6 +29393,13 @@ end
 installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=workspace,Heartbeat=RunService.Heartbeat,
     Connect=connect,Equipped=equippedWeapon,Alive=alive,Ready=ready,Role=roleFor,
     CanUseWeapon=State.CanUseCombatWeapon,IsTarget=State.IsCombatTarget,
+    GunTargetEligible=function()
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=player and not State.IsPlayerExcluded(other) and alive(other)
+                and State.IsCombatTarget("Gun",other) then return true end
+        end
+        return false
+    end,
     ClearPath=clearPath,SendGun=sendGun,StabKnife=stabKnife,ReportContact=reportStabContact,
     ScreenKnifeTarget=function() return State.SelectStabAssistTarget(true,true) end,
     InputBlocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end})
