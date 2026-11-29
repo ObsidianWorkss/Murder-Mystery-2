@@ -108,6 +108,46 @@ do
     lead,source=State.GunPredictionLead({},nil)
     check(math.abs(lead-.036)<1e-8 and source=="PingOnly",
         "missing receive-age data retains the original ping-only fallback")
+    local opponent={ReceiveAge=.05}
+    State.TargetPeerRTT={[opponent]=.2}
+    check(State.RecordGunResponseLatency(.1,now)
+        and math.abs(State.GunResponseEma-.1)<1e-8,
+        "correlated gun shot response initializes its own measured server-reply round-trip estimate")
+    check(State.RecordGunResponseLatency(.5,now+.1)
+        and math.abs(State.GunResponseEma-.11)<1e-8,
+        "one delayed server feedback sample cannot immediately poison the latency estimate")
+    check(not State.RecordGunResponseLatency(-1,now)
+        and not State.RecordGunResponseLatency(0/0,now),
+        "negative and nonfinite shot-response durations cannot affect prediction")
+    local extra,info=State.GunLatencyAdjustments(opponent,.04,now+.1)
+    check(extra>.018 and extra<.03 and info.TargetAge==.05
+        and info.PeerRTT==.2 and info.ServerReplyRTT==State.GunResponseEma,
+        "own ping, observed server reply and valid remote RTT contribute only nonduplicated residual delay")
+    State.GunResponseAt=now
+    lead=State.GunPredictionLead(opponent,{Stationary=false,Distance=25},.04)
+    check(lead>.09 and lead<.11 and State.LastGunLatency.TargetAge==.05,
+        "gun lead reacts to measured per-target age and server latency without exceeding its bound")
+    check(State.GunPredictionLead(opponent,{Stationary=true},.04)==0,
+        "stationary target still receives zero lead despite extra network signals")
+    local latency=State.GetGunLatencyDiagnostics()
+    check(latency.OwnPingMs==40 and latency.OtherPlayerPingAvailable
+        and math.abs(latency.OtherPlayerPingMs-200)<1e-6 and latency.ServerShotResponseMs>100,
+        "diagnostics report known peer ping separately from measured shot-response delay")
+    State.GunResponseAt=now-13
+    State.TargetPeerRTT[opponent]=-1
+    extra,info=State.GunLatencyAdjustments(opponent,.04,now)
+    check(info.ServerReplyRTT==nil and info.PeerRTT==nil and extra<.001,
+        "expired server feedback and -1 remote ping fall back to target receive age")
+    opponent.ReceiveAge=.13
+    extra,info=State.GunLatencyAdjustments(opponent,.04,now+.05)
+    check(info.TargetJitter>0 and info.JitterExtra>0 and extra<=.012,
+        "per-opponent receive-age fluctuation contributes a small bounded jitter correction")
+    State.TargetPeerRTT[opponent]=.6
+    State.GunResponseAt=now+.05
+    lead=State.GunPredictionLead(opponent,{Stationary=false,Distance=50},.22)
+    check(lead<=.2 and lead>.12,
+        "even simultaneous high local ping, opponent lag and server delay cannot exceed the 200 ms ray horizon")
+    State.GunResponseEma=nil;State.GunResponseAt=nil;State.TargetPeerRTT=nil
     local function rigFrame(x)
         local result=frame(x)
         function result:PointToObjectSpace(point) return vec(point.X-self.Position.X) end

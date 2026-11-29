@@ -17734,6 +17734,8 @@ local State = {
         GunReplies = 0, GunTargetHits = 0, GunMisses = 0, GunUnconfirmed = 0,
         SkippedGunShots = 0, SkippedKnifeThrows = 0},
     PendingGun = {}, Motion = {}, ServerBlockers = previousBlockers or setmetatable({}, {__mode = "k"}),
+    TargetReceiveStats = setmetatable({}, {__mode = "k"}),
+    TargetPeerRTT = setmetatable({}, {__mode = "k"}),
     ShotLog = previousShotLog or {},
     Performance = {Selections = 0, CandidateEvaluations = 0, PrunedCandidates = 0, LastSelectionMs = 0,
         MotionSweeps = 0, PreviewCacheHits = 0},
@@ -17904,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.74"
+State.Version = "1.0.0-rc.75"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21469,13 +21471,93 @@ function State.AimObservationDelay(root, ping)
     if age>.25 then return nil, "StaleTarget" end
     return math.clamp(base+math.min(age,.14)*.8,0,.22), "ObservedAge"
 end
+function State.RecordGunResponseLatency(seconds, timestamp)
+    if type(seconds)~="number" or seconds~=seconds or seconds<=0 or seconds>.6 then return false end
+    local previous=State.GunResponseEma
+    if type(previous)=="number" and previous==previous and previous>0 then
+        -- One delayed callback is not evidence of a new persistent network RTT.
+        seconds=math.clamp(seconds,math.max(.001,previous-.05),math.min(.6,previous+.05))
+        State.GunResponseEma=previous*.8+seconds*.2
+    else State.GunResponseEma=seconds end
+    State.GunResponseAt=timestamp or os.clock()
+    return true
+end
+function State.GunLatencyAdjustments(root, ping, sampleTime)
+    local now=sampleTime or os.clock()
+    local ownRTT=ping
+    if ownRTT==nil then ownRTT=State.Config.Ping end
+    if type(ownRTT)~="number" or ownRTT~=ownRTT or ownRTT<0 or ownRTT==math.huge then ownRTT=0 end
+    ownRTT=math.clamp(ownRTT,0,.22)
+    local age,ageJitter
+    if root then
+        local ok,value=pcall(function() return root.ReceiveAge end)
+        if ok and type(value)=="number" and value==value and value>=0 and value<=.25 then
+            age=value
+            State.TargetReceiveStats=State.TargetReceiveStats or setmetatable({}, {__mode="k"})
+            local prev=State.TargetReceiveStats[root]
+            if not prev or now<prev.At or now-prev.At>.75 then
+                prev={At=now,Mean=age,Jitter=0}
+                State.TargetReceiveStats[root]=prev
+            elseif now-prev.At>=.025 then
+                local diff=math.abs(age-prev.Mean)
+                prev.Jitter=prev.Jitter*.8+math.min(diff,.12)*.2
+                prev.Mean=prev.Mean*.8+age*.2
+                prev.At=now
+            end
+            ageJitter=prev.Jitter
+        end
+    end
+    local peerRTT=root and State.TargetPeerRTT and State.TargetPeerRTT[root]
+    if type(peerRTT)~="number" or peerRTT~=peerRTT or peerRTT<=0 or peerRTT>.6 then peerRTT=nil end
+    -- ReceiveAge already includes incoming replication staleness. Only add
+    -- the portion of a valid peer RTT that exceeds that observed age.
+    local peerExtra=peerRTT and age and math.min(.025,math.max(0,peerRTT*.5-age)*.2) or 0
+    local response=State.GunResponseEma
+    local fresh=type(response)=="number" and response==response and response>=0
+        and response<.6 and type(State.GunResponseAt)=="number"
+        and now>=State.GunResponseAt and now-State.GunResponseAt<=12
+    -- Correlated shot-response time includes processing and scheduling as
+    -- well as transport. Do not add its entire value as another network trip.
+    local feedbackExtra=fresh and math.min(.025,math.max(0,response-ownRTT-.02)*.2) or 0
+    local jitterExtra=math.min(.012,(ageJitter or 0)*.15)
+    return peerExtra+feedbackExtra+jitterExtra,{
+        OwnRTT=ownRTT,TargetAge=age,TargetJitter=ageJitter,SampleAt=now,
+        PeerRTT=peerRTT,ServerReplyRTT=fresh and response or nil,
+        PeerExtra=peerExtra,FeedbackExtra=feedbackExtra,JitterExtra=jitterExtra
+    }
+end
+function State.GetGunLatencyDiagnostics()
+    local value=State.LastGunLatency or {}
+    local ms=function(seconds) return type(seconds)=="number" and seconds*1000 or nil end
+    return {
+        OwnPingMs=ms(value.OwnRTT or State.Config.Ping),
+        TargetReceiveAgeMs=ms(value.TargetAge),
+        TargetJitterMs=ms(value.TargetJitter),
+        OtherPlayerPingMs=ms(value.PeerRTT),
+        OtherPlayerPingAvailable=value.PeerRTT~=nil,
+        ServerShotResponseMs=ms(value.ServerReplyRTT),
+        PredictedLeadMs=ms(value.Lead),
+        FeedbackExtraMs=ms(value.FeedbackExtra),
+        PeerExtraMs=ms(value.PeerExtra),
+        JitterExtraMs=ms(value.JitterExtra),
+        LastSampleAt=value.SampleAt
+    }
+end
 function State.GunPredictionLead(root, profile, ping)
     local lead,source=State.AimObservationDelay(root,ping)
     if not lead then return nil,source end
-    if profile and profile.Stationary then return 0,"Stationary" end
+    local extra,details=State.GunLatencyAdjustments(root,ping)
+    if profile and profile.Stationary then
+        details.Lead=0
+        State.LastGunLatency=details
+        return 0,"Stationary"
+    end
+    lead+=extra
     -- The gun arrival sampler caps its hypotheses at .2 s. Do not aim at
     -- .22 s while validating different, older positions capped at .2 s.
     lead=math.min(lead,.2)
+    details.Lead=lead
+    State.LastGunLatency=details
     if lead<=0 or not State.Config.SelfLearningAim then return lead,source end
     local distance=profile and profile.Distance or 25
     local context=(profile and profile.Mode or "Moving").."/"
@@ -21484,7 +21566,9 @@ function State.GunPredictionLead(root, profile, ping)
     if not learner then return lead,source end
     local action=styleRLChoose(learner.Rows,context,{"Balanced","Short","Long"})
     local factor=action=="Short" and 0.92 or action=="Long" and 1.08 or 1
-    return math.clamp(lead*factor,0,0.2),source,action,context
+    local result=math.clamp(lead*factor,0,0.2)
+    details.Lead=result
+    return result,source,action,context
 end
 function State.GunMuzzleFollowsRig(beforeRoot, afterRoot, beforeMuzzle, afterMuzzle, velocity, elapsed)
     -- A fast-moving or turning shooter can move the muzzle during a costly aim
@@ -21863,6 +21947,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                             TargetMode = bodySamples._GunProfile and bodySamples._GunProfile.Mode,
                                             AimLearningAction=kind=="Gun" and aimAction or nil,
                                             AimLearningContext=kind=="Gun" and aimContext or nil,
+                                            Latency=kind=="Gun" and State.LastGunLatency and table.clone(State.LastGunLatency) or nil,
                                             TimingCoverage = kind == "Gun" and timingCoverage or nil,
                                             TimingPassed = kind == "Gun" and timingPassed or nil,
                                             CursorScore = candidate.CursorScore, Offscreen = not candidate.Visible,
@@ -22678,6 +22763,7 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         local responseTime = os.clock() - pending.SentAt
         -- Includes processing, transport and scheduling; cannot identify one-way latency.
         State.LastGunResponseSeconds = responseTime
+        State.RecordGunResponseLatency(responseTime,now)
         State.MeasuredGunDelay = nil
         local targetChar = pending.TargetCharacter or (pending.Target and pending.Target.Character)
         local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
@@ -22718,6 +22804,7 @@ if gunFired and gunFired:IsA("RemoteEvent") then
             TargetTravel=targetRoot and pending.TargetRootAtFire
                 and (targetRoot.Position-pending.TargetRootAtFire).Magnitude or nil,
             TargetVelocity = pending.Velocity, LeadTime = pending.LeadTime, Airborne = pending.Airborne,
+            Latency = pending.Latency,
             AimPart = pending.AimPart, SampleOffset = pending.SampleOffset, VelocitySource = pending.VelocitySource,
             TargetMode = pending.TargetMode,
             ExposureQuality = pending.ExposureQuality, ClearNeighbours = pending.ClearNeighbours,
@@ -22754,6 +22841,11 @@ function State.GetGunMissDiagnostics()
         table.insert(summary.Recent,{Outcome=outcome,ShotId=shot.ShotId,
             ShooterSpeed=shot.ShooterSpeedAtFire,TargetSpeed=shot.TargetSpeedAtFire,
             TargetTravel=shot.TargetTravel,SelectionMs=shot.SelectionMs,
+            OwnPingMs=shot.Latency and shot.Latency.OwnRTT and shot.Latency.OwnRTT*1000,
+            TargetAgeMs=shot.Latency and shot.Latency.TargetAge and shot.Latency.TargetAge*1000,
+            OtherPlayerPingMs=shot.Latency and shot.Latency.PeerRTT and shot.Latency.PeerRTT*1000,
+            ServerReplyEstimateMs=shot.Latency and shot.Latency.ServerReplyRTT
+                and shot.Latency.ServerReplyRTT*1000,
             ResponseMs=shot.ResponseSeconds and shot.ResponseSeconds*1000 or nil})
     end
     summary.MeanResponseMs=summary.Responses>0 and totalResponse/summary.Responses or 0
@@ -23223,6 +23315,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         TargetRootAtFire=targetRoot and targetRoot.Position,SelectionMs=State.Performance.LastSelectionMs,
         BodyPoint=solution and solution.BodyPoint,Velocity=solution and solution.Velocity,
         LeadTime=solution and solution.LeadTime,Airborne=solution and solution.Airborne,
+        Latency=solution and solution.Latency,
         AimPart=solution and solution.AimPart,SampleOffset=solution and solution.SampleOffset,
         AimLearningAction=solution and solution.AimLearningAction,
         AimLearningContext=solution and solution.AimLearningContext,
@@ -25754,7 +25847,22 @@ connect(RunService.Heartbeat, function(dt)
     if pingElapsed >= 3 then
         pingElapsed = 0
         local success, ping = pcall(player.GetNetworkPing, player)
-        if success and type(ping) == "number" then State.Config.Ping = math.clamp(ping, 0, 0.15) end
+        if success and type(ping) == "number" and ping==ping and ping>=0 then
+            State.Config.Ping = math.clamp(ping, 0, .22)
+        end
+        -- On public MM2 clients, other:GetNetworkPing() typically returns -1.
+        -- Only cache valid values; otherwise ReceiveAge remains the target-
+        -- specific signal and must never be mislabeled as the other ping.
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=player then
+                local root=other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+                if root then
+                    local ok,value=pcall(other.GetNetworkPing,other)
+                    State.TargetPeerRTT[root]=ok and type(value)=="number" and value==value
+                        and value>0 and value<=.6 and value or nil
+                end
+            end
+        end
     end
     if elapsed < 0.2 then return end
     elapsed = 0

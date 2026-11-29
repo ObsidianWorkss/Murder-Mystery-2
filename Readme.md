@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.74-7499ff" alt="Version 1.0.0-rc.74">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.75-7499ff" alt="Version 1.0.0-rc.75">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.74.** Gun triggerbot now skips expensive firing-path snapshots when no eligible opponent is known. Failed aim scans distinguish absent targets, offscreen targets and visible targets rejected by cover or predicted timing instead of presenting every rejection as inaccurate aim. High-ping timing samples slide within the tested 200 ms horizon as distinct rays rather than triple-counting a single capped ray. These changes preserve the 3-of-5 automatic timing threshold, actual line-of-sight checks, player obstruction safeguards, and native gun cooldown. Server hit-rate improvement is not yet measured. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.75.** Gun prediction now combines your measured RTT, each opponent's physics replication age and bounded receive-age jitter, and a smoothed correlated server shot-response delay. A valid opponent RTT can contribute a small residual correction; in public MM2 clients that API typically returns -1, so unknown ping is never fabricated. Corrections cannot extend gun lead beyond the tested 200 ms horizon. See live signal sources and milliseconds with `getgenv().MM2Assist.GetGunLatencyDiagnostics()`, and per-shot timing with `GetGunMissDiagnostics()`. All visibility, body, bystander and cooldown checks remain unchanged. Actual hit-rate improvement remains unmeasured. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.75 — 2026-11-29
+
+- Integrate multiple real latency signals into gun lead: local player RTT, per-opponent `HumanoidRootPart.ReceiveAge`, short-term per-target receive-age jitter, and an outlier-clamped EMA of correlated server gun-shot response time. Additional delay is residual rather than double-counting transport, bounded to small corrections, and expires after 12 s without feedback.
+- Opportunistically cache other players' network RTT every three seconds when their `GetNetworkPing()` actually returns a positive value. The public MM2 client was verified to return -1 for other players; such unknown readings are excluded, not substituted with fabricated ping. Replication age remains a separately labeled target-specific signal.
+- Preserve zero lead for verified stationary targets, fail closed on replication older than 250 ms, and cap the gun prediction at the 200 ms timing-ray horizon. Knife prediction remains on its existing path.
+- Expose source-labeled milliseconds and peer-ping availability in `GetGunLatencyDiagnostics()`. Save the latency inputs used for a shot and surface them in `GetGunMissDiagnostics().Recent`, without claiming server shot-response time measures one-way ping or that an unconfirmed request hit.
+- Regression tests cover low/high latency, valid/unavailable opponent ping, stale feedback, response outliers, receive-age jitter, stationary and stale targets, and latency attribution in shot logs.
+
 ## 1.0.0-rc.74 — 2026-11-29
 
 - Skip full aim selection, roster collision snapshots, and body-ray sweeps when the gun triggerbot has no eligible living opponent. Check the cheap eligibility predicate after the bounded negative-cache gate and retry promptly when a valid opponent appears; preserve the existing reload, menu, role and exclusion checks.
