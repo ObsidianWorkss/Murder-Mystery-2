@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.68-7499ff" alt="Version 1.0.0-rc.68">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.69-7499ff" alt="Version 1.0.0-rc.69">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.68.** Saved gun triggerbot selection now survives a reload, and automatic on-screen shots accept at least three of five timing checks while still requiring a visible, eligible target and clear firing path. Manual conservative shots retain all five checks. A stale stationary replication snapshot no longer bypasses aim's age guard. These changes pass offline regression tests; live gun-fire results remain unverified. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.69.** Gun triggerbot now retains its enabled setting even when the prior instance disables it during unload. Automatic on-screen gun shots accept at least three of five timing checks while still requiring a visible, eligible target and clear firing path; manual conservative shots retain all five checks. Stale stationary target snapshots are rejected. The live client startup and offline tests pass; actual hit rate remains unverified. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

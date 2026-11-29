@@ -12,6 +12,10 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+snapshot = source.index("GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true")
+cleanup = source.index("if env.MM2Assist and env.MM2Assist.Destroy then")
+restore = source.index("if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end")
+assert snapshot < cleanup < restore, "Gun trigger reload must snapshot before old-client cleanup mutates the configuration"
 template = (root / "tests" / "combat.luau").read_text(encoding="utf-8")
 sections = {
     "HIT_CLASSIFIERS": ("local function isDirectBodyHit(", "local clearPath"),

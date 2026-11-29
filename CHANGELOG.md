@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.69 — 2026-11-29
+
+- Fix the live-reproduced reload state loss: old-client cleanup calls StopTriggerbot, which mutates the shared config table. Snapshot the enabled gun trigger preference before invoking the old client's Destroy function and restore it after configuration transfer.
+- Add a test-runner assertion that the trigger setting snapshot stays ordered before old-client cleanup and after the new-instance restore.
+- Live reload is performed through the GitHub loader, not full-file Executor MCP transfer: direct execution of the 1.3 MB file failed before the first top-level diagnostic statement. GitHub-fetched source compiled and initialized successfully.
+
 ## 1.0.0-rc.68 — 2026-11-29
 
 - Preserve an enabled gun triggerbot across reloads when restored from saved settings or the previous session. Fresh installs still start disabled; knife automation remains opt-in each launch.

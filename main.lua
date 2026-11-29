@@ -17694,7 +17694,8 @@ local GuiService = game:GetService("GuiService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
 local previousConfig = env.MM2Assist and env.MM2Assist.Config
-local previousMode = env.MM2Assist and env.MM2Assist.AimMode
+local previousMode = {AimMode = env.MM2Assist and env.MM2Assist.AimMode,
+    GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true}
 local previousStats = env.MM2Assist and env.MM2Assist.Stats
 local previousStyle = env.MM2Assist and env.MM2Assist.StyleMoves
 local previousShotLog = env.MM2Assist and env.MM2Assist.ShotLog
@@ -17871,7 +17872,9 @@ if previousConfig then
         if State.Config[key] ~= nil then State.Config[key] = value end
     end
 end
-if previousMode == "CameraAndCursorLock" then State.Config.Aim = true end
+-- Previous Destroy() deliberately stops its triggerbot, mutating previousConfig.
+if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end
+if previousMode.AimMode == "CameraAndCursorLock" then State.Config.Aim = true end
 if State.Config.AuraReachVersion~="Burst1000" then
     if State.Config.AuraReachVersion~="Extended200" and State.Config.AuraReachVersion~="Unified200"
         and State.Config.AuraReachRange==30 then State.Config.AuraReachRange=60 end
@@ -17900,7 +17903,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.68"
+State.Version = "1.0.0-rc.69"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
