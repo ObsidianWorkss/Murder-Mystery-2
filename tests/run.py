@@ -60,6 +60,13 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness.write_text(modes, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
+    gun_diagnostics = (root / "tests" / "gun_diagnostics.luau").read_text(encoding="utf-8")
+    begin = source.index("function State.GetGunMissDiagnostics()")
+    finish = source.index("local victory = gameplayRemotes", begin)
+    gun_diagnostics = gun_diagnostics.replace("-- INSERT_DIAGNOSTICS", source[begin:finish])
+    harness.write_text(gun_diagnostics, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     path_guard = (root / "tests" / "gun_path.luau").read_text(encoding="utf-8")
     begin = source.index("local function sweptIntersects(", source.index("local installGunPathGuard=function(C)"))
     finish = source.index("    function State.CreateGunPathSnapshot()", begin)

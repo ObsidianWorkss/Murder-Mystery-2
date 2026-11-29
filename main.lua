@@ -17903,7 +17903,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.70"
+State.Version = "1.0.0-rc.71"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -20674,6 +20674,18 @@ local function isCharacterEquipmentPart(part)
     end
     return false
 end
+function State.ClassifyGunServerHit(hitPart,targetChar)
+    if isDirectBodyHit(hitPart,targetChar) then return "TargetHit" end
+    if typeof(hitPart)~="Instance" or not hitPart:IsA("BasePart") then return "NoReportedHit" end
+    local ancestor=hitPart.Parent
+    while ancestor and ancestor~=workspace do
+        if ancestor:IsA("Model") and ancestor:FindFirstChildOfClass("Humanoid") then
+            return ancestor==targetChar and "TargetEquipment" or "OtherAvatar"
+        end
+        ancestor=ancestor.Parent
+    end
+    return "CoverOrObject"
+end
 local clearPath
 do
 -- Hot path: called hundreds of times per target scan. Mirror the passthrough tag set via signals
@@ -21460,6 +21472,9 @@ function State.GunPredictionLead(root, profile, ping)
     local lead,source=State.AimObservationDelay(root,ping)
     if not lead then return nil,source end
     if profile and profile.Stationary then return 0,"Stationary" end
+    -- The gun arrival sampler caps its hypotheses at .2 s. Do not aim at
+    -- .22 s while validating different, older positions capped at .2 s.
+    lead=math.min(lead,.2)
     if lead<=0 or not State.Config.SelfLearningAim then return lead,source end
     local distance=profile and profile.Distance or 25
     local context=(profile and profile.Mode or "Moving").."/"
@@ -21468,7 +21483,7 @@ function State.GunPredictionLead(root, profile, ping)
     if not learner then return lead,source end
     local action=styleRLChoose(learner.Rows,context,{"Balanced","Short","Long"})
     local factor=action=="Short" and 0.92 or action=="Long" and 1.08 or 1
-    return math.clamp(lead*factor,0,0.22),source,action,context
+    return math.clamp(lead*factor,0,0.2),source,action,context
 end
 function State.GunMuzzleFollowsRig(beforeRoot, afterRoot, beforeMuzzle, afterMuzzle, velocity, elapsed)
     -- A fast-moving or turning shooter can move the muzzle during a costly aim
@@ -21479,7 +21494,9 @@ function State.GunMuzzleFollowsRig(beforeRoot, afterRoot, beforeMuzzle, afterMuz
         or typeof(velocity)~="Vector3" or type(elapsed)~="number"
         or elapsed~=elapsed or elapsed<0 or elapsed>.15 then return false end
     local rootTravel=(afterRoot.Position-beforeRoot.Position).Magnitude
-    if rootTravel>math.min(1.5,velocity.Magnitude*elapsed*1.75+.18) then return false end
+    -- The old fixed 1.5-stud limit rejected ordinary fast movement during a
+    -- long target scan. Retain a bounded speed/time check and rig agreement.
+    if rootTravel>math.min(5,velocity.Magnitude*elapsed*1.75+.18) then return false end
     local expected=afterRoot:PointToWorldSpace(beforeRoot:PointToObjectSpace(beforeMuzzle))
     return (afterMuzzle-expected).Magnitude<=.16 and (afterMuzzle-beforeMuzzle).Magnitude<=4
 end
@@ -22653,7 +22670,10 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         local targetChar = pending.TargetCharacter or (pending.Target and pending.Target.Character)
         local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
         local hitPath = typeof(hitPart) == "Instance" and hitPart:GetFullName() or nil
-        local hitTarget = targetChar and isDirectBodyHit(hitPart, targetChar) or false
+        local outcome=State.ClassifyGunServerHit(hitPart,targetChar)
+        local hitTarget=outcome=="TargetHit"
+        -- A reported contact with another avatar is not a lead-prediction miss.
+        -- Keep the server-reported contact type separate from our guess at why.
         if pending.Target and targetChar and pending.Target.Character==targetChar then
             State.RecordAimLearning(pending,hitTarget,hitPart,correlation)
         end
@@ -22681,6 +22701,10 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         end
         table.insert(State.ShotLog, {Target = pending.Target and pending.Target.Name, TargetHit = hitTarget, Confirmed = false, Correlation = correlation, ShotId = pending.ShotId,
             RequestedPoint = pending.AimPoint, BodyPoint = pending.BodyPoint, Endpoint = endpoint,
+            Outcome=outcome,ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
+            TargetSpeedAtFire=pending.TargetSpeedAtFire,SelectionMs=pending.SelectionMs,
+            TargetTravel=targetRoot and pending.TargetRootAtFire
+                and (targetRoot.Position-pending.TargetRootAtFire).Magnitude or nil,
             TargetVelocity = pending.Velocity, LeadTime = pending.LeadTime, Airborne = pending.Airborne,
             AimPart = pending.AimPart, SampleOffset = pending.SampleOffset, VelocitySource = pending.VelocitySource,
             TargetMode = pending.TargetMode,
@@ -22691,6 +22715,37 @@ if gunFired and gunFired:IsA("RemoteEvent") then
             CursorDistance = pending.CursorDistance, RayAngleErrorDegrees = angle, ResponseSeconds = responseTime})
         if #State.ShotLog > 10 then table.remove(State.ShotLog, 1) end
     end)
+end
+-- Recent server-reported ray feedback, not a measured probability of hitting.
+-- Missing/ambiguous replies remain unknown rather than inflating the miss rate.
+function State.GetGunMissDiagnostics()
+    local summary={Recent={},Hits=0,Misses=0,Unknown=0,OtherAvatar=0,CoverOrObject=0,
+        NoReportedHit=0,TargetEquipment=0,MissesWhileMoving=0,Responses=0,MeanResponseMs=0}
+    local totalResponse=0
+    for _,shot in ipairs(State.ShotLog) do
+        local outcome=shot.Outcome or (shot.TargetHit==true and "TargetHit"
+            or shot.TargetHit==false and "UnclassifiedMiss" or "Unknown")
+        if shot.TargetHit==true then summary.Hits+=1
+        elseif shot.TargetHit==false then
+            summary.Misses+=1
+            if (shot.ShooterSpeedAtFire or 0)>=12 or (shot.TargetSpeedAtFire or 0)>=12 then
+                summary.MissesWhileMoving+=1
+            end
+        else summary.Unknown+=1 end
+        if summary[outcome]~=nil and outcome~="Unknown" and outcome~="TargetHit" then
+            summary[outcome]+=1
+        end
+        if type(shot.ResponseSeconds)=="number" then
+            summary.Responses+=1
+            totalResponse+=shot.ResponseSeconds*1000
+        end
+        table.insert(summary.Recent,{Outcome=outcome,ShotId=shot.ShotId,
+            ShooterSpeed=shot.ShooterSpeedAtFire,TargetSpeed=shot.TargetSpeedAtFire,
+            TargetTravel=shot.TargetTravel,SelectionMs=shot.SelectionMs,
+            ResponseMs=shot.ResponseSeconds and shot.ResponseSeconds*1000 or nil})
+    end
+    summary.MeanResponseMs=summary.Responses>0 and totalResponse/summary.Responses or 0
+    return summary
 end
 local victory = gameplayRemotes and gameplayRemotes:FindFirstChild("VictoryScreen")
 if victory and victory:IsA("RemoteEvent") then
@@ -23135,9 +23190,13 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local shotId=State.GunShotSequence
     State.LastGunFeedback={ShotId=shotId,SentAt=now,UpdatedAt=now,
         Message="Waiting for server shot feedback"}
+    local targetRoot=targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
     local pending={Item=record.Item,Record=record,Target=targetPlayer,ShotId=shotId,
         OwnCharacter = player.Character,TargetCharacter=targetCharacter,
         Origin=origin,SentAt=now,AimPoint=targetFrame.Position,
+        ShooterSpeedAtFire=root.AssemblyLinearVelocity.Magnitude,
+        TargetSpeedAtFire=targetRoot and targetRoot.AssemblyLinearVelocity.Magnitude,
+        TargetRootAtFire=targetRoot and targetRoot.Position,SelectionMs=State.Performance.LastSelectionMs,
         BodyPoint=solution and solution.BodyPoint,Velocity=solution and solution.Velocity,
         LeadTime=solution and solution.LeadTime,Airborne=solution and solution.Airborne,
         AimPart=solution and solution.AimPart,SampleOffset=solution and solution.SampleOffset,

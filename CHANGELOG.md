@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.71 — 2026-11-29
+
+- Replace the hard 1.5-stud gun muzzle movement cap with a bounded speed-and-time check (maximum 5 studs), still requiring that the attachment follows the player's actual rig; teleport-like movement remains rejected.
+- Align high-ping gun lead with the same 200 ms prediction horizon the arrival-time ray sampler validates. Knife interception behavior is unchanged.
+- Record shooter and target speeds at firing, target movement by the time a correlated server reply arrives, and shot selection duration.
+- Classify server-reported ray contacts as target hits, other avatars, target equipment, cover/objects, or no reported hit. Expose an aggregate through `MM2Assist.GetGunMissDiagnostics()`, including recent shot rows and response times. Unmatched replies stay unknown, and movement-correlated misses are not claimed to be movement-caused.
+- Extend source-extracted regression tests for fast-moving shooters, impossible position jumps, high latency, contact classification, and statistical reporting.
+
 ## 1.0.0-rc.70 — 2026-11-29
 
 - Fix automatic gun timing selection: the shared conservative ray sampler previously returned zero on its first failed ray, so a valid three-of-five on-screen trigger solution was never considered. Automatic shots now check remaining timing hypotheses until success is possible or failure is inevitable. Manual conservative shots still require every ray to intersect.

@@ -18,6 +18,7 @@ local os={clock=function() return now end}
 
 do
     local workspace={}
+    local State={}
     -- INSERT_HIT_CLASSIFIERS
     local character={Parent=workspace,IsA=function(_,name) return name=="Model" end,
         FindFirstChildOfClass=function(_,name) return name=="Humanoid" and {} or nil end}
@@ -30,6 +31,17 @@ do
     check(not isDirectBodyHit(knifeHandle,character),"equipped knife handle is not a body hit")
     check(isCharacterEquipmentPart(knifeHandle),"equipped character weapon is not learned as map cover")
     check(not isCharacterEquipmentPart(mapPart),"map geometry may still be learned as cover")
+    local otherCharacter={Parent=workspace,IsA=character.IsA,FindFirstChildOfClass=character.FindFirstChildOfClass}
+    check(State.ClassifyGunServerHit(torso,character)=="TargetHit",
+        "server ray contact with intended body is classified as target hit")
+    check(State.ClassifyGunServerHit(knifeHandle,character)=="TargetEquipment",
+        "server ray contact with target weapon is not classified as direct hit")
+    check(State.ClassifyGunServerHit(part(otherCharacter),character)=="OtherAvatar",
+        "server ray hitting a bystander is recorded separately from prediction misses")
+    check(State.ClassifyGunServerHit(mapPart,character)=="CoverOrObject",
+        "wall hit remains distinguishable from a moving-target miss")
+    check(State.ClassifyGunServerHit(nil,character)=="NoReportedHit",
+        "unreported ray contact stays separate from a confirmed obstruction")
 end
 
 do
@@ -90,7 +102,9 @@ do
     check(staleStationary==nil and staleStationaryReason=="StaleTarget",
         "stale stationary replication never bypasses the age guard")
     lead=State.GunPredictionLead({ReceiveAge=.14},{Stationary=false})
-    check(lead<=.22 and lead>.1,"late moving targets are predicted within a bounded horizon")
+    check(lead<=.2 and lead>.1,"late moving targets are predicted within the gun ray's tested horizon")
+    check(State.GunPredictionLead({ReceiveAge=.14},{Stationary=false},.22)==.2,
+        "high-ping gun lead matches the 200 ms arrival-ray prediction bound")
     lead,source=State.GunPredictionLead({},nil)
     check(math.abs(lead-.036)<1e-8 and source=="PingOnly",
         "missing receive-age data retains the original ping-only fallback")
@@ -102,6 +116,10 @@ do
     end
     check(State.GunMuzzleFollowsRig(rigFrame(0),rigFrame(.5),vec(0),vec(.5),vec(25),.025),
         "legitimate moving shooter's muzzle can follow its rig during the second scan")
+    check(State.GunMuzzleFollowsRig(rigFrame(0),rigFrame(2.5),vec(0),vec(2.5),vec(25),.12),
+        "fast-moving shooter can travel more than 1.5 studs during an expensive scan")
+    check(not State.GunMuzzleFollowsRig(rigFrame(0),rigFrame(6),vec(0),vec(6),vec(25),.12),
+        "velocity-aware movement bound still rejects large position warps")
     local turning=frame(0)
     function turning:PointToWorldSpace(point) return vec(-point.X) end
     check(State.GunMuzzleFollowsRig(rigFrame(0),turning,vec(1),vec(-1),vec(0),.016),
@@ -596,13 +614,14 @@ do
 end
 
 do
-    local State={Config={MagicBullet=true},Stats={SkippedGunShots=0,GunRequests=0},PendingGun={}}
+    local State={Config={MagicBullet=true},Stats={SkippedGunShots=0,GunRequests=0},PendingGun={},
+        Performance={LastSelectionMs=0}}
     -- INSERT_MUZZLE
     local attachment={WorldPosition=vec(0),WorldCFrame=frame(0)}
-    local root={FindFirstChild=function() return attachment end}
+    local root={FindFirstChild=function() return attachment end,AssemblyLinearVelocity=vec(0)}
     local own={FindFirstChild=function(_,name) return name=="HumanoidRootPart" and root end}
     local player={Character=own}
-    local target={Name="Murderer",Character={}}
+    local target={Name="Murderer",Character={FindFirstChild=function() return nil end}}
     local Players={FindFirstChild=function() return target end}
     local function alive() return true end
     local function roleFor() return "Murderer" end
