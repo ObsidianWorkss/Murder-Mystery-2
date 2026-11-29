@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.69-7499ff" alt="Version 1.0.0-rc.69">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.70-7499ff" alt="Version 1.0.0-rc.70">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.69.** Gun triggerbot now retains its enabled setting even when the prior instance disables it during unload. Automatic on-screen gun shots accept at least three of five timing checks while still requiring a visible, eligible target and clear firing path; manual conservative shots retain all five checks. Stale stationary target snapshots are rejected. The live client startup and offline tests pass; actual hit rate remains unverified. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.70.** Automatic gun aim now considers later arrival-time rays after an early miss, allowing exposed moving-target shots without weakening the manual conservative gun policy. The firing-path guard also handles unreplicated bystanders and uses a small safety margin around other players to avoid hitting the wrong person. The client still requires a valid, unobstructed on-screen target and respects the native gun cooldown. Offline regressions pass; live hit-rate improvement is not yet measured. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

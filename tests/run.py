@@ -60,6 +60,16 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness.write_text(modes, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
+    path_guard = (root / "tests" / "gun_path.luau").read_text(encoding="utf-8")
+    begin = source.index("local function sweptIntersects(", source.index("local installGunPathGuard=function(C)"))
+    finish = source.index("    function State.CreateGunPathSnapshot()", begin)
+    path_guard = path_guard.replace("-- INSERT_SWEPT_INTERSECT", source[begin:finish])
+    begin = source.index("    function State.GunPathClear(", finish)
+    finish = source.index("\n    end\nend\n\ninstallGunPathGuard(", begin) + len("\n    end")
+    path_guard = path_guard.replace("-- INSERT_PATH_CLEAR", source[begin:finish])
+    harness.write_text(path_guard, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     farm_source = (root / "auto-farm.lua").read_text(encoding="utf-8")
     farm = (root / "tests" / "auto_farm.luau").read_text(encoding="utf-8")
     start = farm_source.index("local createFarm = function(C)")

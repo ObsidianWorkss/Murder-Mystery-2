@@ -177,8 +177,12 @@ do
     local State={Config={ConservativeGun=true}}
     local Vector3={zero=vec(0)}
     local blockedX=nil
+    local blockedMany={}
     local rays=0
-    local function sampleRayHitsBody(origin) rays+=1; return origin.X~=blockedX end
+    local function sampleRayHitsBody(origin)
+        rays+=1
+        return origin.X~=blockedX and not blockedMany[origin.X]
+    end
     -- INSERT_TIMING
     local shifts=State.GunTimingShifts(function(t) return vec(t*100) end,.04,vec(0))
     check(#shifts==5 and math.abs(shifts[1].X-2.4)<.00001 and math.abs(shifts[3].X-4)<.00001
@@ -189,6 +193,25 @@ do
     blockedX=-shifts[5].X
     coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{})
     check(coverage==0 and passes==4,"one failed timing hypothesis rejects conservative aim point")
+    blockedX=-shifts[1].X; rays=0
+    coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
+    check(coverage>0 and passes==4 and rays==5,
+        "automatic timing still accepts a body hit when the earliest arrival ray misses")
+    check(gunTimingCoverage(vec(0),vec(10),shifts,{},5)==0,
+        "manual conservative gun still refuses one failed arrival ray")
+    blockedX=nil
+    blockedMany[-shifts[1].X],blockedMany[-shifts[2].X]=true,true
+    rays=0
+    coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
+    check(coverage>0 and passes==3 and rays==5,
+        "automatic gun accepts three late timing rays after two early misses")
+    blockedMany[-shifts[3].X]=true
+    rays=0
+    coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
+    check(coverage==0 and rays==3,
+        "impossible automatic timing solutions stop without scanning remaining rays")
+    blockedMany={}
+    blockedX=-shifts[5].X
     State.Config.ConservativeGun=false
     coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{})
     check(coverage>0 and coverage<1 and passes==4,"standard mode retains partial coverage ranking")

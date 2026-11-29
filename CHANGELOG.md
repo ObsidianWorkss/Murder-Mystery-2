@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.70 — 2026-11-29
+
+- Fix automatic gun timing selection: the shared conservative ray sampler previously returned zero on its first failed ray, so a valid three-of-five on-screen trigger solution was never considered. Automatic shots now check remaining timing hypotheses until success is possible or failure is inevitable. Manual conservative shots still require every ray to intersect.
+- Tighten unrelated-player protection for automatic gun rays: add 0.3 stud of clearance on each side of other avatars' body parts, and fail closed near streamed-out players whose roots are present but visible body parts are not replicated.
+- Add source-extracted firing-path tests for incomplete player streaming, moving unreplicated bystanders, stale/truncated snapshots, collision margin and target identity, plus moving-target timing regressions. These are client-side safeguards, not server authorization or a guarantee that an unobstructed shot will hit.
+
 ## 1.0.0-rc.69 — 2026-11-29
 
 - Fix the live-reproduced reload state loss: old-client cleanup calls StopTriggerbot, which mutates the shared config table. Snapshot the enabled gun trigger preference before invoking the old client's Destroy function and restore it after configuration transfer.

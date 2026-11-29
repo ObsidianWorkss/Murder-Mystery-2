@@ -17903,7 +17903,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.69"
+State.Version = "1.0.0-rc.70"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21669,10 +21669,11 @@ local function sampleRayHitsBody(origin, point, params)
     -- into a body much farther down the ray.
     return workspace:Raycast(origin, direction.Unit * (direction.Magnitude + 0.15), params) ~= nil
 end
-local function gunTimingCoverage(origin, point, translations, params)
+local function gunTimingCoverage(origin, point, translations, params, minimumPasses)
     if not translations then return 1, 0 end
     local passed = 0
     local hits = {}
+    local required = State.Config.ConservativeGun and (minimumPasses or #translations) or 0
     for index, shift in ipairs(translations) do
         local hit
         -- Stationary targets often produce five identical translations. Reuse
@@ -21683,10 +21684,15 @@ local function gunTimingCoverage(origin, point, translations, params)
         if hit == nil then hit = sampleRayHitsBody(origin - shift, point - shift, params) end
         hits[index] = hit
         if hit then passed += 1
-        elseif State.Config.ConservativeGun then return 0, passed end
+        elseif passed + #translations - index < required then
+            -- A rejected early ray is not decisive for automatic shots:
+            -- later arrival hypotheses may still cover an exposed body part.
+            -- Abort only when the remaining rays cannot satisfy the gate.
+            return 0, passed
+        end
     end
-    -- The nominal ray was already verified. Conservative mode requires every
-    -- additional sampled time to intersect; this is geometry, not a hit probability.
+    -- The nominal ray was already verified. Manual conservative shots need
+    -- every additional ray; automatic shots use the bounded minimum above.
     return (1 + passed) / (1 + #translations), passed
 end
 function State.GunTimingShifts(positionAt, lead, position)
@@ -21815,7 +21821,8 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 exposedSamples += 1
                                 local centreWeight = offset == Vector3.zero and 1 or 0.85
                                 if maximumQuality * centreWeight > partBestQuality then
-                                local timingCoverage, timingPassed = gunTimingCoverage(origin, point, timingShifts, bodyQuery)
+                                local timingCoverage, timingPassed = gunTimingCoverage(origin, point, timingShifts, bodyQuery,
+                                    onScreenOnly and 3 or nil)
                                 -- Reject failed timing hypotheses before the six
                                 -- neighbouring clearance rays. The bound cannot
                                 -- remove a candidate capable of beating the best.
@@ -22866,8 +22873,11 @@ local installGunPathGuard=function(C)
     -- The ten pairwise cross-product axes give a continuous SAT test, without
     -- filling the empty corners of an expanded enclosing box.
     local function sweptIntersects(origin,point,entry,age,horizon)
+        -- A little clearance around unrelated avatars accounts for replication
+        -- jitter; a shot near a bystander's edge is not a safe automatic shot.
+        local guardedSize=entry.Size+Vector3.new(.6,.6,.6)
         if entry.Velocity.Magnitude<.000001 then
-            return C.Intersects(origin,point,entry.Frame,entry.Size)
+            return C.Intersects(origin,point,entry.Frame,guardedSize)
         end
         local frame=entry.Frame
         local start=frame:PointToObjectSpace(origin)
@@ -22876,7 +22886,7 @@ local installGunPathGuard=function(C)
         local d=(finish-start)*.5
         local v=velocity*(horizon*.5)
         local c=(start+finish)*.5-velocity*(age+horizon*.5)
-        local h=entry.Size*.5
+        local h=guardedSize*.5
         local function separated(x,y,z)
             local norm=math.sqrt(x*x+y*y+z*z)
             if norm<1e-12 then return false end
@@ -22927,7 +22937,16 @@ local installGunPathGuard=function(C)
                         snapshot.Parts+=1
                     end
                 end
-                if #group.Parts>0 then table.insert(snapshot.Groups,group) end
+                if #group.Parts==0 then
+                    -- Streaming can expose a remote player's root before their
+                    -- body. Fail closed near that position instead of treating
+                    -- an untracked bystander as empty air.
+                    local velocity=root.AssemblyLinearVelocity
+                    group.Untracked=true
+                    group.MaxSpeed=finite(velocity) and math.min(velocity.Magnitude,80) or 0
+                    group.Radius=2.75+group.MaxSpeed*times[4]
+                end
+                table.insert(snapshot.Groups,group)
                 if snapshot.Truncated then break end
             end
         end
@@ -22947,6 +22966,11 @@ local installGunPathGuard=function(C)
                 local distance=group.Centre-(origin+delta*t)
                 local radius=group.Radius+(group.MaxSpeed or 0)*age
                 if distance:Dot(distance)<=radius*radius then
+                    if group.Untracked then
+                        State.LastGunPathBlock={Player=group.Name,Part="Unreplicated body",
+                            LookAhead=snapshot.Horizon or snapshot.Times[4],SnapshotAge=age}
+                        return false
+                    end
                     for _,entry in ipairs(group.Parts) do
                         if entry.Part:IsDescendantOf(group.Character) then
                             local elapsed=math.max(0,now-(entry.Time or snapshot.Time))
