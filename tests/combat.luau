@@ -36,19 +36,19 @@ do
     local State={Config={Ping=0.04}}
     -- INSERT_KNIFE_INTERCEPT
     -- INSERT_AIM_DELAY
-    check(math.abs(State.AimNetworkDelay()-0.02)<1e-8,"20 ms one-way lead from 40 ms round-trip ping")
-    check(math.abs(State.AimNetworkDelay(0.10)-0.05)<1e-8,"knife and gun use the same half-RTT estimate")
+    check(math.abs(State.AimNetworkDelay()-0.036)<1e-8,"36 ms one-way lead from 40 ms round-trip ping (0.9 x RTT)")
+    check(math.abs(State.AimNetworkDelay(0.10)-0.09)<1e-8,"knife and gun use the same 0.9 x RTT estimate")
     check(State.AimNetworkDelay(0/0)==0,"non-finite ping never poisons target prediction")
     check(State.AimNetworkDelay(-1)==0,"negative ping is rejected")
-    check(math.abs(State.AimNetworkDelay(1)-0.075)<1e-8,"implausible RTT stays within conservative bounds")
-    local target={ReceiveAge=.1}
+    check(math.abs(State.AimNetworkDelay(1)-0.198)<1e-8,"implausible RTT stays within conservative bounds")
+    local target={ReceiveAge=.08}
     local knifeDelay,knifeBasis=State.AimObservationDelay(target)
     check(math.abs(knifeDelay-.1)<1e-6 and knifeBasis=="ObservedAge",
         "knife intercept includes target replication age rather than using ping alone")
     local function moving(t) return vec(20+16*t) end
     local oldLead=solveIntercept(moving,vec(0),96,State.AimNetworkDelay(),8)
     local knifeLead=solveIntercept(moving,vec(0),96,knifeDelay,8)
-    check(knifeLead and oldLead and math.abs(knifeLead-.37)<.0001 and knifeLead>oldLead+.09,
+    check(knifeLead and oldLead and math.abs(knifeLead-.37)<.0001 and knifeLead>oldLead+.07,
         "knife flight solution leads running targets further when their data is already old")
     local refinedPoint,refinedLead=refineKnifeIntercept(moving,vec(2),vec(0),96,knifeDelay,knifeLead,8)
     check(refinedPoint and refinedLead and math.abs(refinedLead-.395)<.0001
@@ -75,10 +75,10 @@ do
     check(State.AimObservationDelay({ReceiveAge=.4})==nil,
         "knife aim refuses to extrapolate stale physics snapshots")
     knifeDelay,knifeBasis=State.AimObservationDelay({})
-    check(math.abs(knifeDelay-.02)<1e-8 and knifeBasis=="PingOnly",
+    check(math.abs(knifeDelay-.036)<1e-8 and knifeBasis=="PingOnly",
         "knife aim falls back to ping when no receive-age data is available")
     local moving={ReceiveAge=.1}
-    local expected=.02+.1*.8
+    local expected=.036+.1*.8
     local lead,source=State.GunPredictionLead(moving,{Stationary=false})
     check(math.abs(lead-expected)<1e-6 and source=="ObservedAge",
         "moving targets use observed physics age in addition to network transit delay")
@@ -87,9 +87,9 @@ do
     check(State.GunPredictionLead({ReceiveAge=.3},{Stationary=false})==nil,
         "stale target replication cannot be extrapolated into blind automatic shots")
     lead=State.GunPredictionLead({ReceiveAge=.14},{Stationary=false})
-    check(lead<=.16 and lead>.1,"late moving targets are predicted within a bounded horizon")
+    check(lead<=.22 and lead>.1,"late moving targets are predicted within a bounded horizon")
     lead,source=State.GunPredictionLead({},nil)
-    check(math.abs(lead-.02)<1e-8 and source=="PingOnly",
+    check(math.abs(lead-.036)<1e-8 and source=="PingOnly",
         "missing receive-age data retains the original ping-only fallback")
     local function rigFrame(x)
         local result=frame(x)

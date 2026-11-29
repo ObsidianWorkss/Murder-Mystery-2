@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.67 — 2026-11-29
+
+- **Fix gun and knife aim under-leading moving targets:** the intercept used half the round-trip ping as its whole network delay. A target seen on the client is already late by its trip to the server and the server's trip to the shooter, and the shot needs half a ping to arrive, so the lead is now 0.9 x round-trip ping, with the clamp and the final lead cap raised to 0.22 s.
+- **Fix knife throws hitting the floor at close range:** the manual-cursor floor correction was skipped for floor contacts within 5 studs; it now applies from 2 studs.
+- Update the aim-delay regression assertions in `tests/combat.luau` to the new lead model. Offline mocks only: not observed in a live round, and hit rate has not been measured.
+
 ## 1.0.0-rc.66 — 2026-11-28
 
 - **Fix measured random FPS hitches from match-log storage:** a live client `writefile` call for a log chunk took ~32 ms, and the recorder had invoked it inline from its Heartbeat. In-match and spectator observations now buffer events in memory; normal archive writes are allowed only outside active/spectated rounds.

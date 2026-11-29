@@ -17900,7 +17900,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.66"
+State.Version = "1.0.0-rc.67"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21433,7 +21433,7 @@ function State.AimNetworkDelay(ping)
     if roundTrip == nil then roundTrip = State.Config.Ping end
     if type(roundTrip) ~= "number" or roundTrip ~= roundTrip then return 0 end
     -- GetNetworkPing is round-trip time, not the one-way time used by the intercept.
-    return math.clamp(roundTrip, 0, 0.15) * 0.5
+    return math.clamp(roundTrip, 0, 0.22) * 0.9
 end
 function State.AimObservationDelay(root, ping)
     local base=State.AimNetworkDelay(ping)
@@ -21446,7 +21446,7 @@ function State.AimObservationDelay(root, ping)
     -- replicated positions using ping alone under-leads airborne opponents.
     -- Excessively old updates must not be extrapolated into blind shots.
     if age>.25 then return nil, "StaleTarget" end
-    return math.clamp(base+math.min(age,.14)*.8,0,.16), "ObservedAge"
+    return math.clamp(base+math.min(age,.14)*.8,0,.22), "ObservedAge"
 end
 function State.GunPredictionLead(root, profile, ping)
     local lead,source=State.AimObservationDelay(root,ping)
@@ -21459,7 +21459,7 @@ function State.GunPredictionLead(root, profile, ping)
     if not learner then return lead,source end
     local action=styleRLChoose(learner.Rows,context,{"Balanced","Short","Long"})
     local factor=action=="Short" and 0.92 or action=="Long" and 1.08 or 1
-    return math.clamp(lead*factor,0,0.16),source,action,context
+    return math.clamp(lead*factor,0,0.22),source,action,context
 end
 function State.GunMuzzleFollowsRig(beforeRoot, afterRoot, beforeMuzzle, afterMuzzle, velocity, elapsed)
     -- A fast-moving or turning shooter can move the muzzle during a costly aim
@@ -23383,7 +23383,7 @@ function State.KnifeCursorFloorCorrection(origin, point, floorY, floorNormalY)
         or floorNormalY<.65 or math.abs(point.Y-floorY)>.7 then return point,false end
     local drop=origin.Y-point.Y
     local dx,dz=point.X-origin.X,point.Z-origin.Z
-    if drop<1.4 or drop>8 or dx*dx+dz*dz<25 then return point,false end
+    if drop<1.4 or drop>8 or dx*dx+dz*dz<4 then return point,false end
     return Vector3.new(point.X,point.Y+math.min(3,math.max(2.2,drop-.6)),point.Z),true
 end
 local function knifeCursorFrame(origin)
