@@ -17900,7 +17900,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.67"
+State.Version = "1.0.0-rc.68"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21305,8 +21305,13 @@ function State.TestObservedAimIntegration()
         local jump=ballistic(.1)
         result.JumpGravityError=math.abs(jump.Y-(root.Position.Y+4.2152-.5*workspace.Gravity*.01))
         result.JumpIsBallistic=not State.LastAimMotionPolicy.ControlledVertical
+        local staleLead,staleReason=State.GunPredictionLead({ReceiveAge=.3},{Stationary=true},.04)
+        local freshLead,freshReason=State.GunPredictionLead({ReceiveAge=.01},{Stationary=true},.04)
+        result.StaleStationaryRejected=staleLead==nil and staleReason=="StaleTarget"
+        result.FreshStationaryUnchanged=freshLead==0 and freshReason=="Stationary"
         result.OK=result.FastFlightError<.01 and result.VerifiedFastSource and result.ControlledFlight
             and result.JumpGravityError<.01 and result.JumpIsBallistic
+            and result.StaleStationaryRejected and result.FreshStationaryUnchanged
     end)
     folder:Destroy()
     if not ok then result.OK,result.Error=false,tostring(message) end
@@ -21450,8 +21455,9 @@ function State.AimObservationDelay(root, ping)
 end
 function State.GunPredictionLead(root, profile, ping)
     local lead,source=State.AimObservationDelay(root,ping)
+    if not lead then return nil,source end
     if profile and profile.Stationary then return 0,"Stationary" end
-    if not lead or lead<=0 or not State.Config.SelfLearningAim then return lead,source end
+    if lead<=0 or not State.Config.SelfLearningAim then return lead,source end
     local distance=profile and profile.Distance or 25
     local context=(profile and profile.Mode or "Moving").."/"
         ..(distance<=14 and "Near" or distance<=35 and "Mid" or "Far")
@@ -23043,8 +23049,12 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         return skip(State.Config.ConservativeGun and "Shot skipped: no clear target passes timing checks; reposition and fire again"
             or "Shot skipped: no clear finite target")
     end
-    if not manual and State.Config.ConservativeGun and (not solution or solution.TimingCoverage~=1
-        or not solution.TimingPassed or solution.TimingPassed<5) then
+    -- Automatic on-screen shots still require a clear body path, but need not
+    -- satisfy every speculative timing hypothesis before sending a valid request.
+    local requiredTimingPasses = onScreenOnly and 3 or 5
+    if not manual and State.Config.ConservativeGun and (not solution
+        or (solution.TimingCoverage or 0)<requiredTimingPasses/5
+        or (solution.TimingPassed or 0)<requiredTimingPasses) then
         return skip("Shot skipped: uncertain target timing; reposition and fire again")
     end
     local targetPlayer=targetName and Players:FindFirstChild(targetName)
@@ -29015,7 +29025,8 @@ local installTriggerbot=function(C)
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
         SkippedGunChecks=0,SkippedKnifeChecks=0,LastShot=-math.huge}
     State.Triggerbot=bot
-    State.Config.Triggerbot,State.Config.KnifeTriggerbot=false,false -- explicit opt-in after every reload
+    State.Config.KnifeTriggerbot=false -- knife automation remains opt-in each launch
+    -- Gun triggerbot honors the saved or previous-session setting on reload.
     local focused=true
     -- Failed checks do not need to repeat their expensive target scan on every
     -- high-FPS heartbeat. A changed camera immediately invalidates the short

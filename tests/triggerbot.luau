@@ -9,7 +9,7 @@ mt.__index=function(v,k)
 end
 -- INSERT_TRIGGERBOT
 -- INSERT_EMERGENCY
-local function fixture()
+local function fixture(gun_enabled)
     local f={Now=10,Attempts=0,Contacts=0,Selections=0,Ready=true,Clear=true,Send=true,OnScreen=true}
     function f.Character(x)
         local c={}; c.HumanoidRootPart={Position=vec(x),Parent=c}; c.Head={Position=vec(x),Parent=c}
@@ -21,7 +21,7 @@ local function fixture()
     local gun={Parent=own.Character,Enabled=true}
     function gun:GetAttribute(key) return self[key] end
     local record={Item=gun,Kind="Gun",Active=true,LastGun=-math.huge,LastStab=-math.huge,LastThrow=-math.huge}
-    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=true,KnifeTriggerbot=true},
+    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=true},
         WeaponHandlers={[gun]=record},PendingGun={}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
     local UIS={WindowFocusReleased={},WindowFocused={}}
@@ -56,7 +56,12 @@ local function fixture()
 end
 do
     local f=fixture(); f.Hold()
-    check(not f.State.Config.Triggerbot and not f.State.Config.KnifeTriggerbot and f.Attempts==0,"reload resets both triggers")
+    check(not f.State.Config.Triggerbot and not f.State.Config.KnifeTriggerbot and f.Attempts==0,
+        "fresh install starts with both automatic modes disabled")
+    local resumed=fixture(true); resumed.Step(1/60)
+    check(resumed.State.Config.Triggerbot and not resumed.State.Config.KnifeTriggerbot
+        and resumed.Attempts==1 and resumed.Bot.Shots==1,
+        "saved gun triggerbot resumes firing automatically after reload, without a click")
     f.State.Config.Aim=false; f.State.Config.MagicBullet=false; f.State.SetTriggerbot(true); f.Step()
     check(f.Attempts==0 and not f.State.Config.Aim and not f.State.Config.MagicBullet,"trigger preserves other aim switches")
     f.State.Config.Aim=true; f.Step()

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.68 — 2026-11-29
+
+- Preserve an enabled gun triggerbot across reloads when restored from saved settings or the previous session. Fresh installs still start disabled; knife automation remains opt-in each launch.
+- Allow automatic, on-screen gun requests when at least three of five predicted timing hypotheses pass, rather than demanding all five. This is not an automatic hit guarantee: keep real weapon readiness, eligible roles, exposed body targeting, line-of-sight, excluded-player and server-response checks unchanged. Manual conservative gun clicks still demand all five checks.
+- Reject stale replicated stationary targets before the zero-lead shortcut, as already verified through the Executor MCP hotfix. Add offline gun trigger, timing-boundary and stale-target regressions.
+- Full-file reload and live firing were not re-verified because no Roblox client was connected to the Executor MCP during this release preparation.
+
 ## 1.0.0-rc.67 — 2026-11-29
 
 - **Fix gun and knife aim under-leading moving targets:** the intercept used half the round-trip ping as its whole network delay. A target seen on the client is already late by its trip to the server and the server's trip to the shooter, and the shot needs half a ping to arrive, so the lead is now 0.9 x round-trip ping, with the clamp and the final lead cap raised to 0.22 s.

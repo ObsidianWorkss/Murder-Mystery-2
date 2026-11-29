@@ -86,6 +86,9 @@ do
         "stable grounded targets retain zero lead regardless of packet age")
     check(State.GunPredictionLead({ReceiveAge=.3},{Stationary=false})==nil,
         "stale target replication cannot be extrapolated into blind automatic shots")
+    local staleStationary,staleStationaryReason=State.GunPredictionLead({ReceiveAge=.3},{Stationary=true})
+    check(staleStationary==nil and staleStationaryReason=="StaleTarget",
+        "stale stationary replication never bypasses the age guard")
     lead=State.GunPredictionLead({ReceiveAge=.14},{Stationary=false})
     check(lead<=.22 and lead>.1,"late moving targets are predicted within a bounded horizon")
     lead,source=State.GunPredictionLead({},nil)
@@ -660,6 +663,16 @@ do
     check(sendGun(record()),"fully sampled conservative gun solution sends")
     check(sendGun(record(),nil,false,true) and seenScreenPolicy==true and State.LastRequest.Mode=="OnScreenAssist",
         "screen-only shot uses the assisted pipeline and records its policy")
+    coverage=.8; passes=4; payloadOrigin=nil
+    check(sendGun(record(),nil,false,true) and payloadOrigin~=nil,
+        "automatic on-screen gun fires with four verified timing hypotheses")
+    payloadOrigin=nil
+    check(not sendGun(record()) and payloadOrigin==nil,
+        "manual conservative gun still requires full timing coverage")
+    coverage=.4; passes=2; payloadOrigin=nil
+    check(not sendGun(record(),nil,false,true) and payloadOrigin==nil,
+        "automatic gun still rejects uncertain two-of-five timing hypotheses")
+    coverage=1; passes=5
     bodyVisible=false; payloadOrigin=nil
     check(not sendGun(record(),nil,false,true) and payloadOrigin==nil,"final send cancels when body point leaves the screen")
     bodyVisible=true; leadVisible=false
