@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.72-7499ff" alt="Version 1.0.0-rc.72">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.73-7499ff" alt="Version 1.0.0-rc.73">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.72.** Moving opponents can immediately invalidate a recent failed target scan after a bounded 13 ms interval, without restoring excessive 240 Hz scanning. The firing-path guard also predicts equipment and accessories carried by the selected target, rather than checking only unrelated players, to avoid shots intercepted by a moving handle. Different skip messages identify equipment obstruction versus another player in the way. Existing movement guards, server-reply diagnostics, visibility checks and gun cooldown remain intact. Actual hit-rate improvement is not yet measured. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.73.** Kill Aura now supports exclusive targeting of the player chosen in **Players → Specific player**. In **Kill Aura → Aura targets**, choose **Selected player only** to disable fallback to other opponents; unavailable, protected, eliminated, or out-of-range selections cause the aura to wait. **All eligible** preserves the previous nearest/priority behavior. Kill All remains independent, and role, line-of-sight, range, and server damage checks are unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

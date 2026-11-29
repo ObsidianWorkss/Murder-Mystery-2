@@ -17724,6 +17724,7 @@ local State = {
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, AutoJuke = true, AutoTrickshot = true,
+        KillAuraTargetMode = "All eligible",
         AdaptiveJukeLearning = true, SelfLearningJukes = true, SelfLearningAim = true,
         BehaviorRecording = true, BehaviorSpectate = true, TacticalOverview = false,
         StyleSpeedPreset = "Adaptive"},
@@ -17903,7 +17904,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.72"
+State.Version = "1.0.0-rc.73"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -26753,6 +26754,10 @@ local installPlayerActions = function(C)
     function State.SetSelectedPlayer(id)
         id = tonumber(id)
         if id ~= actions.SelectedId and actions.Enabled then State.StopAutoAttack("Selection changed; enable auto attack for the new player") end
+        if id ~= actions.SelectedId and State.Config.KillAuraTargetMode=="Selected player only"
+            and State.KillAura and State.KillAura.Enabled and State.CancelKillAuraContacts then
+            State.CancelKillAuraContacts("Aura selected player changed")
+        end
         actions.SelectedId = id
     end
     function State.SetAutoAttack(enabled, id)
@@ -26972,6 +26977,19 @@ local installKillAura=function(C)
     end
     if State.Config.KillAllMode~="Aimed throws" then State.Config.KillAllMode="Burst" end
     if State.Config.TargetPriority~="Sheriff first" and State.Config.TargetPriority~="Selected player" then State.Config.TargetPriority="Nearest" end
+    if State.Config.KillAuraTargetMode~="Selected player only" then State.Config.KillAuraTargetMode="All eligible" end
+    function State.SetKillAuraTargetMode(value)
+        if value~="All eligible" and value~="Selected player only" then
+            return false,"Unknown Kill Aura target mode"
+        end
+        if State.Config.KillAuraTargetMode~=value then
+            State.Config.KillAuraTargetMode=value
+            State.CancelKillAuraContacts("Aura target mode updated")
+        end
+        aura.NextScanAt=nil
+        refresh()
+        return true,value
+    end
     function State.SetKillAllMode(value)
         if value~="Burst" and value~="Aimed throws" then return false,"Unknown Kill all mode" end
         if value~=State.Config.KillAllMode and batch.Active then State.StopKillAll("Kill all stopped: mode changed") end
@@ -27237,6 +27255,8 @@ local installKillAura=function(C)
             if not batch.Active and not canAttack then aura.Status=readinessReason or "Knife cooling down"; return end
             local best,bestChar,bestPart,bestDistance
             local radius=State.GetKillAuraRange()
+            local onlySelected=not batch.Active and State.Config.KillAuraTargetMode=="Selected player only"
+            local selectedId=onlySelected and State.PlayerActions and State.PlayerActions.SelectedId
             if batch.Active then
                 local present={}
                 for _,p in ipairs(C.Players:GetPlayers()) do present[p]=true end
@@ -27337,8 +27357,15 @@ local installKillAura=function(C)
                 return
             else
             if clock()<(aura.NextScanAt or 0) then return end
+            if onlySelected and not selectedId then
+                aura.TargetId=nil
+                aura.Status="Select a player in Players > Specific player"
+                aura.NextScanAt=clock()+.1
+                return
+            end
             for _,p in ipairs(C.Players:GetPlayers()) do
-                if p~=player and not State.IsPlayerExcluded(p) and C.IsAlive(p) and eligible(p) then
+                if p~=player and (not onlySelected or p.UserId==selectedId)
+                    and not State.IsPlayerExcluded(p) and C.IsAlive(p) and eligible(p) then
                     local targetChar=p.Character
                     local targetHum=targetChar and targetChar:FindFirstChildOfClass("Humanoid")
                     local targetRoot=targetChar and targetChar:FindFirstChild("HumanoidRootPart")
@@ -27353,7 +27380,9 @@ local installKillAura=function(C)
             end
             end
             if not best then
-                aura.TargetId=nil; aura.Status="No clear target in range"
+                aura.TargetId=nil
+                aura.Status=onlySelected and "Selected player unavailable, protected or out of range"
+                    or "No clear target in range"
                 aura.NextScanAt=clock()+(State.Config.PerformancePreset=="Low effects" and .1 or .05)
                 return
             end
@@ -29981,6 +30010,13 @@ local createMobileUI = function(C)
     option(knife, "Clicked stab assist", "StabAssist", "Clicks stab the nearest player in reach.")
     if State.SetKillAura then
         option(automation,"Kill aura","KillAura","Swings at eligible opponents while you have a knife role (Murderer, Zombie or Freezer). Server decides damage.")
+        mobile.FeaturePickers.KillAuraTargetMode={Value=State.Config.KillAuraTargetMode,Widget=automation:Dropdown({
+            Title="Aura targets",Desc="All eligible or only Players > Specific player. Never falls back to others.",
+            Values={"All eligible","Selected player only"},Value=State.Config.KillAuraTargetMode,
+            Multi=false,Callback=function(value)
+                if mobile.PickerSyncing or syncing or value==State.Config.KillAuraTargetMode then return end
+                suppressInput(); State.SetKillAuraTargetMode(value)
+            end})}
         function mobile.RunKillAll(retry)
             suppressInput()
             local ok,message

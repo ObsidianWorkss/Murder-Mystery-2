@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.73 — 2026-11-29
+
+- Add **Kill Aura → Aura targets** dropdown with **All eligible** (default) and **Selected player only**. Exclusive mode uses **Players → Specific player** and never substitutes another player when the selection disappears, is protected, is eliminated, changes team, or leaves reach.
+- Selecting a different player while exclusive Kill Aura is active cancels outstanding local aura contacts and allows a fresh selection scan. No target selected pauses targeting with an explicit menu hint.
+- Preserve the separate Kill All queue and existing target priority behavior; all existing aura range, role, line-of-sight, and server-authority checks remain intact.
+- Add source-extracted regressions for the selected-player mode, no-target safety, target validity, default behavior, and Kill All independence.
+
 ## 1.0.0-rc.72 — 2026-11-29
 
 - Guard shots against the selected target's moving equipment and accessories as well as unrelated avatars. Continue allowing intersections with the selected target's actual body. Report target-equipment obstruction separately from other-player obstruction.

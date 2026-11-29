@@ -130,6 +130,58 @@ do
 end
 
 do
+    local f=fixture()
+    local far={Name="Chosen",UserId=3,Character=f.Character(5.5),Role="Innocent",Alive=true}
+    table.insert(f.Players,far)
+    f.State.PlayerActions={SelectedId=3}
+    check(f.State.Config.KillAuraTargetMode=="All eligible",
+        "default Kill Aura mode keeps ordinary nearest-opponent behavior")
+    check(not f.State.SetKillAuraTargetMode("Invalid"),
+        "unknown Kill Aura target mode is refused")
+    check(f.State.SetKillAuraTargetMode("Selected player only"),
+        "exclusive Kill Aura mode can be selected")
+    f.Enable(); f.Step()
+    check(f.Record.StabTarget==far and f.Aura.TargetId==3,
+        "exclusive aura attacks chosen player instead of the closer opponent")
+    f.State.SetKillAuraTargetMode("All eligible")
+    f.Step(.9)
+    check(f.Record.StabTarget==f.Target,
+        "all-eligible mode immediately restores nearest-target behavior")
+    f.State.SetKillAuraTargetMode("Selected player only")
+    f.State.PlayerActions.SelectedId=nil
+    f.Step(.9)
+    check(f.Aura.Attempts==2 and f.Aura.Status:find("Select a player",1,true),
+        "missing selection pauses exclusive aura without falling back")
+    f.State.PlayerActions.SelectedId=999
+    f.Step(.15)
+    check(f.Aura.Attempts==2 and f.Aura.Status:find("Selected player unavailable",1,true),
+        "departed or unknown selected user ID never attacks another player")
+    f.State.PlayerActions.SelectedId=3
+    far.Excluded=true
+    f.Step(.15)
+    check(f.Aura.Attempts==2,
+        "exclusive aura respects player exclusions instead of choosing a bystander")
+    far.Excluded=false;far.Role="Murderer"
+    f.Step(.15)
+    check(f.Aura.Attempts==2,"exclusive aura respects the current mode's eligible opponents")
+    far.Role="Innocent";far.Character=f.Character(60)
+    f.Step(.15)
+    check(f.Aura.Attempts==2,"exclusive aura respects range without redirecting to another player")
+    far.Character=f.Character(5.5)
+    f.Step(.15)
+    check(f.Aura.Attempts==3 and f.Record.StabTarget==far,
+        "exclusive aura reacquires the same selected player when they become eligible again")
+    f.State.SetKillAuraTargetMode("All eligible")
+    check(f.State.Config.KillAuraTargetMode=="All eligible",
+        "specific-player targeting can be disabled independently of Kill Aura")
+    f=fixture(); f.State.PlayerActions={SelectedId=999}
+    f.State.SetKillAuraTargetMode("Selected player only")
+    f.State.StartKillAll(); f.Step()
+    check(f.State.KillAll.Attempts==1 and f.State.Stats.StabContactReports==1,
+        "specific-player Kill Aura filter never changes the separate Kill all queue")
+end
+
+do
     local f=fixture(); f.Target.Character=f.Character(20); f.Enable(); f.Step()
     check(f.Aura.Attempts==0,"normal aura excludes targets beyond normal range")
     f.State.SetAuraExtendedReach(true); f.Step()
