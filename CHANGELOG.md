@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.78 — 2026-11-30
+
+- Add **Movement → Two-point shuttle**: F5 records spot 1 and spot 2 in sequence; 0 starts/stops fast repeated travel between the locations. Pressing F5 again starts replacing the route. Both buttons and a clear-spots control are available in the movement menu.
+- Use a 45 ms self-only character pivot with direction-aware movement velocity capped at 1,100 studs/s, and a short cached destination-solid check. No enemy character, game remotes, or player-fling internals are modified.
+- Reserve F5 in the existing configurable keybind system to prevent a duplicate command. Ignore keyboard shortcuts while typing, in UI menus, or when Roblox consumed the input.
+- Refuse missing, unsafe, too-close or cross-map points. Halt and zero residual speed when toggled off, on respawn, map change, conflicting fling/fly/noclip/invisibility state, emergency stop or script unload.
+- Add an isolated source-extracted regression harness covering hotkeys, repeated transit, bounded velocity, collision caching, map/respawn invalidation, conflicting modes and graceful stop. Actual server replication of local rapid travel remains game-controlled.
+
 ## 1.0.0-rc.77 — 2026-11-30
 
 - Add ceiling-aware gun jump trajectories. For airborne, rising opponents, perform a collision-filtered head-volume Blockcast within the 200 ms gun prediction horizon. Limit the extrapolated ascent to verified ceiling headroom; when the head strikes a roof, remove upward velocity and continue a falling trajectory under gravity rather than projecting through the ceiling. Keep existing wall sliding and future-floor clamps; knife predictions are unchanged.

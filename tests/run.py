@@ -211,6 +211,15 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("Unexpanded triggerbot-test source marker")
     harness.write_text(trigger, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    spot_shuttle = (root / "tests" / "spot_shuttle.luau").read_text(encoding="utf-8")
+    start = source.index("local installSpotShuttle=function(C)")
+    end = source.index("installSpotShuttle({", start)
+    spot_shuttle = spot_shuttle.replace("-- INSERT_SPOT_SHUTTLE", source[start:end])
+    if "-- INSERT_" in spot_shuttle:
+        raise RuntimeError("Unexpanded two-spot shuttle test source marker")
+    harness.write_text(spot_shuttle, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
     aura = (root / "tests" / "aura.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("AURA", "local installKillAura=function(C)", "local function auraKnifeReady(item)"),

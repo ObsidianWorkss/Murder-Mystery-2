@@ -17906,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.77"
+State.Version = "1.0.0-rc.78"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -25883,6 +25883,7 @@ function State.Destroy()
     if State.StopStreamerMode then local stopped,message=State.StopStreamerMode(); if stopped==false then return false,message end end
     -- Only now can unload no longer be refused, so a refused unload keeps movement and X-ray as they were.
     if State.StopMovement then State.StopMovement() end
+    if State.StopSpotShuttle then State.StopSpotShuttle("Unloaded") end
     if State.StopStyleMove then State.StopStyleMove("Unloaded") end
     if State.StopXRay then State.StopXRay() end
     if State.StopAntiFling then State.StopAntiFling() end
@@ -28092,6 +28093,9 @@ local installEmergencyStop = function(C)
         run("style moves",function() if State.StopStyleMove then State.StopStyleMove("Emergency stop") end end)
         run("target memory",State.ClearTargetContinuity)
         run("movement",State.StopMovement)
+        run("spot shuttle",function()
+            if State.StopSpotShuttle then State.StopSpotShuttle("Emergency stop") end
+        end)
         run("fling queue",function() if State.StopFlingAll then local ok,message=State.StopFlingAll("Emergency stop"); if ok==false then error(message) end end end)
         run("fling",function() if State.StopFling then State.StopFling() end end)
         if hadFling and State.Fling.ReturnStatus and State.Fling.ReturnStatus:find("Return failed:",1,true) then
@@ -29704,6 +29708,211 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
 end
 
 do
+-- Two saved spots and a reversible high-speed local transit. No other player's
+-- character, game remotes, or physics properties are changed.
+local installSpotShuttle=function(C)
+    local State=C.State
+    local clock=C.Clock or os.clock
+    local shuttle={Active=false,Status="F5: save spot 1",Points={},NextSpot=1,
+        Hops=0,Interval=.045,MaxSpeed=1100,NextStepAt=0}
+    State.SpotShuttle=shuttle
+    local function current()
+        local char,hum,root=C.Character()
+        if not char or not hum or hum.Health<=0 or not root or root.Anchored then
+            return nil,nil,nil,"Character not ready"
+        end
+        local reason=C.Blocked and C.Blocked()
+        if reason then return nil,nil,nil,reason end
+        return char,hum,root
+    end
+    local function location()
+        local char,hum,root,reason=current()
+        if not root then return nil,nil,nil,reason end
+        local scope=C.Scope and C.Scope(root) or "Session"
+        if not scope then return nil,nil,nil,"Waiting for the active map" end
+        return root.CFrame,scope,char
+    end
+    local function status(message)
+        shuttle.Status=message
+        return message
+    end
+    function State.GetSpotShuttleSnapshot()
+        local one,two=shuttle.Points[1],shuttle.Points[2]
+        return {Active=shuttle.Active,Ready=one~=nil and two~=nil,
+            Point1=one and one.Frame.Position,Point2=two and two.Frame.Position,
+            NextSpot=shuttle.NextSpot,Hops=shuttle.Hops,Interval=shuttle.Interval,
+            MaxSpeed=shuttle.MaxSpeed,Status=shuttle.Status}
+    end
+    function State.StopSpotShuttle(message)
+        if shuttle.Active then
+            local char,_,root=C.Character()
+            if char==shuttle.Character and root and root.Parent and not root.Anchored then
+                root.AssemblyLinearVelocity=Vector3.zero
+                root.AssemblyAngularVelocity=Vector3.zero
+            end
+        end
+        shuttle.Active=false
+        shuttle.Character=nil
+        shuttle.NextStepAt=0
+        return true,status(message or "Shuttle stopped; F5 saves, 0 starts")
+    end
+    function State.ClearSpotShuttle()
+        State.StopSpotShuttle("Spots cleared")
+        shuttle.Points={}
+        shuttle.NextSpot=1
+        return true,status("Spots cleared. F5: save spot 1")
+    end
+    function State.SaveSpotShuttlePoint()
+        if shuttle.Active then State.StopSpotShuttle("Shuttle stopped for new spots") end
+        local frame,scope,char,reason=location()
+        if not frame then return false,status(reason or "Character not ready") end
+        if not C.IsSafe or not C.IsSafe(frame,char) then
+            return false,status("Stand in a clear, supported spot")
+        end
+        if shuttle.NextSpot==2 and shuttle.Points[1] then
+            if shuttle.Points[1].Scope~=scope then
+                return false,status("Both spots must be in the same map or lobby")
+            end
+            local distance=(frame.Position-shuttle.Points[1].Frame.Position).Magnitude
+            if distance<4 then return false,status("Move at least 4 studs before saving spot 2") end
+            shuttle.Points[2]={Frame=frame,Scope=scope}
+            shuttle.NextSpot=1
+            return true,status(("Spot 2 saved (%.0f studs). Press 0 to shuttle, F5 to replace both spots."):format(distance))
+        end
+        shuttle.Points={{Frame=frame,Scope=scope}}
+        shuttle.NextSpot=2
+        return true,status("Spot 1 saved. Move to spot 2 and press F5.")
+    end
+    function State.ToggleSpotShuttle()
+        if shuttle.Active then return State.StopSpotShuttle("Spot shuttle stopped") end
+        local first,second=shuttle.Points[1],shuttle.Points[2]
+        if not first or not second then return false,status("Save both spots with F5 first") end
+        local _,scope,char,reason=location()
+        if not char then return false,status(reason or "Character not ready") end
+        if first.Scope~=scope or second.Scope~=scope then
+            return false,status("Map changed. Press F5 to save new spots")
+        end
+        local root=select(3,C.Character())
+        local nearFirst=(root.Position-first.Frame.Position).Magnitude
+        local nearSecond=(root.Position-second.Frame.Position).Magnitude
+        shuttle.NextTarget=nearFirst<=nearSecond and 2 or 1
+        shuttle.Character=char
+        shuttle.Active=true
+        shuttle.NextStepAt=clock()
+        shuttle.Hops=0
+        return true,status("Spot shuttle active. Press 0 to stop.")
+    end
+    function shuttle.Step(now)
+        if not shuttle.Active or now<shuttle.NextStepAt then return false end
+        if not State.Running then State.StopSpotShuttle("Script stopped");return false end
+        local char,_,root,reason=current()
+        if char~=shuttle.Character then
+            State.ClearSpotShuttle()
+            status(reason or "Character changed; save both spots again")
+            return false
+        end
+        local target=shuttle.Points[shuttle.NextTarget]
+        if not target or C.Scope and C.Scope(root)~=target.Scope then
+            State.ClearSpotShuttle()
+            status("Map changed; save both spots again")
+            return false
+        end
+        -- Map geometry changes rarely. Cache only 150 ms, rather than
+        -- performing an overlap scan for every 45 ms transit.
+        if not target.CheckedAt or now-target.CheckedAt>=.15 then
+            if not C.IsSafe or not C.IsSafe(target.Frame,char) then
+                State.StopSpotShuttle("Destination blocked; stopped")
+                return false
+            end
+            target.CheckedAt=now
+        end
+        local delta=target.Frame.Position-root.Position
+        local velocity=delta.Magnitude>.01 and delta.Unit
+            * math.min(shuttle.MaxSpeed,math.max(180,delta.Magnitude/shuttle.Interval)) or Vector3.zero
+        local moved,accepted=pcall(C.MoveTo,char,root,target.Frame,velocity)
+        if not moved or accepted==false then
+            State.StopSpotShuttle("Movement refused; stopped")
+            return false
+        end
+        shuttle.Hops+=1
+        shuttle.NextTarget=shuttle.NextTarget==1 and 2 or 1
+        shuttle.NextStepAt=now+shuttle.Interval
+        return true
+    end
+    function shuttle.Press(input,processed)
+        if processed or not State.Running or input.UserInputType~=Enum.UserInputType.Keyboard then return nil end
+        if C.InputBlocked and C.InputBlocked() then return nil end
+        local action=input.KeyCode
+        if action~=Enum.KeyCode.F5 and action~=Enum.KeyCode.Zero then return nil end
+        local accepted,message
+        if action==Enum.KeyCode.F5 then
+            accepted,message=State.SaveSpotShuttlePoint()
+        else
+            accepted,message=State.ToggleSpotShuttle()
+        end
+        if C.Notify then C.Notify(message,accepted and "info" or "warn") end
+        return message
+    end
+    C.Connect(C.Input,shuttle.Press)
+    C.Connect(C.Heartbeat,function()
+        local ok,err=pcall(shuttle.Step,clock())
+        if not ok then State.StopSpotShuttle("Shuttle stopped: "..tostring(err)) end
+    end)
+    C.Connect(C.CharacterRemoving,function() State.ClearSpotShuttle() end)
+end
+
+installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartbeat,
+    CharacterRemoving=player.CharacterRemoving,Connect=connect,
+    Character=function()
+        local char=player.Character
+        return char,char and char:FindFirstChildOfClass("Humanoid"),
+            char and char:FindFirstChild("HumanoidRootPart")
+    end,
+    Scope=function(root)
+        local ctx=State.GameContext
+        if ctx and ctx.Contains and ctx.Contains(root.Position) then
+            local maps=ctx.Maps and ctx.Maps()
+            return maps and maps[1] or nil
+        end
+        return "Lobby"
+    end,
+    Blocked=function()
+        if State.Fling and State.Fling.Active or State.FlingQueue and State.FlingQueue.Active then return "Stop player fling first" end
+        if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Restore your character first" end
+        if State.Config.Fly or State.Config.Noclip then return "Disable fly and noclip first" end
+        if State.ExperimentalInvis and State.ExperimentalInvis.Busy then return "Wait for character restoration" end
+    end,
+    IsSafe=function(frame,char)
+        if frame.Position.Y<=workspace.FallenPartsDestroyHeight+8 then return false end
+        local overlap=OverlapParams.new()
+        overlap.FilterType=Enum.RaycastFilterType.Exclude
+        local excluded={char}
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other.Character and other.Character~=char then table.insert(excluded,other.Character) end
+        end
+        overlap.FilterDescendantsInstances=excluded
+        overlap.RespectCanCollide=true
+        overlap.MaxParts=1
+        return #workspace:GetPartBoundsInBox(frame,Vector3.new(1.5,3,1.5),overlap)==0
+    end,
+    MoveTo=function(char,root,frame,velocity)
+        local rotation=root.CFrame.Rotation
+        local destination=CFrame.new(frame.Position)*rotation
+        char:PivotTo(destination*root.CFrame:ToObjectSpace(char:GetPivot()))
+        root.AssemblyAngularVelocity=Vector3.zero
+        root.AssemblyLinearVelocity=velocity
+        return true
+    end,
+    InputBlocked=function()
+        return State.MobileUI and State.MobileUI.MenuOpen or mobileBlocked()
+            or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil
+    end,
+    Notify=function(message,tone)
+        if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(message,tone) end
+    end})
+end
+
+do
 -- PC keybinds only act outside menus and text input; gameplay keys stay reserved.
 local installKeybinds=function(C)
     local State,UIS=C.State,C.UIS
@@ -29711,7 +29920,7 @@ local installKeybinds=function(C)
     local reserved={}
     for _,name in ipairs({"W","A","S","D","Space","LeftShift","RightShift","LeftControl","E","Slash","Tab","Escape",
         "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F9","F11","F12","Unknown",
-        "Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
+        "Zero","F5","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
     local function flip(key) cfg[key]=not cfg[key]; return cfg[key] end
     -- A key and its menu toggle share one path (State.MobileUI.SetOption), so both behave the same.
     local function toggle(key)
@@ -30209,6 +30418,7 @@ local createMobileUI = function(C)
     page("AntiFling",movementPage,"Anti-fling","shield")
     local movement=page("Invisibility",movementPage,"Invisibility","ghost")
     local travel=page("Teleports",movementPage,"Teleports","map-pin")
+    local spots=page("SpotShuttle",movementPage,"Two-point shuttle","route")
     local voting=page("MapVoting",movementPage,"Map Voting","vote")
     local animations=page("Animations",movementPage,"Animations","sparkles")
     local visualsPage=tab("Visuals","eye")
@@ -30322,6 +30532,25 @@ local createMobileUI = function(C)
             end
         end})
     option(home,"Aim assist","Aim","Master switch for every aim feature.")
+    if State.SpotShuttle then
+        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves spot 1, then spot 2. 0 starts or stops rapid travel between both spots. A third F5 replaces spot 1."})
+        spots:Button({Title="Save next spot",Desc="Same action as F5",Callback=function()
+            suppressInput()
+            local ok,message=State.SaveSpotShuttlePoint()
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
+        end})
+        spots:Button({Title="Start / stop shuttle",Desc="Same action as 0",Callback=function()
+            suppressInput()
+            local ok,message=State.ToggleSpotShuttle()
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
+        end})
+        spots:Button({Title="Clear both spots",Callback=function()
+            suppressInput()
+            local ok,message=State.ClearSpotShuttle()
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
+        end})
+        mobile.SpotShuttleStatus=spots:Paragraph({Title="Status",Desc=State.SpotShuttle.Status})
+    end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
@@ -31674,6 +31903,14 @@ local createMobileUI = function(C)
             local summary=State.FlingQueue and State.FlingQueue.Active and (State.FlingQueue.Status.."\n"..fling.Status) or fling.Status
             updateDescription(mobile.FlingSummary,"FlingSummary",summary)
             updateDescription(mobile.RoleFlingSummary,"RoleFlingSummary",fling.Status)
+        end
+        if mobile.SpotShuttleStatus and State.SpotShuttle then
+            local spot=State.GetSpotShuttleSnapshot()
+            local summary=spot.Status..("\nState: %s | Saved: %s | Hops: %d | %.0f hops/s")
+                :format(spot.Active and "ACTIVE" or "STOPPED",
+                    spot.Ready and "1 + 2" or (spot.Point1 and "1 only" or "none"),
+                    spot.Hops,1/spot.Interval)
+            updateDescription(mobile.SpotShuttleStatus,"SpotShuttle",summary)
         end
         if State.Invis and mobile.InvisibilityStatus and mobile.InvisibilityStatus.ParagraphFrame and mobile.LastInvisibilityStatus~=State.Invis.Status then
             mobile.InvisibilityStatus.ParagraphFrame:SetDesc(State.Invis.Status)

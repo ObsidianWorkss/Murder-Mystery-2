@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.77-7499ff" alt="Version 1.0.0-rc.77">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.78-7499ff" alt="Version 1.0.0-rc.78">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.77.** Gun prediction now limits rising jump arcs to the measured headroom above the opponent, simulates an early ceiling impact followed by gravity-driven descent, retains the existing sliding wall collision and floor-landing constraints, and tracks repeated observed jump starts without counting a single network update twice. The headroom query is cached for 40 ms per target and only runs during relevant rising gun predictions. Inspect the current phase, observed jump count and ceiling rise with `getgenv().MM2Assist.GetJumpPredictionDiagnostics()`, and the observations attached to correlated server shots with `GetGunMissDiagnostics().Recent`. The predictor cannot know future movement inputs, and actual hit-rate improvement is not established. Existing cooldown, cover and other-player protection stays intact. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.78.** New **Movement → Two-point shuttle** provides very fast self-travel between two saved positions without targeting other players. On PC, press **F5** at Point 1, move to Point 2 and press **F5** again; then press **0** to start or stop repeated back-and-forth travel at a 45 ms hop interval (up to 1,100 studs/s directed velocity). A third F5 starts a replacement route. Equivalent menu buttons and a live status readout are available. The route stops safely on respawn, map changes, blocked destinations, conflicting movement modes or emergency stop. These are client-initiated movements and replication may be corrected by the game server. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

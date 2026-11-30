@@ -1,0 +1,197 @@
+local passed=0
+local function check(value,message)
+    assert(value,message)
+    passed+=1
+    print("PASS: "..message)
+end
+local Vector3={}
+local vectorMeta={}
+local function vec(x,y,z)
+    return setmetatable({X=x,Y=y or 0,Z=z or 0},vectorMeta)
+end
+vectorMeta.__sub=function(a,b) return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
+vectorMeta.__mul=function(a,b)
+    if type(a)=="number" then return vec(a*b.X,a*b.Y,a*b.Z) end
+    return vec(a.X*b,a.Y*b,a.Z*b)
+end
+vectorMeta.__index=function(v,k)
+    if k=="Magnitude" then return math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z) end
+    if k=="Unit" then local m=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z);return m>0 and vec(v.X/m,v.Y/m,v.Z/m) or vec(0) end
+end
+Vector3.zero=vec(0)
+local Enum={UserInputType={Keyboard="Keyboard"},KeyCode={F5="F5",Zero="Zero",F6="F6"}}
+-- INSERT_SPOT_SHUTTLE
+local function fixture()
+    local State={Running=true}
+    local now=10
+    local scope="Map A"
+    local blockedMode
+    local blockedDestination=false
+    local safeCalls,moveCalls=0,0
+    local char={}
+    local hum={Health=100}
+    local root={Position=vec(0,10,0),CFrame={Position=vec(0,10,0)},Anchored=false,
+        AssemblyLinearVelocity=vec(0),AssemblyAngularVelocity=vec(0),Parent=char}
+    local listeners={}
+    local inputSignal,heartbeatSignal,removingSignal={},{},{}
+    local notifications={}
+    installSpotShuttle({State=State,Clock=function() return now end,
+        Input=inputSignal,Heartbeat=heartbeatSignal,CharacterRemoving=removingSignal,
+        Character=function() return char,hum,root end,
+        Scope=function() return scope end,
+        Blocked=function() return blockedMode end,
+        IsSafe=function() safeCalls+=1;return not blockedDestination end,
+        MoveTo=function(_,currentRoot,frame,velocity)
+            moveCalls+=1
+            currentRoot.Position=frame.Position
+            currentRoot.CFrame=frame
+            currentRoot.AssemblyLinearVelocity=velocity
+            return true
+        end,
+        Connect=function(signal,callback) listeners[signal]=callback end,
+        InputBlocked=function() return blockedMode~=nil end,
+        Notify=function(message,tone) table.insert(notifications,{message,tone}) end})
+    local f={State=State,Shuttle=State.SpotShuttle,Root=root,Hum=hum,Char=char}
+    function f.Position(x,y,z)
+        root.Position=vec(x,y or 10,z)
+        root.CFrame={Position=root.Position}
+    end
+    function f.Press(key,processed,inputType)
+        return listeners[inputSignal]({KeyCode=Enum.KeyCode[key],UserInputType=inputType or Enum.UserInputType.Keyboard},processed)
+    end
+    function f.Step(dt)
+        now+=dt
+        listeners[heartbeatSignal]()
+    end
+    function f.Remove()
+        listeners[removingSignal]()
+    end
+    function f.Scope(nextScope) scope=nextScope end
+    function f.Block(reason) blockedMode=reason end
+    function f.Obstruct(value) blockedDestination=value end
+    function f.SafeCalls() return safeCalls end
+    function f.Moves() return moveCalls end
+    function f.Notifications() return notifications end
+    return f
+end
+do
+    local f=fixture()
+    check(not f.State.GetSpotShuttleSnapshot().Ready and not f.Shuttle.Active,
+        "two-point shuttle starts off with no saved points")
+    check(not f.State.ToggleSpotShuttle() and not f.Shuttle.Active,
+        "0 refuses to start until both spots are saved")
+    check(f.Press("F6")==nil and not f.State.GetSpotShuttleSnapshot().Point1,
+        "dedicated shuttle keys do not intercept unrelated combat keys")
+    check(f.Press("F5",true)==nil and not f.State.GetSpotShuttleSnapshot().Point1,
+        "processed key presses never record a point")
+    f.Block("Typing")
+    check(f.Press("F5")==nil and not f.State.GetSpotShuttleSnapshot().Point1,
+        "chat and UI input blocks fixed F5 and 0 shortcuts")
+    f.Block()
+    check(f.Press("F5")=="Spot 1 saved. Move to spot 2 and press F5."
+        and f.Shuttle.NextSpot==2,
+        "F5 saves the first point and explains the second capture")
+    f.Position(2)
+    check(not f.State.SaveSpotShuttlePoint() and not f.Shuttle.Active
+        and #f.Shuttle.Points==1,
+        "second point cannot be less than four studs away")
+    f.Scope("Map B")
+    f.Position(12)
+    check(not f.State.SaveSpotShuttlePoint() and #f.Shuttle.Points==1,
+        "spot 2 cannot be saved on a different map")
+    f.Scope("Map A")
+    f.Obstruct(true)
+    check(not f.State.SaveSpotShuttlePoint() and not f.Shuttle.Active,
+        "spot capture refuses solid-map overlap")
+    f.Obstruct(false)
+    check(f.Press("F5"):find("Spot 2 saved",1,true)~=nil
+        and f.State.GetSpotShuttleSnapshot().Ready,
+        "second F5 completes the two-point route")
+    local snapshot=f.State.GetSpotShuttleSnapshot()
+    check(snapshot.Point1.X==0 and snapshot.Point2.X==12 and snapshot.Interval==.045,
+        "saved route retains both chosen positions and 45 ms hop cadence")
+    local before=f.SafeCalls()
+    check(f.Press("Zero"):find("active",1,true)~=nil and f.Shuttle.Active,
+        "0 starts the high-speed ping-pong shuttle")
+    f.Step(0)
+    check(f.Moves()==1 and f.Root.Position.X==0 and f.Root.AssemblyLinearVelocity.X<0,
+        "starting at spot 2 sends the character towards spot 1 with directed velocity")
+    local speed=f.Root.AssemblyLinearVelocity.Magnitude
+    check(speed<=1100 and speed>=180,"transit speed is bounded and substantial")
+    f.Step(.01)
+    check(f.Moves()==1,"shuttle never exceeds its scheduled update interval")
+    f.Step(.04)
+    check(f.Moves()==2 and f.Root.Position.X==12,
+        "next scheduled step rapidly returns to spot 2")
+    f.Step(.05)
+    check(f.Moves()==3 and f.Root.Position.X==0,
+        "shuttle alternates both saved positions continuously")
+    check(f.SafeCalls()-before<=3,
+        "destination collision scan is cached rather than repeated every frame")
+    check(f.Press("Zero"):find("stopped",1,true)~=nil and not f.Shuttle.Active
+        and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "pressing 0 again stops movement and zeros residual momentum")
+    local movements=f.Moves()
+    f.Step(.5)
+    check(f.Moves()==movements and f.State.GetSpotShuttleSnapshot().Ready,
+        "stopping preserves both spots without moving the character again")
+    f.Position(40)
+    check(f.Press("F5"):find("Spot 1 saved",1,true)~=nil
+        and f.Shuttle.Points[1].Frame.Position.X==40 and not f.Shuttle.Points[2],
+        "third F5 replaces the route, starting again at point 1")
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(15)
+    f.Press("F5")
+    f.Press("Zero")
+    f.Obstruct(true)
+    f.Step(0)
+    check(not f.Shuttle.Active and f.Moves()==0
+        and f.Shuttle.Status=="Destination blocked; stopped",
+        "blocked destination stops before moving through solid map geometry")
+    f.Obstruct(false)
+    f.Press("Zero")
+    f.Scope("New map")
+    f.Step(.05)
+    check(not f.Shuttle.Active and #f.Shuttle.Points==0,
+        "mid-route map change stops and invalidates old map points")
+    f.Scope("Map A")
+    f.Position(0)
+    f.Press("F5")
+    f.Position(15)
+    f.Press("F5")
+    f.Press("Zero")
+    f.Remove()
+    check(not f.Shuttle.Active and #f.Shuttle.Points==0,
+        "respawning clears saved points and stops all fast movement")
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(15)
+    f.Press("F5")
+    f.Block("Stop player fling first")
+    check(not f.State.ToggleSpotShuttle() and not f.Shuttle.Active,
+        "active player fling prevents a conflicting spot shuttle")
+    f.Block()
+    f.Hum.Health=0
+    check(not f.State.ToggleSpotShuttle() and not f.Shuttle.Active,
+        "dead characters cannot activate the shuttle")
+    f.Hum.Health=100
+    f.Root.Anchored=true
+    check(not f.State.ToggleSpotShuttle() and not f.Shuttle.Active,
+        "anchored character rigs are never force-moved")
+    f.Root.Anchored=false
+    f.Press("Zero")
+    f.State.Running=false
+    f.Step(.1)
+    check(not f.Shuttle.Active and f.Moves()==0,
+        "unloading cancels the route before any additional hop")
+    f.State.Running=true
+    f.State.ClearSpotShuttle()
+    check(not f.Shuttle.Active and not f.State.GetSpotShuttleSnapshot().Ready,
+        "clear action resets the route and the active state")
+end
+print(string.format("%d spot shuttle assertions passed",passed))
