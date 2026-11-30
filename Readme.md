@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.78-7499ff" alt="Version 1.0.0-rc.78">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.79-7499ff" alt="Version 1.0.0-rc.79">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.78.** New **Movement → Two-point shuttle** provides very fast self-travel between two saved positions without targeting other players. On PC, press **F5** at Point 1, move to Point 2 and press **F5** again; then press **0** to start or stop repeated back-and-forth travel at a 45 ms hop interval (up to 1,100 studs/s directed velocity). A third F5 starts a replacement route. Equivalent menu buttons and a live status readout are available. The route stops safely on respawn, map changes, blocked destinations, conflicting movement modes or emergency stop. These are client-initiated movements and replication may be corrected by the game server. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.79.** **Movement → Touch teleport A → B** replaces continuous back-and-forth travel. Press **F5** to save Point A, then move elsewhere and press **F5** to save Point B. Glowing local pads label both points. Press **0** to arm or disarm the portal. While armed, entering a 3.25-stud radius around **A** teleports you instantly to **B**, with no automatic bounce-back or leftover launch velocity. Returning to A triggers another teleport after a 750 ms cooldown and leaving the activation area. The portal refuses blocked destinations or conflicting movement modes, and clears its markers on respawn, route reset or unload. Actual server replication of local teleports may be corrected by the game. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

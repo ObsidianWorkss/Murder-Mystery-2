@@ -17906,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.78"
+State.Version = "1.0.0-rc.79"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -25883,7 +25883,7 @@ function State.Destroy()
     if State.StopStreamerMode then local stopped,message=State.StopStreamerMode(); if stopped==false then return false,message end end
     -- Only now can unload no longer be refused, so a refused unload keeps movement and X-ray as they were.
     if State.StopMovement then State.StopMovement() end
-    if State.StopSpotShuttle then State.StopSpotShuttle("Unloaded") end
+    if State.ClearSpotShuttle then State.ClearSpotShuttle() end
     if State.StopStyleMove then State.StopStyleMove("Unloaded") end
     if State.StopXRay then State.StopXRay() end
     if State.StopAntiFling then State.StopAntiFling() end
@@ -29708,13 +29708,14 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
 end
 
 do
--- Two saved spots and a reversible high-speed local transit. No other player's
--- character, game remotes, or physics properties are changed.
+-- A local touch portal: walking into saved spot A moves this character to B.
+-- No other player's character, game remotes or physics properties are changed.
 local installSpotShuttle=function(C)
     local State=C.State
     local clock=C.Clock or os.clock
     local shuttle={Active=false,Status="F5: save spot 1",Points={},NextSpot=1,
-        Hops=0,Interval=.045,MaxSpeed=1100,NextStepAt=0}
+        Hops=0,TriggerRadius=3.25,RearmRadius=4.25,HeightTolerance=4,
+        Cooldown=.75,LastTouchAt=-math.huge,TouchReady=true}
     State.SpotShuttle=shuttle
     local function current()
         local char,hum,root=C.Character()
@@ -29740,11 +29741,12 @@ local installSpotShuttle=function(C)
         local one,two=shuttle.Points[1],shuttle.Points[2]
         return {Active=shuttle.Active,Ready=one~=nil and two~=nil,
             Point1=one and one.Frame.Position,Point2=two and two.Frame.Position,
-            NextSpot=shuttle.NextSpot,Hops=shuttle.Hops,Interval=shuttle.Interval,
-            MaxSpeed=shuttle.MaxSpeed,Status=shuttle.Status}
+            NextSpot=shuttle.NextSpot,Hops=shuttle.Hops,
+            TriggerRadius=shuttle.TriggerRadius,Cooldown=shuttle.Cooldown,
+            TouchReady=shuttle.TouchReady,Status=shuttle.Status}
     end
     function State.StopSpotShuttle(message)
-        if shuttle.Active then
+        if shuttle.Active and clock()-(shuttle.LastTouchAt or -math.huge)<.25 then
             local char,_,root=C.Character()
             if char==shuttle.Character and root and root.Parent and not root.Anchored then
                 root.AssemblyLinearVelocity=Vector3.zero
@@ -29753,13 +29755,15 @@ local installSpotShuttle=function(C)
         end
         shuttle.Active=false
         shuttle.Character=nil
-        shuttle.NextStepAt=0
-        return true,status(message or "Shuttle stopped; F5 saves, 0 starts")
+        shuttle.TouchReady=true
+        shuttle.LastTouchAt=-math.huge
+        return true,status(message or "Touch teleport stopped; 0 to arm")
     end
     function State.ClearSpotShuttle()
         State.StopSpotShuttle("Spots cleared")
         shuttle.Points={}
         shuttle.NextSpot=1
+        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
         return true,status("Spots cleared. F5: save spot 1")
     end
     function State.SaveSpotShuttlePoint()
@@ -29777,11 +29781,13 @@ local installSpotShuttle=function(C)
             if distance<4 then return false,status("Move at least 4 studs before saving spot 2") end
             shuttle.Points[2]={Frame=frame,Scope=scope}
             shuttle.NextSpot=1
-            return true,status(("Spot 2 saved (%.0f studs). Press 0 to shuttle, F5 to replace both spots."):format(distance))
+            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
+            return true,status(("Spot B saved (%.0f studs). Press 0 to arm A to B teleport."):format(distance))
         end
         shuttle.Points={{Frame=frame,Scope=scope}}
         shuttle.NextSpot=2
-        return true,status("Spot 1 saved. Move to spot 2 and press F5.")
+        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
+        return true,status("Spot A saved. Move to spot B and press F5.")
     end
     function State.ToggleSpotShuttle()
         if shuttle.Active then return State.StopSpotShuttle("Spot shuttle stopped") end
@@ -29792,18 +29798,22 @@ local installSpotShuttle=function(C)
         if first.Scope~=scope or second.Scope~=scope then
             return false,status("Map changed. Press F5 to save new spots")
         end
-        local root=select(3,C.Character())
-        local nearFirst=(root.Position-first.Frame.Position).Magnitude
-        local nearSecond=(root.Position-second.Frame.Position).Magnitude
-        shuttle.NextTarget=nearFirst<=nearSecond and 2 or 1
         shuttle.Character=char
         shuttle.Active=true
-        shuttle.NextStepAt=clock()
+        shuttle.TouchReady=true
+        shuttle.LastTouchAt=-math.huge
         shuttle.Hops=0
-        return true,status("Spot shuttle active. Press 0 to stop.")
+        return true,status("Portal armed. Touch A to teleport to B. Press 0 to stop.")
+    end
+    local function insideA(position, radius)
+        local first=shuttle.Points[1]
+        if not first then return false end
+        local delta=position-first.Frame.Position
+        return math.abs(delta.Y)<=shuttle.HeightTolerance
+            and delta.X*delta.X+delta.Z*delta.Z<=radius*radius
     end
     function shuttle.Step(now)
-        if not shuttle.Active or now<shuttle.NextStepAt then return false end
+        if not shuttle.Active then return false end
         if not State.Running then State.StopSpotShuttle("Script stopped");return false end
         local char,_,root,reason=current()
         if char~=shuttle.Character then
@@ -29811,32 +29821,32 @@ local installSpotShuttle=function(C)
             status(reason or "Character changed; save both spots again")
             return false
         end
-        local target=shuttle.Points[shuttle.NextTarget]
+        local target=shuttle.Points[2]
         if not target or C.Scope and C.Scope(root)~=target.Scope then
             State.ClearSpotShuttle()
             status("Map changed; save both spots again")
             return false
         end
-        -- Map geometry changes rarely. Cache only 150 ms, rather than
-        -- performing an overlap scan for every 45 ms transit.
-        if not target.CheckedAt or now-target.CheckedAt>=.15 then
-            if not C.IsSafe or not C.IsSafe(target.Frame,char) then
-                State.StopSpotShuttle("Destination blocked; stopped")
-                return false
+        if not shuttle.TouchReady then
+            if not insideA(root.Position,shuttle.RearmRadius) then
+                shuttle.TouchReady=true
             end
-            target.CheckedAt=now
+            return false
         end
-        local delta=target.Frame.Position-root.Position
-        local velocity=delta.Magnitude>.01 and delta.Unit
-            * math.min(shuttle.MaxSpeed,math.max(180,delta.Magnitude/shuttle.Interval)) or Vector3.zero
-        local moved,accepted=pcall(C.MoveTo,char,root,target.Frame,velocity)
+        if now-shuttle.LastTouchAt<shuttle.Cooldown or not insideA(root.Position,shuttle.TriggerRadius) then return false end
+        if not C.IsSafe or not C.IsSafe(target.Frame,char) then
+            State.StopSpotShuttle("Destination B blocked; teleport stopped")
+            return false
+        end
+        local moved,accepted=pcall(C.MoveTo,char,root,target.Frame,Vector3.zero)
         if not moved or accepted==false then
-            State.StopSpotShuttle("Movement refused; stopped")
+            State.StopSpotShuttle("Teleport refused; stopped")
             return false
         end
         shuttle.Hops+=1
-        shuttle.NextTarget=shuttle.NextTarget==1 and 2 or 1
-        shuttle.NextStepAt=now+shuttle.Interval
+        shuttle.LastTouchAt=now
+        shuttle.TouchReady=false
+        status(("Teleported A to B (%d). Walk into A again to repeat."):format(shuttle.Hops))
         return true
     end
     function shuttle.Press(input,processed)
@@ -29861,8 +29871,49 @@ local installSpotShuttle=function(C)
     C.Connect(C.CharacterRemoving,function() State.ClearSpotShuttle() end)
 end
 
+local spotMarkerFolder
+local function updateSpotMarkers(points)
+    if spotMarkerFolder then spotMarkerFolder:Destroy();spotMarkerFolder=nil end
+    if #points==0 then return end
+    spotMarkerFolder=Instance.new("Folder")
+    spotMarkerFolder.Name="MM2TouchPortalMarkers"
+    spotMarkerFolder.Parent=workspace
+    for index,point in ipairs(points) do
+        local marker=Instance.new("Part")
+        marker.Name=index==1 and "PointA_TouchToTeleport" or "PointB_Destination"
+        marker.Shape=Enum.PartType.Cylinder
+        marker.Size=Vector3.new(.16,5.5,5.5)
+        marker.CFrame=CFrame.new(point.Frame.Position-Vector3.new(0,2.8,0))
+            * CFrame.Angles(0,0,math.rad(90))
+        marker.Anchored=true
+        marker.CanCollide=false
+        marker.CanTouch=false
+        marker.CanQuery=false
+        marker.Material=Enum.Material.Neon
+        marker.Transparency=.38
+        marker.Color=index==1 and Color3.fromRGB(74,235,181) or Color3.fromRGB(117,153,255)
+        marker.Parent=spotMarkerFolder
+        local label=Instance.new("BillboardGui")
+        label.Name="PointLabel"
+        label.Size=UDim2.fromOffset(120,36)
+        label.StudsOffsetWorldSpace=Vector3.new(0,4.2,0)
+        label.AlwaysOnTop=true
+        label.Parent=marker
+        local text=Instance.new("TextLabel")
+        text.BackgroundTransparency=1
+        text.Size=UDim2.fromScale(1,1)
+        text.Font=Enum.Font.GothamBold
+        text.TextSize=17
+        text.TextStrokeTransparency=.32
+        text.TextColor3=Color3.fromRGB(243,248,255)
+        text.Text=index==1 and "A  TOUCH" or "B  ARRIVAL"
+        text.Parent=label
+    end
+end
+
 installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartbeat,
     CharacterRemoving=player.CharacterRemoving,Connect=connect,
+    UpdateMarkers=updateSpotMarkers,
     Character=function()
         local char=player.Character
         return char,char and char:FindFirstChildOfClass("Humanoid"),
@@ -30418,7 +30469,7 @@ local createMobileUI = function(C)
     page("AntiFling",movementPage,"Anti-fling","shield")
     local movement=page("Invisibility",movementPage,"Invisibility","ghost")
     local travel=page("Teleports",movementPage,"Teleports","map-pin")
-    local spots=page("SpotShuttle",movementPage,"Two-point shuttle","route")
+    local spots=page("SpotShuttle",movementPage,"Touch teleport A → B","route")
     local voting=page("MapVoting",movementPage,"Map Voting","vote")
     local animations=page("Animations",movementPage,"Animations","sparkles")
     local visualsPage=tab("Visuals","eye")
@@ -30533,13 +30584,13 @@ local createMobileUI = function(C)
         end})
     option(home,"Aim assist","Aim","Master switch for every aim feature.")
     if State.SpotShuttle then
-        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves spot 1, then spot 2. 0 starts or stops rapid travel between both spots. A third F5 replaces spot 1."})
+        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves Point A, then Point B. Press 0 to arm the portal. Walk into glowing Point A to teleport instantly to B. Press 0 again to disable. A third F5 replaces A."})
         spots:Button({Title="Save next spot",Desc="Same action as F5",Callback=function()
             suppressInput()
             local ok,message=State.SaveSpotShuttlePoint()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
         end})
-        spots:Button({Title="Start / stop shuttle",Desc="Same action as 0",Callback=function()
+        spots:Button({Title="Arm / disarm touch portal",Desc="Same action as 0",Callback=function()
             suppressInput()
             local ok,message=State.ToggleSpotShuttle()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
@@ -31906,10 +31957,10 @@ local createMobileUI = function(C)
         end
         if mobile.SpotShuttleStatus and State.SpotShuttle then
             local spot=State.GetSpotShuttleSnapshot()
-            local summary=spot.Status..("\nState: %s | Saved: %s | Hops: %d | %.0f hops/s")
+            local summary=spot.Status..("\nState: %s | Saved: %s | Teleports: %d | Touch radius: %.1f studs")
                 :format(spot.Active and "ACTIVE" or "STOPPED",
-                    spot.Ready and "1 + 2" or (spot.Point1 and "1 only" or "none"),
-                    spot.Hops,1/spot.Interval)
+                    spot.Ready and "A + B" or (spot.Point1 and "A only" or "none"),
+                    spot.Hops,spot.TriggerRadius)
             updateDescription(mobile.SpotShuttleStatus,"SpotShuttle",summary)
         end
         if State.Invis and mobile.InvisibilityStatus and mobile.InvisibilityStatus.ParagraphFrame and mobile.LastInvisibilityStatus~=State.Invis.Status then

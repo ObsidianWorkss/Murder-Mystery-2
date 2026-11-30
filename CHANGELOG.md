@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.79 — 2026-11-30
+
+- Replace the prior high-speed ping-pong spot shuttle with a **one-way touch teleport**. The existing F5 key still captures A then B; 0 now arms/disarms proximity activation without moving the player. Touching A within a 3.25-stud horizontal radius and 4-stud vertical tolerance teleports immediately to B without auto-return.
+- Render local non-collidable, non-queryable glowing A/B pads and labels at the saved positions. Clean up the markers when changing spots, respawning or unloading the script.
+- Add a 750 ms debounce and leave-A-to-rearm requirement, preventing rapid loops, repeated contacts while standing on A, and accidental bounce-back if the client is briefly resynchronized.
+- Preserve destination obstruction checks, same-map validation, character-change and conflicting-movement guards, 0-to-stop, F5-to-replace, and clear-points controls. Teleport arrives with zero momentum instead of imparting a fling velocity.
+- Extend the source-extracted regression suite to verify touch-radius entry, idle behavior while armed, no bounce-back, cooldown, rearming only after leaving A, marker management and cleanup, and safety restrictions. Server replication is still controlled by the game.
+
 ## 1.0.0-rc.78 — 2026-11-30
 
 - Add **Movement → Two-point shuttle**: F5 records spot 1 and spot 2 in sequence; 0 starts/stops fast repeated travel between the locations. Pressing F5 again starts replacing the route. Both buttons and a clear-spots control are available in the movement menu.

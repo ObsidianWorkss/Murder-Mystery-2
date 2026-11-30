@@ -27,7 +27,7 @@ local function fixture()
     local scope="Map A"
     local blockedMode
     local blockedDestination=false
-    local safeCalls,moveCalls=0,0
+    local safeCalls,moveCalls,markerUpdates,markerCount=0,0,0,0
     local char={}
     local hum={Health=100}
     local root={Position=vec(0,10,0),CFrame={Position=vec(0,10,0)},Anchored=false,
@@ -41,6 +41,7 @@ local function fixture()
         Scope=function() return scope end,
         Blocked=function() return blockedMode end,
         IsSafe=function() safeCalls+=1;return not blockedDestination end,
+        UpdateMarkers=function(points) markerUpdates+=1;markerCount=#points end,
         MoveTo=function(_,currentRoot,frame,velocity)
             moveCalls+=1
             currentRoot.Position=frame.Position
@@ -71,6 +72,7 @@ local function fixture()
     function f.Obstruct(value) blockedDestination=value end
     function f.SafeCalls() return safeCalls end
     function f.Moves() return moveCalls end
+    function f.Markers() return markerCount,markerUpdates end
     function f.Notifications() return notifications end
     return f
 end
@@ -88,9 +90,10 @@ do
     check(f.Press("F5")==nil and not f.State.GetSpotShuttleSnapshot().Point1,
         "chat and UI input blocks fixed F5 and 0 shortcuts")
     f.Block()
-    check(f.Press("F5")=="Spot 1 saved. Move to spot 2 and press F5."
+    check(f.Press("F5")=="Spot A saved. Move to spot B and press F5."
         and f.Shuttle.NextSpot==2,
-        "F5 saves the first point and explains the second capture")
+        "F5 saves Point A and explains the destination capture")
+    check(f.Markers()==1,"first point creates a visible touch marker")
     f.Position(2)
     check(not f.State.SaveSpotShuttlePoint() and not f.Shuttle.Active
         and #f.Shuttle.Points==1,
@@ -104,41 +107,63 @@ do
     check(not f.State.SaveSpotShuttlePoint() and not f.Shuttle.Active,
         "spot capture refuses solid-map overlap")
     f.Obstruct(false)
-    check(f.Press("F5"):find("Spot 2 saved",1,true)~=nil
+    check(f.Press("F5"):find("Spot B saved",1,true)~=nil
         and f.State.GetSpotShuttleSnapshot().Ready,
-        "second F5 completes the two-point route")
+        "second F5 completes the one-way A to B portal")
+    check(f.Markers()==2,"both portal markers are displayed after capturing B")
     local snapshot=f.State.GetSpotShuttleSnapshot()
-    check(snapshot.Point1.X==0 and snapshot.Point2.X==12 and snapshot.Interval==.045,
-        "saved route retains both chosen positions and 45 ms hop cadence")
+    check(snapshot.Point1.X==0 and snapshot.Point2.X==12 and snapshot.TriggerRadius==3.25,
+        "saved route retains both positions and a bounded physical entry radius")
     local before=f.SafeCalls()
-    check(f.Press("Zero"):find("active",1,true)~=nil and f.Shuttle.Active,
-        "0 starts the high-speed ping-pong shuttle")
+    check(f.Press("Zero"):find("armed",1,true)~=nil and f.Shuttle.Active,
+        "0 arms the one-way touch portal without moving the character")
     f.Step(0)
-    check(f.Moves()==1 and f.Root.Position.X==0 and f.Root.AssemblyLinearVelocity.X<0,
-        "starting at spot 2 sends the character towards spot 1 with directed velocity")
-    local speed=f.Root.AssemblyLinearVelocity.Magnitude
-    check(speed<=1100 and speed>=180,"transit speed is bounded and substantial")
-    f.Step(.01)
-    check(f.Moves()==1,"shuttle never exceeds its scheduled update interval")
-    f.Step(.04)
+    check(f.Moves()==0 and f.Root.Position.X==12,
+        "arming at Point B never automatically flings back to A")
+    f.Position(0,15)
+    f.Step(.02)
+    check(f.Moves()==0,"passing high above A cannot trigger the ground-level portal")
+    f.Position(3.4)
+    f.Step(.02)
+    check(f.Moves()==0,"touch detection ignores positions beyond Point A trigger radius")
+    f.Position(2.2,10,2.2)
+    f.Step(.02)
+    check(f.Moves()==1 and f.Root.Position.X==12 and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "diagonal entry inside A teleports once to B without residual launch velocity")
+    check(f.Shuttle.Hops==1 and not f.Shuttle.TouchReady,
+        "successful touch records exactly one teleport and temporarily disarms entry")
+    f.Step(.02)
+    check(f.Moves()==1 and f.Shuttle.TouchReady,
+        "arrival at distant Point B rearms only after the player leaves A")
+    f.Position(0)
+    f.Step(.2)
+    check(f.Moves()==1,"touches during the cooldown do not repeat or bounce")
+    f.Step(.6)
     check(f.Moves()==2 and f.Root.Position.X==12,
-        "next scheduled step rapidly returns to spot 2")
+        "returning to A after the cooldown performs another one-way teleport")
+    f.Position(0)
+    f.Step(1)
+    check(f.Moves()==2,
+        "lingering inside the A trigger cannot repeatedly teleport without leaving")
+    f.Position(12)
     f.Step(.05)
-    check(f.Moves()==3 and f.Root.Position.X==0,
-        "shuttle alternates both saved positions continuously")
-    check(f.SafeCalls()-before<=3,
-        "destination collision scan is cached rather than repeated every frame")
+    f.Position(0)
+    f.Step(.05)
+    check(f.Moves()==3 and f.Root.Position.X==12,
+        "leaving A then touching it again permits a subsequent teleport")
+    check(f.SafeCalls()-before==3,
+        "destination safety checks run only on actual touches, not every heartbeat")
     check(f.Press("Zero"):find("stopped",1,true)~=nil and not f.Shuttle.Active
         and f.Root.AssemblyLinearVelocity.Magnitude==0,
-        "pressing 0 again stops movement and zeros residual momentum")
+        "pressing 0 again disarms without residual teleport momentum")
     local movements=f.Moves()
     f.Step(.5)
     check(f.Moves()==movements and f.State.GetSpotShuttleSnapshot().Ready,
-        "stopping preserves both spots without moving the character again")
+        "disarming preserves saved spots without moving the character")
     f.Position(40)
-    check(f.Press("F5"):find("Spot 1 saved",1,true)~=nil
+    check(f.Press("F5"):find("Spot A saved",1,true)~=nil
         and f.Shuttle.Points[1].Frame.Position.X==40 and not f.Shuttle.Points[2],
-        "third F5 replaces the route, starting again at point 1")
+        "third F5 replaces both portal points, starting again at A")
 end
 do
     local f=fixture()
@@ -147,10 +172,11 @@ do
     f.Press("F5")
     f.Press("Zero")
     f.Obstruct(true)
+    f.Position(0)
     f.Step(0)
     check(not f.Shuttle.Active and f.Moves()==0
-        and f.Shuttle.Status=="Destination blocked; stopped",
-        "blocked destination stops before moving through solid map geometry")
+        and f.Shuttle.Status=="Destination B blocked; teleport stopped",
+        "blocked destination B prevents teleport through solid geometry")
     f.Obstruct(false)
     f.Press("Zero")
     f.Scope("New map")
@@ -166,6 +192,7 @@ do
     f.Remove()
     check(not f.Shuttle.Active and #f.Shuttle.Points==0,
         "respawning clears saved points and stops all fast movement")
+    check(f.Markers()==0,"respawning also removes every locally rendered portal marker")
 end
 do
     local f=fixture()
@@ -193,5 +220,6 @@ do
     f.State.ClearSpotShuttle()
     check(not f.Shuttle.Active and not f.State.GetSpotShuttleSnapshot().Ready,
         "clear action resets the route and the active state")
+    check(f.Markers()==0,"clear action cleans up all portal visuals")
 end
 print(string.format("%d spot shuttle assertions passed",passed))
