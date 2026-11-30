@@ -9,6 +9,7 @@ local vectorMeta={}
 local function vec(x,y,z)
     return setmetatable({X=x,Y=y or 0,Z=z or 0},vectorMeta)
 end
+vectorMeta.__add=function(a,b) return vec(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
 vectorMeta.__sub=function(a,b) return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
 vectorMeta.__mul=function(a,b)
     if type(a)=="number" then return vec(a*b.X,a*b.Y,a*b.Z) end
@@ -19,6 +20,7 @@ vectorMeta.__index=function(v,k)
     if k=="Unit" then local m=math.sqrt(v.X*v.X+v.Y*v.Y+v.Z*v.Z);return m>0 and vec(v.X/m,v.Y/m,v.Z/m) or vec(0) end
 end
 Vector3.zero=vec(0)
+Vector3.new=vec
 local Enum={UserInputType={Keyboard="Keyboard"},KeyCode={F5="F5",Zero="Zero",F6="F6"}}
 -- INSERT_SPOT_SHUTTLE
 local function fixture()
@@ -27,7 +29,13 @@ local function fixture()
     local scope="Map A"
     local blockedMode
     local blockedDestination=false
+    local blockedPath=false
+    local blockedDuringFlight=false
+    local headroom=nil
+    local allowedSide=nil
+    local simulatePhysics=false
     local safeCalls,moveCalls,markerUpdates,markerCount=0,0,0,0
+    local routeChecks,segmentChecks=0,0
     local char={}
     local hum={Health=100}
     local root={Position=vec(0,10,0),CFrame={Position=vec(0,10,0)},Anchored=false,
@@ -41,11 +49,22 @@ local function fixture()
         Scope=function() return scope end,
         Blocked=function() return blockedMode end,
         IsSafe=function() safeCalls+=1;return not blockedDestination end,
+        RouteClear=function(_,from,to,height,bend,pointAt)
+            routeChecks+=1
+            assert(pointAt(from,to,0,height,bend).X==from.X)
+            return not blockedPath and (not headroom or height<=headroom)
+                and (allowedSide==nil or (allowedSide=="left" and bend>0)
+                    or (allowedSide=="right" and bend<0))
+        end,
+        SegmentClear=function() segmentChecks+=1;return not blockedDuringFlight end,
+        PositionFrame=function(point) return {Position=point} end,
         UpdateMarkers=function(points) markerUpdates+=1;markerCount=#points end,
         MoveTo=function(_,currentRoot,frame,velocity)
             moveCalls+=1
-            currentRoot.Position=frame.Position
-            currentRoot.CFrame=frame
+            if not simulatePhysics or velocity.Magnitude<=.01 then
+                currentRoot.Position=frame.Position
+                currentRoot.CFrame=frame
+            end
             currentRoot.AssemblyLinearVelocity=velocity
             return true
         end,
@@ -61,6 +80,10 @@ local function fixture()
         return listeners[inputSignal]({KeyCode=Enum.KeyCode[key],UserInputType=inputType or Enum.UserInputType.Keyboard},processed)
     end
     function f.Step(dt)
+        if simulatePhysics then
+            root.Position=root.Position+root.AssemblyLinearVelocity*dt
+            root.CFrame={Position=root.Position}
+        end
         now+=dt
         listeners[heartbeatSignal]()
     end
@@ -70,11 +93,43 @@ local function fixture()
     function f.Scope(nextScope) scope=nextScope end
     function f.Block(reason) blockedMode=reason end
     function f.Obstruct(value) blockedDestination=value end
+    function f.PhysicsMode(value) simulatePhysics=value end
+    function f.ObstructRoute(value) blockedPath=value end
+    function f.ObstructFlight(value) blockedDuringFlight=value end
+    function f.Headroom(value) headroom=value end
+    function f.OnlySide(value) allowedSide=value end
+    function f.RouteChecks() return routeChecks end
+    function f.SegmentChecks() return segmentChecks end
     function f.SafeCalls() return safeCalls end
     function f.Moves() return moveCalls end
     function f.Markers() return markerCount,markerUpdates end
     function f.Notifications() return notifications end
     return f
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(30)
+    f.Press("F5")
+    f.Press("Zero")
+    f.PhysicsMode(true)
+    f.Position(0)
+    f.Step(0)
+    check(f.Shuttle.Flight~=nil and f.Root.Position.X==0,
+        "touching A schedules a velocity-driven flight without teleporting even one frame")
+    local highest=10
+    local intermediate=0
+    for i=1,50 do
+        f.Step(.016)
+        highest=math.max(highest,f.Root.Position.Y)
+        if f.Root.Position.X>2 and f.Root.Position.X<28 then intermediate+=1 end
+        if f.Shuttle.Hops>0 or not f.Shuttle.Active then break end
+    end
+    check(highest>13 and intermediate>=3,
+        "physics-integrated fling travels through visible elevated intermediate frames")
+    check(f.Shuttle.Hops==1 and f.Root.Position.X>=28.8
+        and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "velocity-driven approach completes with a controlled near-B stop")
 end
 do
     local f=fixture()
@@ -103,6 +158,10 @@ do
     check(not f.State.SaveSpotShuttlePoint() and #f.Shuttle.Points==1,
         "spot 2 cannot be saved on a different map")
     f.Scope("Map A")
+    f.Position(500)
+    check(not f.State.SaveSpotShuttlePoint() and #f.Shuttle.Points==1,
+        "point B beyond the flight distance limit is rejected at capture time")
+    f.Position(12)
     f.Obstruct(true)
     check(not f.State.SaveSpotShuttlePoint() and not f.Shuttle.Active,
         "spot capture refuses solid-map overlap")
@@ -114,9 +173,23 @@ do
     local snapshot=f.State.GetSpotShuttleSnapshot()
     check(snapshot.Point1.X==0 and snapshot.Point2.X==12 and snapshot.TriggerRadius==3.25,
         "saved route retains both positions and a bounded physical entry radius")
+    local start=vec(0,10,0)
+    local finish=vec(12,10,0)
+    local curve=f.State.SpotFlingPoint
+    local initial=curve(start,finish,0,6,2)
+    local middle=curve(start,finish,.5,6,2)
+    local ending=curve(start,finish,1,6,2)
+    check(initial.X==0 and initial.Y==10 and ending.X==12 and math.abs(ending.Y-10)<.000001,
+        "fling trajectory begins at A and finishes exactly on saved landing B")
+    check(middle.X>6 and middle.Y>13 and middle.Z>1.9,
+        "the path lifts above the ground and makes a visible diagonal sideways arc")
+    local early=curve(start,finish,.04,6,2)
+    local late=curve(start,finish,.96,6,2)
+    check(early.X>12-late.X and math.abs(ending.Y-late.Y)<1,
+        "fling launches quickly but reduces horizontal and vertical movement before landing")
     local before=f.SafeCalls()
     check(f.Press("Zero"):find("armed",1,true)~=nil and f.Shuttle.Active,
-        "0 arms the one-way touch portal without moving the character")
+        "0 arms the launch spot without moving the character")
     f.Step(0)
     check(f.Moves()==0 and f.Root.Position.X==12,
         "arming at Point B never automatically flings back to A")
@@ -128,38 +201,61 @@ do
     check(f.Moves()==0,"touch detection ignores positions beyond Point A trigger radius")
     f.Position(2.2,10,2.2)
     f.Step(.02)
-    check(f.Moves()==1 and f.Root.Position.X==12 and f.Root.AssemblyLinearVelocity.Magnitude==0,
-        "diagonal entry inside A teleports once to B without residual launch velocity")
-    check(f.Shuttle.Hops==1 and not f.Shuttle.TouchReady,
-        "successful touch records exactly one teleport and temporarily disarms entry")
+    check(f.Moves()==0 and f.State.GetSpotShuttleSnapshot().Flying
+        and not f.Shuttle.TouchReady,
+        "diagonal entry inside A begins a real-duration flight instead of an instant teleport")
+    local flight=f.State.GetSpotShuttleSnapshot()
+    check(flight.Elevation>=6 and flight.LateralBend>0 and flight.FlightDuration>=.29
+        and flight.Phase=="Launch",
+        "flight chooses high initial elevation, a diagonal bend and bounded duration")
+    f.Step(.055)
+    check(f.Moves()==1 and f.Root.Position.X>2.2 and f.Root.Position.X<12
+        and f.Root.Position.Y>10 and f.Root.Position.Z>0,
+        "first flight step follows a visibly raised diagonal route with forward momentum")
+    local fast=f.Root.AssemblyLinearVelocity.Magnitude
+    check(fast>20 and fast<=650,"fling launch supplies substantial but bounded directed velocity")
+    f.Step(.06)
+    check(f.Moves()==2 and f.Shuttle.Hops==0 and f.State.GetSpotShuttleSnapshot().Flying,
+        "flight moves continuously across multiple heartbeats rather than teleporting")
+    f.Step(.28)
+    check(f.Shuttle.Hops==1 and not f.State.GetSpotShuttleSnapshot().Flying
+        and f.Root.Position.X==12 and math.abs(f.Root.Position.Y-10)<.000001
+        and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "flight reaches Point B with zero velocity for a smooth precise landing")
     f.Step(.02)
-    check(f.Moves()==1 and f.Shuttle.TouchReady,
-        "arrival at distant Point B rearms only after the player leaves A")
+    check(f.Shuttle.TouchReady and f.Shuttle.Hops==1,
+        "arrival at distant Point B rearms only after leaving A")
     f.Position(0)
     f.Step(.2)
-    check(f.Moves()==1,"touches during the cooldown do not repeat or bounce")
+    check(f.Shuttle.Hops==1 and not f.State.GetSpotShuttleSnapshot().Flying,
+        "touches during the cooldown do not launch or bounce back")
     f.Step(.6)
-    check(f.Moves()==2 and f.Root.Position.X==12,
-        "returning to A after the cooldown performs another one-way teleport")
-    f.Position(0)
-    f.Step(1)
-    check(f.Moves()==2,
-        "lingering inside the A trigger cannot repeatedly teleport without leaving")
+    check(f.State.GetSpotShuttleSnapshot().Flying and f.Shuttle.Hops==1,
+        "returning to A after cooldown starts a second controlled fling")
+    f.Step(.35)
+    check(f.Shuttle.Hops==2 and f.Root.Position.X==12,
+        "second launch also settles at destination B without an automatic return")
     f.Position(12)
     f.Step(.05)
     f.Position(0)
     f.Step(.05)
-    check(f.Moves()==3 and f.Root.Position.X==12,
-        "leaving A then touching it again permits a subsequent teleport")
+    check(f.Shuttle.Hops==2 and not f.State.GetSpotShuttleSnapshot().Flying,
+        "a rapid second touch is refused during the launch cooldown")
+    f.Step(.75)
+    check(f.State.GetSpotShuttleSnapshot().Flying,
+        "leaving A and entering again after cooldown permits another fling")
+    f.Step(.35)
+    check(f.Shuttle.Hops==3 and f.Root.Position.X==12,
+        "third observed fling lands smoothly at B")
     check(f.SafeCalls()-before==3,
-        "destination safety checks run only on actual touches, not every heartbeat")
+        "destination safety checks run only when starting a flight")
     check(f.Press("Zero"):find("stopped",1,true)~=nil and not f.Shuttle.Active
         and f.Root.AssemblyLinearVelocity.Magnitude==0,
-        "pressing 0 again disarms without residual teleport momentum")
+        "pressing 0 again disarms without residual flight momentum")
     local movements=f.Moves()
     f.Step(.5)
     check(f.Moves()==movements and f.State.GetSpotShuttleSnapshot().Ready,
-        "disarming preserves saved spots without moving the character")
+        "disarming preserves saved spots without starting a new flight")
     f.Position(40)
     check(f.Press("F5"):find("Spot A saved",1,true)~=nil
         and f.Shuttle.Points[1].Frame.Position.X==40 and not f.Shuttle.Points[2],
@@ -175,7 +271,7 @@ do
     f.Position(0)
     f.Step(0)
     check(not f.Shuttle.Active and f.Moves()==0
-        and f.Shuttle.Status=="Destination B blocked; teleport stopped",
+        and f.Shuttle.Status=="Destination B blocked; launch stopped",
         "blocked destination B prevents teleport through solid geometry")
     f.Obstruct(false)
     f.Press("Zero")
@@ -193,6 +289,57 @@ do
     check(not f.Shuttle.Active and #f.Shuttle.Points==0,
         "respawning clears saved points and stops all fast movement")
     check(f.Markers()==0,"respawning also removes every locally rendered portal marker")
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(25)
+    f.Press("F5")
+    f.Headroom(3)
+    local plan=f.State.FindSpotFlingPlan(vec(0,10,0),vec(25,10,0),f.Char)
+    check(plan~=nil and plan.Elevation<=3 and f.RouteChecks()>=7,
+        "low-ceiling route finds a lower safe arc rather than clipping through the roof")
+    f.Headroom()
+    f.OnlySide("right")
+    plan=f.State.FindSpotFlingPlan(vec(0,10,0),vec(25,10,0),f.Char)
+    check(plan~=nil and plan.Bend<0,
+        "route planner switches to the other diagonal when the first angle is blocked")
+    f.OnlySide()
+    f.ObstructRoute(true)
+    local blocked,why=f.State.FindSpotFlingPlan(vec(0,10,0),vec(25,10,0),f.Char)
+    check(blocked==nil and why:find("No safe launch arc",1,true)~=nil,
+        "impassable wall or roof rejects the route instead of launching through it")
+    f.Press("Zero")
+    f.Position(0)
+    f.Step(0)
+    check(not f.Shuttle.Active and f.Moves()==0 and f.Shuttle.Flight==nil,
+        "route rejection is checked before any fling momentum is applied")
+    f.ObstructRoute(false)
+    f.Press("Zero")
+    f.Step(1)
+    f.Step(.06)
+    check(f.Shuttle.Flight~=nil and f.Moves()==1,
+        "re-arming a clear route starts a controlled multi-frame launch")
+    f.ObstructFlight(true)
+    f.Step(.04)
+    check(not f.Shuttle.Active and f.Shuttle.Flight==nil
+        and f.Shuttle.Hops==0 and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "mid-flight collision cancels the trajectory and clears launch velocity")
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(30)
+    f.Press("F5")
+    f.Press("Zero")
+    f.Position(0)
+    f.Step(0)
+    f.Step(.06)
+    f.Remove()
+    check(not f.Shuttle.Active and f.Shuttle.Flight==nil
+        and not f.State.GetSpotShuttleSnapshot().Ready
+        and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "respawn during a real flight stops momentum and removes the old map's route")
 end
 do
     local f=fixture()

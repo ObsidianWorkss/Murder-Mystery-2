@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.80 — 2026-11-30
+
+- Replace the instant point A to B teleport with a **high-speed curved fling-like flight**. F5 still captures A and B, 0 arms/disarms, and touching A starts a visible flight; the trajectory advances over multiple Heartbeat updates rather than pivoting to B in one frame.
+- Use a sharp initial forward and upward impulse, a short left/right lateral swing and a cubic vertical arc that has zero vertical slope at the destination. The horizontal curve also eases toward zero speed. Flight duration adapts to separation within 0.29–0.95 seconds, with generated velocity capped at 650 studs/s and fully cleared at B. Drive the character with actual physics velocity between frames instead of repeatedly PivotTo-teleporting; only allow a final placement correction within 1.3 studs of B. A short, speed-limited final approach replaces a large snap if physics is delayed.
+- Try ten elevation/side-bend combinations to find a map-safe trajectory before launching; low ceilings select a lower curve, blocked walls refuse the route. Each flight step additionally performs a collidable-world body sweep, and interruptions stop the intentional motion rather than crossing new geometry.
+- Expose active flight phase (Launch, Glide, Landing), progress, selected rise, lateral bend and duration in the Movement status and `GetSpotShuttleSnapshot()`. Re-label the local pads A LAUNCH and B LANDING.
+- Coordinate with existing self anti-fling, auto knife dodge and style movement: anti-fling does not undo deliberate flights, active juke/trickshot is stopped at launch, and no automatic dodge can override the trajectory. Manual stop, character changes, blocked routes and script unload reset speed.
+- Expand source-extracted regressions for smooth diagonal ascent/descent, multi-frame travel, zero-speed landing, low-ceiling fallback, impassable paths, dynamic collisions, interruption and anti-fling coordination. MM2 server authority over replication remains unchanged.
+
 ## 1.0.0-rc.79 — 2026-11-30
 
 - Replace the prior high-speed ping-pong spot shuttle with a **one-way touch teleport**. The existing F5 key still captures A then B; 0 now arms/disarms proximity activation without moving the player. Touching A within a 3.25-stud horizontal radius and 4-stud vertical tolerance teleports immediately to B without auto-return.

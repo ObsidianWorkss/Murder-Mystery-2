@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.79-7499ff" alt="Version 1.0.0-rc.79">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.80-7499ff" alt="Version 1.0.0-rc.80">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.79.** **Movement → Touch teleport A → B** replaces continuous back-and-forth travel. Press **F5** to save Point A, then move elsewhere and press **F5** to save Point B. Glowing local pads label both points. Press **0** to arm or disarm the portal. While armed, entering a 3.25-stud radius around **A** teleports you instantly to **B**, with no automatic bounce-back or leftover launch velocity. Returning to A triggers another teleport after a 750 ms cooldown and leaving the activation area. The portal refuses blocked destinations or conflicting movement modes, and clears its markers on respawn, route reset or unload. Actual server replication of local teleports may be corrected by the game. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.80.** **Movement → Fling spots A to B** replaces the instant A-to-B teleport with a fast, visible, curved launch and controlled smooth landing. Press **F5** at A, then **F5** at B; press **0** to arm or stop the spot. Touching glowing **A** launches your character through a short diagonal and elevated arc to **B** in approximately 0.29–0.95 seconds, depending on distance. The launch steers your character using actual physics velocity, without repeatedly teleporting in midair; it makes only a small final placement correction near B. The planner tries alternative heights and left/right bends, checks solid geometry before launch and during flight, and refuses an unsafe route. Forward motion decelerates naturally at B, where remaining velocity is cleared. Anti-fling and automatic dodge/style moves yield to your intentional launch, while emergency stop, re-capture, respawn and unloading cancel it safely. The 750 ms touch cooldown remains. This moves only your character on your client; server replication is not guaranteed. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

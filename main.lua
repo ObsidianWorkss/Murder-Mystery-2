@@ -17906,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.79"
+State.Version = "1.0.0-rc.80"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -18905,7 +18905,7 @@ if previousStyle and type(previousStyle.OpponentMotion)=="table" then
     end
 end
 State.StyleMoves=style
-local function ownRig()
+    local function ownRig()
     local char=player.Character
     local hum=char and char:FindFirstChildOfClass("Humanoid")
     local root=char and char:FindFirstChild("HumanoidRootPart")
@@ -18913,6 +18913,7 @@ local function ownRig()
         or (State.Invis and (State.Invis.Active or State.Invis.Busy))
         or (State.Fling and State.Fling.Active)
         or (State.FlingQueue and State.FlingQueue.Active)
+        or (State.SpotShuttle and State.SpotShuttle.Flight)
         or State.Config.Fly then return nil end
     return char,hum,root
 end
@@ -22718,6 +22719,7 @@ end
         if mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox() then pause="Paused: menu, chat or character action"
         elseif not dodge.Focused then pause="Paused: window not focused"
         elseif not alive(player) then pause="Waiting for a living round character"
+        elseif State.SpotShuttle and State.SpotShuttle.Flight then pause="Paused during your fling spot"
         elseif State.Invis.Busy or State.ExperimentalInvis and (State.ExperimentalInvis.Active or State.ExperimentalInvis.Busy) then
             pause="Paused during invisibility"
         end
@@ -29220,6 +29222,7 @@ local installAntiFling=function(C)
     local resumeAt,lastToast=-math.huge,-math.huge
     local function paused()
         if (State.Fling and State.Fling.Active) or (State.FlingQueue and State.FlingQueue.Active) then return "Paused while you fling" end
+        if State.SpotShuttle and State.SpotShuttle.Flight then return "Paused during your own fling spot" end
         if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Paused while invisible" end
         return nil
     end
@@ -29708,15 +29711,47 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
 end
 
 do
--- A local touch portal: walking into saved spot A moves this character to B.
+-- A local touch launch: entering A follows a collision-checked arc to B.
 -- No other player's character, game remotes or physics properties are changed.
 local installSpotShuttle=function(C)
     local State=C.State
     local clock=C.Clock or os.clock
     local shuttle={Active=false,Status="F5: save spot 1",Points={},NextSpot=1,
         Hops=0,TriggerRadius=3.25,RearmRadius=4.25,HeightTolerance=4,
-        Cooldown=.75,LastTouchAt=-math.huge,TouchReady=true}
+        Cooldown=.75,LastTouchAt=-math.huge,TouchReady=true,Flight=nil}
     State.SpotShuttle=shuttle
+    function State.SpotFlingPoint(from,to,t,elevation,bend)
+        local u=math.clamp(t,0,1)
+        local delta=to-from
+        local planar=Vector3.new(delta.X,0,delta.Z)
+        local side=planar.Magnitude>.001 and Vector3.new(-planar.Z,0,planar.X).Unit or Vector3.zero
+        -- Immediate diagonal impulse with smooth terminal speed. The vertical
+        -- hump starts with positive velocity but has zero derivative at B.
+        local travel=1-(1-u)*(1-u)
+        local lift=6.75*u*(1-u)*(1-u)
+        local swing=math.sin(math.pi*u)^2
+        return from+delta*travel+Vector3.new(0,(elevation or 0)*lift,0)
+            +side*((bend or 0)*swing)
+    end
+    function State.FindSpotFlingPlan(from,to,character)
+        local distance=(to-from).Magnitude
+        if distance<4 or distance>350 then return nil,"Choose points 4 to 350 studs apart" end
+        local height=math.clamp(4+distance*.16,6,22)
+        local side=math.clamp(distance*.13,2,11)
+        -- Try the tall, visibly curved launch first. Low ceilings cause a
+        -- lower or straighter path to be selected; never tunnel through them.
+        local options={{height,side},{height,-side},{height,0},
+            {height*.65,side*.65},{height*.65,-side*.65},{height*.65,0},
+            {height*.35,side*.35},{height*.35,-side*.35},{height*.35,0},
+            {1.5,0}}
+        for _,option in ipairs(options) do
+            if not C.RouteClear or C.RouteClear(character,from,to,option[1],option[2],State.SpotFlingPoint) then
+                return {From=from,To=to,Elevation=option[1],Bend=option[2],
+                    Duration=math.clamp(distance/255,.29,.95),Distance=distance}
+            end
+        end
+        return nil,"No safe launch arc. Choose clearer spots or a shorter route"
+    end
     local function current()
         local char,hum,root=C.Character()
         if not char or not hum or hum.Health<=0 or not root or root.Anchored then
@@ -29739,14 +29774,20 @@ local installSpotShuttle=function(C)
     end
     function State.GetSpotShuttleSnapshot()
         local one,two=shuttle.Points[1],shuttle.Points[2]
+        local flight=shuttle.Flight
         return {Active=shuttle.Active,Ready=one~=nil and two~=nil,
             Point1=one and one.Frame.Position,Point2=two and two.Frame.Position,
             NextSpot=shuttle.NextSpot,Hops=shuttle.Hops,
             TriggerRadius=shuttle.TriggerRadius,Cooldown=shuttle.Cooldown,
-            TouchReady=shuttle.TouchReady,Status=shuttle.Status}
+            TouchReady=shuttle.TouchReady,Status=shuttle.Status,
+            Flying=flight~=nil,Phase=flight and flight.Phase or "Idle",
+            Progress=flight and flight.Progress or 0,
+            Elevation=flight and flight.Elevation,
+            LateralBend=flight and flight.Bend,
+            FlightDuration=flight and flight.Duration}
     end
     function State.StopSpotShuttle(message)
-        if shuttle.Active and clock()-(shuttle.LastTouchAt or -math.huge)<.25 then
+        if shuttle.Flight or shuttle.Active and clock()-(shuttle.LastTouchAt or -math.huge)<.25 then
             local char,_,root=C.Character()
             if char==shuttle.Character and root and root.Parent and not root.Anchored then
                 root.AssemblyLinearVelocity=Vector3.zero
@@ -29755,6 +29796,7 @@ local installSpotShuttle=function(C)
         end
         shuttle.Active=false
         shuttle.Character=nil
+        shuttle.Flight=nil
         shuttle.TouchReady=true
         shuttle.LastTouchAt=-math.huge
         return true,status(message or "Touch teleport stopped; 0 to arm")
@@ -29779,10 +29821,11 @@ local installSpotShuttle=function(C)
             end
             local distance=(frame.Position-shuttle.Points[1].Frame.Position).Magnitude
             if distance<4 then return false,status("Move at least 4 studs before saving spot 2") end
+            if distance>350 then return false,status("Keep spot B within 350 studs of A") end
             shuttle.Points[2]={Frame=frame,Scope=scope}
             shuttle.NextSpot=1
             if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
-            return true,status(("Spot B saved (%.0f studs). Press 0 to arm A to B teleport."):format(distance))
+            return true,status(("Spot B saved (%.0f studs). Press 0 to arm A to B fling."):format(distance))
         end
         shuttle.Points={{Frame=frame,Scope=scope}}
         shuttle.NextSpot=2
@@ -29803,7 +29846,7 @@ local installSpotShuttle=function(C)
         shuttle.TouchReady=true
         shuttle.LastTouchAt=-math.huge
         shuttle.Hops=0
-        return true,status("Portal armed. Touch A to teleport to B. Press 0 to stop.")
+        return true,status("Fling spot armed. Touch A to launch to B. Press 0 to stop.")
     end
     local function insideA(position, radius)
         local first=shuttle.Points[1]
@@ -29822,10 +29865,63 @@ local installSpotShuttle=function(C)
             return false
         end
         local target=shuttle.Points[2]
-        if not target or C.Scope and C.Scope(root)~=target.Scope then
+        if not target or not shuttle.Flight and C.Scope and C.Scope(root)~=target.Scope then
             State.ClearSpotShuttle()
             status("Map changed; save both spots again")
             return false
+        end
+        local flight=shuttle.Flight
+        if flight then
+            if now<flight.StartedAt or now-flight.StartedAt>flight.Duration+.3 then
+                State.StopSpotShuttle("Flight timing lost; stopped")
+                return false
+            end
+            local progress=math.clamp((now-flight.StartedAt)/flight.Duration,0,1)
+            local nextPosition=State.SpotFlingPoint(flight.From,flight.To,progress,
+                flight.Elevation,flight.Bend)
+            if progress<1 and (root.Position-nextPosition).Magnitude>math.max(14,flight.Distance*.22) then
+                State.StopSpotShuttle("Flight drifted from the safe arc; stopped")
+                return false
+            end
+            if C.SegmentClear and not C.SegmentClear(char,root,root.Position,nextPosition) then
+                State.StopSpotShuttle("Launch blocked by map geometry; stopped")
+                return false
+            end
+            local elapsed=math.max(.008,now-(flight.LastAt or flight.StartedAt))
+            local delta=nextPosition-root.Position
+            local speed=delta.Magnitude/elapsed
+            local velocity=delta.Magnitude>.001 and delta.Unit*math.min(speed,650) or Vector3.zero
+            if progress>=1 and delta.Magnitude>1.2 then
+                -- A lagged physics frame must not be hidden by a long final
+                -- teleport. Steer slowly into B for a short landing window.
+                if now-flight.StartedAt>flight.Duration+.24 then
+                    State.StopSpotShuttle("Landing was not confirmed; stopped")
+                    return false
+                end
+                velocity=delta.Unit*math.min(90,delta.Magnitude/.09)
+            elseif progress>=1 then
+                velocity=Vector3.zero
+            end
+            local ok,moved=pcall(C.MoveTo,char,root,target.Frame and progress>=1
+                and target.Frame or C.PositionFrame(nextPosition,root),velocity)
+            if not ok or moved==false then
+                State.StopSpotShuttle("Launch movement refused; stopped")
+                return false
+            end
+            local landed=progress>=1 and (root.Position-target.Frame.Position).Magnitude<=1.2
+            if landed then
+                root.AssemblyLinearVelocity=Vector3.zero
+                root.AssemblyAngularVelocity=Vector3.zero
+            end
+            flight.LastAt=now
+            flight.Progress=progress
+            flight.Phase=progress<.28 and "Launch" or progress<.72 and "Glide" or "Landing"
+            if landed then
+                shuttle.Flight=nil
+                shuttle.Hops+=1
+                status(("Smooth landing at B (%d). Return to A to launch again."):format(shuttle.Hops))
+            end
+            return true
         end
         if not shuttle.TouchReady then
             if not insideA(root.Position,shuttle.RearmRadius) then
@@ -29835,18 +29931,24 @@ local installSpotShuttle=function(C)
         end
         if now-shuttle.LastTouchAt<shuttle.Cooldown or not insideA(root.Position,shuttle.TriggerRadius) then return false end
         if not C.IsSafe or not C.IsSafe(target.Frame,char) then
-            State.StopSpotShuttle("Destination B blocked; teleport stopped")
+            State.StopSpotShuttle("Destination B blocked; launch stopped")
             return false
         end
-        local moved,accepted=pcall(C.MoveTo,char,root,target.Frame,Vector3.zero)
-        if not moved or accepted==false then
-            State.StopSpotShuttle("Teleport refused; stopped")
+        local flightPlan,why=State.FindSpotFlingPlan(root.Position,target.Frame.Position,char)
+        if not flightPlan then
+            State.StopSpotShuttle(why)
             return false
         end
-        shuttle.Hops+=1
+        if State.StopStyleMove then State.StopStyleMove("Stopped for fling spot") end
+        flightPlan.StartedAt=now
+        flightPlan.LastAt=now
+        flightPlan.Progress=0
+        flightPlan.Phase="Launch"
+        shuttle.Flight=flightPlan
         shuttle.LastTouchAt=now
         shuttle.TouchReady=false
-        status(("Teleported A to B (%d). Walk into A again to repeat."):format(shuttle.Hops))
+        status(("Launching to B: %.1f studs elevation, %.2fs flight"):format(
+            flightPlan.Elevation,flightPlan.Duration))
         return true
     end
     function shuttle.Press(input,processed)
@@ -29880,7 +29982,7 @@ local function updateSpotMarkers(points)
     spotMarkerFolder.Parent=workspace
     for index,point in ipairs(points) do
         local marker=Instance.new("Part")
-        marker.Name=index==1 and "PointA_TouchToTeleport" or "PointB_Destination"
+        marker.Name=index==1 and "PointA_TouchToFling" or "PointB_SmoothLanding"
         marker.Shape=Enum.PartType.Cylinder
         marker.Size=Vector3.new(.16,5.5,5.5)
         marker.CFrame=CFrame.new(point.Frame.Position-Vector3.new(0,2.8,0))
@@ -29906,7 +30008,7 @@ local function updateSpotMarkers(points)
         text.TextSize=17
         text.TextStrokeTransparency=.32
         text.TextColor3=Color3.fromRGB(243,248,255)
-        text.Text=index==1 and "A  TOUCH" or "B  ARRIVAL"
+        text.Text=index==1 and "A  LAUNCH" or "B  LANDING"
         text.Parent=label
     end
 end
@@ -29914,6 +30016,48 @@ end
 installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartbeat,
     CharacterRemoving=player.CharacterRemoving,Connect=connect,
     UpdateMarkers=updateSpotMarkers,
+    PositionFrame=function(position,root)
+        return CFrame.new(position)*root.CFrame.Rotation
+    end,
+    RouteClear=function(char,from,to,elevation,bend,pointAt)
+        local bounds=math.clamp(math.ceil((to-from).Magnitude/6),12,36)
+        local filter=RaycastParams.new()
+        filter.FilterType=Enum.RaycastFilterType.Exclude
+        local ignore={char}
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other.Character and other.Character~=char then table.insert(ignore,other.Character) end
+        end
+        filter.FilterDescendantsInstances=ignore
+        filter.RespectCanCollide=true
+        filter.IgnoreWater=true
+        -- Center above the root so the sweep includes the head and upper
+        -- torso, but keeps the bottom clear of the supporting floor.
+        local sweepSize=Vector3.new(1.55,4,1.55)
+        local previous=from
+        for i=1,bounds do
+            local point=pointAt(from,to,i/bounds,elevation,bend)
+            local delta=point-previous
+            if delta.Magnitude>.01 and workspace:Blockcast(CFrame.new(previous+Vector3.new(0,.4,0)),
+                sweepSize,delta,filter) then return false end
+            previous=point
+        end
+        return true
+    end,
+    SegmentClear=function(char,root,from,to)
+        local delta=to-from
+        if delta.Magnitude<=.01 then return true end
+        local filter=RaycastParams.new()
+        filter.FilterType=Enum.RaycastFilterType.Exclude
+        local ignore={char}
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other.Character and other.Character~=char then table.insert(ignore,other.Character) end
+        end
+        filter.FilterDescendantsInstances=ignore
+        filter.RespectCanCollide=true
+        filter.IgnoreWater=true
+        return workspace:Blockcast(CFrame.new(from+Vector3.new(0,.4,0)),Vector3.new(1.55,4,1.55),
+            delta,filter)==nil
+    end,
     Character=function()
         local char=player.Character
         return char,char and char:FindFirstChildOfClass("Humanoid"),
@@ -29947,10 +30091,16 @@ installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartb
         return #workspace:GetPartBoundsInBox(frame,Vector3.new(1.5,3,1.5),overlap)==0
     end,
     MoveTo=function(char,root,frame,velocity)
-        local rotation=root.CFrame.Rotation
-        local destination=CFrame.new(frame.Position)*rotation
-        char:PivotTo(destination*root.CFrame:ToObjectSpace(char:GetPivot()))
         root.AssemblyAngularVelocity=Vector3.zero
+        if velocity.Magnitude>.01 then
+            -- A real physics velocity makes the character visibly fly along
+            -- the path. No repeated PivotTo teleport is used in midair.
+            root.AssemblyLinearVelocity=velocity
+            return true
+        end
+        local destination=CFrame.new(frame.Position)*root.CFrame.Rotation
+        if (frame.Position-root.Position).Magnitude>1.3 then return false end
+        char:PivotTo(destination*root.CFrame:ToObjectSpace(char:GetPivot()))
         root.AssemblyLinearVelocity=velocity
         return true
     end,
@@ -30469,7 +30619,7 @@ local createMobileUI = function(C)
     page("AntiFling",movementPage,"Anti-fling","shield")
     local movement=page("Invisibility",movementPage,"Invisibility","ghost")
     local travel=page("Teleports",movementPage,"Teleports","map-pin")
-    local spots=page("SpotShuttle",movementPage,"Touch teleport A → B","route")
+    local spots=page("SpotShuttle",movementPage,"Fling spots A to B","route")
     local voting=page("MapVoting",movementPage,"Map Voting","vote")
     local animations=page("Animations",movementPage,"Animations","sparkles")
     local visualsPage=tab("Visuals","eye")
@@ -30584,13 +30734,13 @@ local createMobileUI = function(C)
         end})
     option(home,"Aim assist","Aim","Master switch for every aim feature.")
     if State.SpotShuttle then
-        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves Point A, then Point B. Press 0 to arm the portal. Walk into glowing Point A to teleport instantly to B. Press 0 again to disable. A third F5 replaces A."})
+        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves Point A, then Point B. Press 0 to arm the launch. Touch glowing A to fling through a controlled diagonal arc and land at B. Press 0 again to stop. F5 replaces the route."})
         spots:Button({Title="Save next spot",Desc="Same action as F5",Callback=function()
             suppressInput()
             local ok,message=State.SaveSpotShuttlePoint()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
         end})
-        spots:Button({Title="Arm / disarm touch portal",Desc="Same action as 0",Callback=function()
+        spots:Button({Title="Arm / stop fling spot",Desc="Same action as 0",Callback=function()
             suppressInput()
             local ok,message=State.ToggleSpotShuttle()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
@@ -31929,7 +32079,7 @@ local createMobileUI = function(C)
                 if record.Charging or (record.StabbingUntil or 0)>os.clock() then pendingWeapon=true; break end
             end
             emergencyButton.Visible=mobile.Mode=="Mobile" and State.Config.MobileShortcuts==false and not mobile.MenuOpen
-                and ((State.FlingQueue and State.FlingQueue.Active) or (State.KillAura and State.KillAura.Enabled) or (State.Invis and (State.Invis.Active or State.Invis.Busy)) or (fling and fling.Active) or (actions and actions.Enabled) or pendingWeapon or State.Config.AutoPickup or State.Config.AutoKnifeDodge
+                and ((State.FlingQueue and State.FlingQueue.Active) or (State.KillAura and State.KillAura.Enabled) or (State.Invis and (State.Invis.Active or State.Invis.Busy)) or (fling and fling.Active) or (State.SpotShuttle and State.SpotShuttle.Flight) or (actions and actions.Enabled) or pendingWeapon or State.Config.AutoPickup or State.Config.AutoKnifeDodge
                     or State.Config.Triggerbot or State.Config.KnifeTriggerbot
                     or State.Config.Fly or State.Config.Noclip or State.Config.SpeedBoost or State.Config.JumpBoost or State.Config.InfiniteJump) or false
         end
@@ -31957,10 +32107,15 @@ local createMobileUI = function(C)
         end
         if mobile.SpotShuttleStatus and State.SpotShuttle then
             local spot=State.GetSpotShuttleSnapshot()
-            local summary=spot.Status..("\nState: %s | Saved: %s | Teleports: %d | Touch radius: %.1f studs")
+            local summary=spot.Status..("\nState: %s | Saved: %s | Flights: %d | Touch radius: %.1f studs")
                 :format(spot.Active and "ACTIVE" or "STOPPED",
                     spot.Ready and "A + B" or (spot.Point1 and "A only" or "none"),
                     spot.Hops,spot.TriggerRadius)
+            if spot.Flying then
+                summary..=("\nFlight: %s | %d%% | Rise %.1f studs | Bend %.1f studs")
+                    :format(spot.Phase,math.floor(spot.Progress*100),
+                        spot.Elevation or 0,spot.LateralBend or 0)
+            end
             updateDescription(mobile.SpotShuttleStatus,"SpotShuttle",summary)
         end
         if State.Invis and mobile.InvisibilityStatus and mobile.InvisibilityStatus.ParagraphFrame and mobile.LastInvisibilityStatus~=State.Invis.Status then

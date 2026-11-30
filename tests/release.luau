@@ -762,6 +762,13 @@ do
     State.Fling.Active=false; spinnerRoot.AssemblyAngularVelocity=vector(0,0,0)
     move(0,0,0); move(0,0,1100)
     check(guard.Stopped==3,"anti-fling waits briefly after your fling ends")
+    State.SpotShuttle={Flight={StartedAt=now}}
+    move(0,220,300)
+    check(guard.Stopped==3 and guard.Status=="Paused during your own fling spot",
+        "anti-fling never cancels a deliberately activated curved A-to-B fling")
+    State.SpotShuttle.Flight=nil
+    move(0,0,0);move(0,0,1100)
+    check(guard.Stopped==3,"anti-fling retains a recovery grace after a fling spot flight")
     now+=1; move(0,0,0); myRoot.CFrame={"late"}; move(0,0,1100)
     check(guard.Stopped==4,"anti-fling resumes after the wait")
     State.Invis={Active=true}; move(0,0,0); move(0,0,1100)
