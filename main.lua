@@ -17704,6 +17704,7 @@ local previousBehavior = env.MM2Assist and env.MM2Assist.BehaviorRecorder
 do
     local oldSpot=env.MM2Assist and env.MM2Assist.SpotShuttle
     if oldSpot and type(oldSpot.Points)=="table" then
+        previousMode.SpotMode=oldSpot.Mode
         local a,b=oldSpot.Points[1],oldSpot.Points[2]
         if a and b and typeof(a.Frame)=="CFrame" and typeof(b.Frame)=="CFrame"
             and a.Scope and a.Scope==b.Scope then
@@ -17916,7 +17917,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.80"
+State.Version = "1.0.0-rc.81"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -29728,7 +29729,8 @@ local installSpotShuttle=function(C)
     local clock=C.Clock or os.clock
     local shuttle={Active=false,Status="F5: save spot 1",Points={},NextSpot=1,
         Hops=0,TriggerRadius=3.25,RearmRadius=4.25,HeightTolerance=4,
-        Cooldown=.75,LastTouchAt=-math.huge,TouchReady=true,Flight=nil}
+        Cooldown=.75,LastTouchAt=-math.huge,TouchReady=true,Flight=nil,
+        Mode=C.RestoreMode=="TP" and "TP" or "Fling"}
     State.SpotShuttle=shuttle
     function State.SpotFlingPoint(from,to,t,elevation,bend)
         local u=math.clamp(t,0,1)
@@ -29785,7 +29787,7 @@ local installSpotShuttle=function(C)
     function State.GetSpotShuttleSnapshot()
         local one,two=shuttle.Points[1],shuttle.Points[2]
         local flight=shuttle.Flight
-        return {Active=shuttle.Active,Ready=one~=nil and two~=nil,
+        return {Active=shuttle.Active,Ready=one~=nil and two~=nil,Mode=shuttle.Mode,
             Point1=one and one.Frame.Position,Point2=two and two.Frame.Position,
             NextSpot=shuttle.NextSpot,Hops=shuttle.Hops,
             TriggerRadius=shuttle.TriggerRadius,Cooldown=shuttle.Cooldown,
@@ -29809,13 +29811,28 @@ local installSpotShuttle=function(C)
         shuttle.Flight=nil
         shuttle.TouchReady=true
         shuttle.LastTouchAt=-math.huge
-        return true,status(message or "Touch teleport stopped; 0 to arm")
+        return true,status(message or "Travel spot stopped; press 0 to arm")
+    end
+    function State.SetSpotShuttleMode(mode)
+        if mode~="TP" and mode~="Fling" then return false,"Choose TP or Fling mode" end
+        if shuttle.Mode==mode then
+            return true,status(mode..(shuttle.Active
+                and " mode already armed. Press 0 to stop."
+                or " mode selected. Press 0 to arm."))
+        end
+        if shuttle.Active then State.StopSpotShuttle("Changing travel mode") end
+        shuttle.Mode=mode
+        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points,mode) end
+        return true,status(mode.." mode selected. Press 0 to arm.")
+    end
+    function State.CycleSpotShuttleMode()
+        return State.SetSpotShuttleMode(shuttle.Mode=="Fling" and "TP" or "Fling")
     end
     function State.ClearSpotShuttle()
         State.StopSpotShuttle("Spots cleared")
         shuttle.Points={}
         shuttle.NextSpot=1
-        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
+        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points,shuttle.Mode) end
         return true,status("Spots cleared. F5: save spot 1")
     end
     function State.SaveSpotShuttlePoint()
@@ -29834,12 +29851,12 @@ local installSpotShuttle=function(C)
             if distance>350 then return false,status("Keep spot B within 350 studs of A") end
             shuttle.Points[2]={Frame=frame,Scope=scope}
             shuttle.NextSpot=1
-            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
-            return true,status(("Spot B saved (%.0f studs). Press 0 to arm A to B fling."):format(distance))
+            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points,shuttle.Mode) end
+            return true,status(("Spot B saved (%.0f studs). %s mode ready; press 0 to arm."):format(distance,shuttle.Mode))
         end
         shuttle.Points={{Frame=frame,Scope=scope}}
         shuttle.NextSpot=2
-        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
+        if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points,shuttle.Mode) end
         return true,status("Spot A saved. Move to spot B and press F5.")
     end
     function State.ToggleSpotShuttle()
@@ -29856,7 +29873,7 @@ local installSpotShuttle=function(C)
         shuttle.TouchReady=true
         shuttle.LastTouchAt=-math.huge
         shuttle.Hops=0
-        return true,status("Fling spot armed. Touch A to launch to B. Press 0 to stop.")
+        return true,status(shuttle.Mode.." mode armed. Touch A to travel to B. Press 0 to stop.")
     end
     local function insideA(position, radius)
         local first=shuttle.Points[1]
@@ -29944,6 +29961,18 @@ local installSpotShuttle=function(C)
             State.StopSpotShuttle("Destination B blocked; launch stopped")
             return false
         end
+        if shuttle.Mode=="TP" then
+            local ok,moved=pcall(C.TeleportTo,char,root,target.Frame)
+            if not ok or moved==false then
+                State.StopSpotShuttle("Teleport movement refused; stopped")
+                return false
+            end
+            shuttle.Hops+=1
+            shuttle.LastTouchAt=now
+            shuttle.TouchReady=false
+            status(("Teleported A to B (%d). Leave A before another touch."):format(shuttle.Hops))
+            return true
+        end
         local flightPlan,why=State.FindSpotFlingPlan(root.Position,target.Frame.Position,char)
         if not flightPlan then
             State.StopSpotShuttle(why)
@@ -29965,10 +29994,14 @@ local installSpotShuttle=function(C)
         if processed or not State.Running or input.UserInputType~=Enum.UserInputType.Keyboard then return nil end
         if C.InputBlocked and C.InputBlocked() then return nil end
         local action=input.KeyCode
-        if action~=Enum.KeyCode.F5 and action~=Enum.KeyCode.Zero then return nil end
+        if action~=Enum.KeyCode.F5 and action~=Enum.KeyCode.Zero
+            and action~=Enum.KeyCode.KeypadZero and action~=Enum.KeyCode.Nine
+            and action~=Enum.KeyCode.KeypadNine then return nil end
         local accepted,message
         if action==Enum.KeyCode.F5 then
             accepted,message=State.SaveSpotShuttlePoint()
+        elseif action==Enum.KeyCode.Nine or action==Enum.KeyCode.KeypadNine then
+            accepted,message=State.CycleSpotShuttleMode()
         else
             accepted,message=State.ToggleSpotShuttle()
         end
@@ -29991,14 +30024,14 @@ local installSpotShuttle=function(C)
             and C.IsSafe(restored[2].Frame,char) then
             shuttle.Points=restored
             shuttle.NextSpot=1
-            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
-            status("Saved A/B fling spots restored. Press 0 to arm.")
+            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points,shuttle.Mode) end
+            status("Saved A/B spots restored in "..shuttle.Mode.." mode. Press 0 to arm.")
         end
     end
 end
 
 local spotMarkerFolder
-local function updateSpotMarkers(points)
+local function updateSpotMarkers(points,mode)
     if spotMarkerFolder then spotMarkerFolder:Destroy();spotMarkerFolder=nil end
     if #points==0 then return end
     spotMarkerFolder=Instance.new("Folder")
@@ -30006,7 +30039,8 @@ local function updateSpotMarkers(points)
     spotMarkerFolder.Parent=workspace
     for index,point in ipairs(points) do
         local marker=Instance.new("Part")
-        marker.Name=index==1 and "PointA_TouchToFling" or "PointB_SmoothLanding"
+        marker.Name=index==1 and (mode=="TP" and "PointA_TouchToTeleport" or "PointA_TouchToFling")
+            or (mode=="TP" and "PointB_Destination" or "PointB_SmoothLanding")
         marker.Shape=Enum.PartType.Cylinder
         marker.Size=Vector3.new(.16,5.5,5.5)
         marker.CFrame=CFrame.new(point.Frame.Position-Vector3.new(0,2.8,0))
@@ -30032,7 +30066,8 @@ local function updateSpotMarkers(points)
         text.TextSize=17
         text.TextStrokeTransparency=.32
         text.TextColor3=Color3.fromRGB(243,248,255)
-        text.Text=index==1 and "A  LAUNCH" or "B  LANDING"
+        text.Text=index==1 and (mode=="TP" and "A  TELEPORT" or "A  LAUNCH")
+            or (mode=="TP" and "B  ARRIVAL" or "B  LANDING")
         text.Parent=label
     end
 end
@@ -30040,6 +30075,7 @@ end
 installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartbeat,
     CharacterRemoving=player.CharacterRemoving,Connect=connect,
     RestorePoints=previousMode.SpotRoute,
+    RestoreMode=previousMode.SpotMode,
     UpdateMarkers=updateSpotMarkers,
     PositionFrame=function(position,root)
         return CFrame.new(position)*root.CFrame.Rotation
@@ -30129,6 +30165,13 @@ installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartb
         root.AssemblyLinearVelocity=velocity
         return true
     end,
+    TeleportTo=function(char,root,frame)
+        local destination=CFrame.new(frame.Position)*root.CFrame.Rotation
+        char:PivotTo(destination*root.CFrame:ToObjectSpace(char:GetPivot()))
+        root.AssemblyAngularVelocity=Vector3.zero
+        root.AssemblyLinearVelocity=Vector3.zero
+        return true
+    end,
     InputBlocked=function()
         return State.MobileUI and State.MobileUI.MenuOpen or mobileBlocked()
             or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil
@@ -30146,7 +30189,7 @@ local installKeybinds=function(C)
     local reserved={}
     for _,name in ipairs({"W","A","S","D","Space","LeftShift","RightShift","LeftControl","E","Slash","Tab","Escape",
         "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F9","F11","F12","Unknown",
-        "Zero","F5","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
+        "Zero","KeypadZero","F5","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","KeypadNine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
     local function flip(key) cfg[key]=not cfg[key]; return cfg[key] end
     -- A key and its menu toggle share one path (State.MobileUI.SetOption), so both behave the same.
     local function toggle(key)
@@ -30644,7 +30687,7 @@ local createMobileUI = function(C)
     page("AntiFling",movementPage,"Anti-fling","shield")
     local movement=page("Invisibility",movementPage,"Invisibility","ghost")
     local travel=page("Teleports",movementPage,"Teleports","map-pin")
-    local spots=page("SpotShuttle",movementPage,"Fling spots A to B","route")
+    local spots=page("SpotShuttle",movementPage,"A to B travel spots","route")
     local voting=page("MapVoting",movementPage,"Map Voting","vote")
     local animations=page("Animations",movementPage,"Animations","sparkles")
     local visualsPage=tab("Visuals","eye")
@@ -30759,13 +30802,23 @@ local createMobileUI = function(C)
         end})
     option(home,"Aim assist","Aim","Master switch for every aim feature.")
     if State.SpotShuttle then
-        spots:Paragraph({Title="Fixed PC keys",Desc="F5 saves Point A, then Point B. Press 0 to arm the launch. Touch glowing A to fling through a controlled diagonal arc and land at B. Press 0 again to stop. F5 replaces the route."})
+        spots:Paragraph({Title="PC controls",Desc="F5 saves A then B. 9 changes between TP and Fling mode. 0 arms or stops. Touch A to travel to B in the selected mode."})
+        spots:Button({Title="TP mode",Desc="Instant A to B arrival",Callback=function()
+            suppressInput()
+            local ok,message=State.SetSpotShuttleMode("TP")
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
+        end})
+        spots:Button({Title="Fling mode",Desc="Fast curved launch with smooth landing",Callback=function()
+            suppressInput()
+            local ok,message=State.SetSpotShuttleMode("Fling")
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
+        end})
         spots:Button({Title="Save next spot",Desc="Same action as F5",Callback=function()
             suppressInput()
             local ok,message=State.SaveSpotShuttlePoint()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
         end})
-        spots:Button({Title="Arm / stop fling spot",Desc="Same action as 0",Callback=function()
+        spots:Button({Title="Arm / stop travel spot",Desc="Same action as 0",Callback=function()
             suppressInput()
             local ok,message=State.ToggleSpotShuttle()
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end
@@ -32132,8 +32185,8 @@ local createMobileUI = function(C)
         end
         if mobile.SpotShuttleStatus and State.SpotShuttle then
             local spot=State.GetSpotShuttleSnapshot()
-            local summary=spot.Status..("\nState: %s | Saved: %s | Flights: %d | Touch radius: %.1f studs")
-                :format(spot.Active and "ACTIVE" or "STOPPED",
+            local summary=spot.Status..("\nMode: %s (press 9) | State: %s | Saved: %s | Trips: %d | Touch radius: %.1f studs")
+                :format(spot.Mode,spot.Active and "ACTIVE" or "STOPPED",
                     spot.Ready and "A + B" or (spot.Point1 and "A only" or "none"),
                     spot.Hops,spot.TriggerRadius)
             if spot.Flying then

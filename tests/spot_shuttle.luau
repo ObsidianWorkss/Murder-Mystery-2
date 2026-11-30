@@ -21,9 +21,11 @@ vectorMeta.__index=function(v,k)
 end
 Vector3.zero=vec(0)
 Vector3.new=vec
-local Enum={UserInputType={Keyboard="Keyboard"},KeyCode={F5="F5",Zero="Zero",F6="F6"}}
+local Enum={UserInputType={Keyboard="Keyboard"},KeyCode={
+    F5="F5",Zero="Zero",KeypadZero="KeypadZero",
+    Nine="Nine",KeypadNine="KeypadNine",F6="F6"}}
 -- INSERT_SPOT_SHUTTLE
-local function fixture(restored)
+local function fixture(restored,previousMode)
     local State={Running=true}
     local now=10
     local scope="Map A"
@@ -34,7 +36,8 @@ local function fixture(restored)
     local headroom=nil
     local allowedSide=nil
     local simulatePhysics=false
-    local safeCalls,moveCalls,markerUpdates,markerCount=0,0,0,0
+    local safeCalls,moveCalls,markerUpdates,markerCount,teleports=0,0,0,0,0
+    local markerMode
     local routeChecks,segmentChecks=0,0
     local char={}
     local hum={Health=100}
@@ -46,6 +49,7 @@ local function fixture(restored)
     installSpotShuttle({State=State,Clock=function() return now end,
         Input=inputSignal,Heartbeat=heartbeatSignal,CharacterRemoving=removingSignal,
         RestorePoints=restored,
+        RestoreMode=previousMode,
         Character=function() return char,hum,root end,
         Scope=function() return scope end,
         Blocked=function() return blockedMode end,
@@ -59,7 +63,7 @@ local function fixture(restored)
         end,
         SegmentClear=function() segmentChecks+=1;return not blockedDuringFlight end,
         PositionFrame=function(point) return {Position=point} end,
-        UpdateMarkers=function(points) markerUpdates+=1;markerCount=#points end,
+        UpdateMarkers=function(points,mode) markerUpdates+=1;markerCount=#points;markerMode=mode end,
         MoveTo=function(_,currentRoot,frame,velocity)
             moveCalls+=1
             if not simulatePhysics or velocity.Magnitude<=.01 then
@@ -67,6 +71,14 @@ local function fixture(restored)
                 currentRoot.CFrame=frame
             end
             currentRoot.AssemblyLinearVelocity=velocity
+            return true
+        end,
+        TeleportTo=function(_,currentRoot,frame)
+            teleports+=1
+            currentRoot.Position=frame.Position
+            currentRoot.CFrame=frame
+            currentRoot.AssemblyLinearVelocity=Vector3.zero
+            currentRoot.AssemblyAngularVelocity=Vector3.zero
             return true
         end,
         Connect=function(signal,callback) listeners[signal]=callback end,
@@ -103,7 +115,9 @@ local function fixture(restored)
     function f.SegmentChecks() return segmentChecks end
     function f.SafeCalls() return safeCalls end
     function f.Moves() return moveCalls end
+    function f.Teleports() return teleports end
     function f.Markers() return markerCount,markerUpdates end
+    function f.MarkerMode() return markerMode end
     function f.Notifications() return notifications end
     return f
 end
@@ -120,6 +134,91 @@ do
     local rejected=fixture(old)
     check(not rejected.State.GetSpotShuttleSnapshot().Ready and rejected.Markers()==0,
         "old launch spots from a different map are not restored after reload")
+    local restoredTP=fixture({old[1],{Frame={Position=vec(18,10,0)},Scope="Map A"}},"TP")
+    check(restoredTP.State.GetSpotShuttleSnapshot().Mode=="TP"
+        and restoredTP.State.GetSpotShuttleSnapshot().Ready
+        and not restoredTP.Shuttle.Active and restoredTP.MarkerMode()=="TP",
+        "TP mode and saved A/B coordinates persist across safe same-map reload without activating")
+end
+do
+    local f=fixture()
+    check(f.State.GetSpotShuttleSnapshot().Mode=="Fling",
+        "existing users retain Fling mode as the default")
+    check(not f.State.SetSpotShuttleMode("Unknown")
+        and f.Shuttle.Mode=="Fling",
+        "invalid movement mode cannot change the selected mode")
+    check(f.Press("Nine",true)==nil and f.Shuttle.Mode=="Fling",
+        "processed 9 key presses are ignored")
+    f.Block("Typing")
+    check(f.Press("Nine")==nil and f.Shuttle.Mode=="Fling",
+        "9 never changes modes while a text field or menu is active")
+    f.Block()
+    local modeMessage=f.Press("Nine")
+    check(modeMessage=="TP mode selected. Press 0 to arm."
+        and f.State.GetSpotShuttleSnapshot().Mode=="TP",
+        "9 switches directly to TP mode and explains how to activate it")
+    check(f.Press("Nine")=="Fling mode selected. Press 0 to arm."
+        and f.State.GetSpotShuttleSnapshot().Mode=="Fling",
+        "pressing 9 again switches straight back to the curved launch")
+    check(f.Press("KeypadNine"):find("TP mode selected",1,true)~=nil
+        and f.Shuttle.Mode=="TP",
+        "numeric keypad 9 also selects the next movement mode")
+    check(f.Press("KeypadNine"):find("Fling mode selected",1,true)~=nil
+        and f.Shuttle.Mode=="Fling",
+        "numeric keypad 9 cycles back to Fling without changing the saved spots")
+    check(f.Press("F6")==nil and f.Shuttle.Mode=="Fling",
+        "mode key does not interfere with other gameplay keybinds")
+end
+do
+    local f=fixture()
+    f.Press("F5")
+    f.Position(20)
+    f.Press("F5")
+    check(f.MarkerMode()=="Fling","saved pads initially use fling-mode appearance")
+    f.Press("Nine")
+    check(f.MarkerMode()=="TP" and f.Markers()==2
+        and f.State.GetSpotShuttleSnapshot().Ready,
+        "changing modes relabels both portal pads but never erases either saved position")
+    f.Press("KeypadZero")
+    local sameOK,sameMessage=f.State.SetSpotShuttleMode("TP")
+    check(sameOK and sameMessage=="TP mode already armed. Press 0 to stop."
+        and f.Shuttle.Active and f.Shuttle.Mode=="TP",
+        "selecting the already armed mode does not unintentionally stop the portal")
+    f.Step(0)
+    check(f.Teleports()==0 and not f.Shuttle.Flight and f.Root.Position.X==20,
+        "arming TP mode while standing at B does not automatically move")
+    f.Position(0)
+    f.Step(.02)
+    check(f.Teleports()==1 and f.Moves()==0 and not f.Shuttle.Flight
+        and f.Shuttle.Hops==1 and f.Root.Position.X==20
+        and f.Root.AssemblyLinearVelocity.Magnitude==0,
+        "entering A in TP mode instantly arrives at B with no fling momentum")
+    check(f.RouteChecks()==0 and f.State.GetSpotShuttleSnapshot().Mode=="TP",
+        "direct TP mode does not require a curved-flight route")
+    f.Step(.02)
+    f.Position(0)
+    f.Step(.4)
+    check(f.Teleports()==1,"TP mode preserves the contact cooldown and avoids bounce loops")
+    f.Step(.5)
+    check(f.Teleports()==2 and f.Shuttle.Hops==2 and f.Root.Position.X==20,
+        "revisiting A after cooldown triggers another one-way TP")
+    f.Press("Nine")
+    check(f.Shuttle.Mode=="Fling" and not f.Shuttle.Active
+        and f.State.GetSpotShuttleSnapshot().Ready and f.MarkerMode()=="Fling",
+        "switching back to Fling mode while armed disarms safely but retains both points")
+    f.Press("Zero")
+    f.Position(0)
+    f.Step(1)
+    check(f.Shuttle.Flight~=nil and f.Teleports()==2,
+        "re-arming after mode change uses the fling trajectory, not an instant TP")
+    f.Step(.06)
+    check(f.Root.AssemblyLinearVelocity.Magnitude>0,
+        "the launch has active forward velocity before switching modes")
+    f.Press("Nine")
+    check(not f.Shuttle.Active and f.Shuttle.Flight==nil
+        and f.Shuttle.Mode=="TP" and f.Root.AssemblyLinearVelocity.Magnitude==0
+        and f.State.GetSpotShuttleSnapshot().Ready,
+        "pressing 9 mid-flight safely stops the launch and selects TP without losing points")
 end
 do
     local f=fixture()

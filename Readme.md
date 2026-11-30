@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.80-7499ff" alt="Version 1.0.0-rc.80">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.81-7499ff" alt="Version 1.0.0-rc.81">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.80.** **Movement → Fling spots A to B** replaces the instant A-to-B teleport with a fast, visible, curved launch and controlled smooth landing. Press **F5** at A, then **F5** at B; press **0** to arm or stop the spot. Touching glowing **A** launches your character through a short diagonal and elevated arc to **B** in approximately 0.29–0.95 seconds, depending on distance. The launch steers your character using actual physics velocity, without repeatedly teleporting in midair; it makes only a small final placement correction near B. The planner tries alternative heights and left/right bends, checks solid geometry before launch and during flight, and refuses an unsafe route. Forward motion decelerates naturally at B, where remaining velocity is cleared. Anti-fling and automatic dodge/style moves yield to your intentional launch, while emergency stop, re-capture, respawn and unloading cancel it safely. The 750 ms touch cooldown remains. This moves only your character on your client; server replication is not guaranteed. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.81.** **Movement → A to B travel spots** now has two selectable modes. Press **F5** at A, move to B and press **F5** again. Press **9** to switch between **TP Mode** (immediate arrival) and **Fling Mode** (fast, visible curved flight with a controlled landing), then press **0** to arm or stop the selected mode. Touching glowing A sends you to B. Both modes use the same saved locations, preserve the 750 ms cooldown and safe destination checks, and never bounce automatically back to A. The menu includes separate TP/Fling buttons and displays the current mode; markers change their labels to match. Switching modes during a flight stops it safely and leaves the saved spots intact. Your selected mode and same-map A/B spots are retained on compatible reloads, but the travel spot remains disarmed after reload. MM2 server authority can still correct client-side movement. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

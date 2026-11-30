@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.81 — 2026-11-30
+
+- Add two selectable A-to-B travel spot modes sharing the existing saved coordinates: **TP** instantly moves the local character to B with zero velocity, while **Fling** retains the rc.80 geometry-aware, elevated diagonal launch and smooth landing.
+- Reserve **9** (including numpad 9) to toggle modes (TP ↔ Fling) outside menus and chat. F5 still captures A and B; 0 (including numpad 0) still arms or stops the currently selected mode. The Movement menu now has explicit TP and Fling mode buttons, with the selected mode shown in live status.
+- TP retains destination obstruction and same-map checks, the 3.25-stud touch radius and 750 ms debounce, but does not require a clear curved-flight trajectory. Local markers show A TELEPORT / B ARRIVAL for TP versus A LAUNCH / B LANDING for Fling.
+- Switching mode while a launch is active clears intentional momentum and disarms safely without deleting the saved spots. Mode selection is preserved across compatible same-map script reloads, always disarmed after reload.
+- Add regression cases for hotkey input suppression, mode cycling, instant TP, fling continuity, cooldown and rearm, preserved markers/coordinates, interrupted-flight switching and mode restoration.
+
 ## 1.0.0-rc.80 — 2026-11-30
 
 - Replace the instant point A to B teleport with a **high-speed curved fling-like flight**. F5 still captures A and B, 0 arms/disarms, and touching A starts a visible flight; the trajectory advances over multiple Heartbeat updates rather than pivoting to B in one frame.
