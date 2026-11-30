@@ -23,7 +23,7 @@ Vector3.zero=vec(0)
 Vector3.new=vec
 local Enum={UserInputType={Keyboard="Keyboard"},KeyCode={F5="F5",Zero="Zero",F6="F6"}}
 -- INSERT_SPOT_SHUTTLE
-local function fixture()
+local function fixture(restored)
     local State={Running=true}
     local now=10
     local scope="Map A"
@@ -45,6 +45,7 @@ local function fixture()
     local notifications={}
     installSpotShuttle({State=State,Clock=function() return now end,
         Input=inputSignal,Heartbeat=heartbeatSignal,CharacterRemoving=removingSignal,
+        RestorePoints=restored,
         Character=function() return char,hum,root end,
         Scope=function() return scope end,
         Blocked=function() return blockedMode end,
@@ -105,6 +106,20 @@ local function fixture()
     function f.Markers() return markerCount,markerUpdates end
     function f.Notifications() return notifications end
     return f
+end
+do
+    local old={{Frame={Position=vec(0,10,0)},Scope="Map A"},
+        {Frame={Position=vec(18,10,0)},Scope="Map A"}}
+    local f=fixture(old)
+    check(f.State.GetSpotShuttleSnapshot().Ready and not f.Shuttle.Active
+        and f.Shuttle.Status:find("restored",1,true)~=nil,
+        "same-map saved launch spots survive script reloading but are left disarmed")
+    check(f.Markers()==2 and f.Moves()==0,
+        "restored launch pads are visible without moving the player")
+    old[2].Scope="Map B"
+    local rejected=fixture(old)
+    check(not rejected.State.GetSpotShuttleSnapshot().Ready and rejected.Markers()==0,
+        "old launch spots from a different map are not restored after reload")
 end
 do
     local f=fixture()

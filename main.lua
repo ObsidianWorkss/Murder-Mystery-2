@@ -17701,6 +17701,16 @@ local previousStyle = env.MM2Assist and env.MM2Assist.StyleMoves
 local previousShotLog = env.MM2Assist and env.MM2Assist.ShotLog
 local previousBlockers = env.MM2Assist and env.MM2Assist.ServerBlockers
 local previousBehavior = env.MM2Assist and env.MM2Assist.BehaviorRecorder
+do
+    local oldSpot=env.MM2Assist and env.MM2Assist.SpotShuttle
+    if oldSpot and type(oldSpot.Points)=="table" then
+        local a,b=oldSpot.Points[1],oldSpot.Points[2]
+        if a and b and typeof(a.Frame)=="CFrame" and typeof(b.Frame)=="CFrame"
+            and a.Scope and a.Scope==b.Scope then
+            previousMode.SpotRoute={{Frame=a.Frame,Scope=a.Scope},{Frame=b.Frame,Scope=b.Scope}}
+        end
+    end
+end
 local previousGunDelay = nil -- old reply-derived half-delay is not a calibration
 local previousRecord = env.MM2Assist and env.MM2Assist.Invis and env.MM2Assist.Invis.Record
 local repairRequired = (previousRecord and previousRecord.Swapped) or (env.MM2Assist and env.MM2Assist.RepairRequired) or false
@@ -29971,6 +29981,20 @@ local installSpotShuttle=function(C)
         if not ok then State.StopSpotShuttle("Shuttle stopped: "..tostring(err)) end
     end)
     C.Connect(C.CharacterRemoving,function() State.ClearSpotShuttle() end)
+    local restored=C.RestorePoints
+    if restored and restored[1] and restored[2] then
+        local char,_,root=C.Character()
+        local currentScope=root and C.Scope and C.Scope(root)
+        if char and currentScope and currentScope==restored[1].Scope
+            and restored[2].Scope==currentScope
+            and C.IsSafe and C.IsSafe(restored[1].Frame,char)
+            and C.IsSafe(restored[2].Frame,char) then
+            shuttle.Points=restored
+            shuttle.NextSpot=1
+            if C.UpdateMarkers then C.UpdateMarkers(shuttle.Points) end
+            status("Saved A/B fling spots restored. Press 0 to arm.")
+        end
+    end
 end
 
 local spotMarkerFolder
@@ -30015,6 +30039,7 @@ end
 
 installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartbeat,
     CharacterRemoving=player.CharacterRemoving,Connect=connect,
+    RestorePoints=previousMode.SpotRoute,
     UpdateMarkers=updateSpotMarkers,
     PositionFrame=function(position,root)
         return CFrame.new(position)*root.CFrame.Rotation

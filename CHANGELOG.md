@@ -8,6 +8,7 @@
 - Expose active flight phase (Launch, Glide, Landing), progress, selected rise, lateral bend and duration in the Movement status and `GetSpotShuttleSnapshot()`. Re-label the local pads A LAUNCH and B LANDING.
 - Coordinate with existing self anti-fling, auto knife dodge and style movement: anti-fling does not undo deliberate flights, active juke/trickshot is stopped at launch, and no automatic dodge can override the trajectory. Manual stop, character changes, blocked routes and script unload reset speed.
 - Expand source-extracted regressions for smooth diagonal ascent/descent, multi-frame travel, zero-speed landing, low-ceiling fallback, impassable paths, dynamic collisions, interruption and anti-fling coordination. MM2 server authority over replication remains unchanged.
+- Preserve a previously recorded A/B route when reloading in the same active map, so upgrading from the earlier touch portal does not erase saved spots. The route remains disarmed until 0 is pressed, and invalid or cross-map saved spots are discarded.
 
 ## 1.0.0-rc.79 — 2026-11-30
 
