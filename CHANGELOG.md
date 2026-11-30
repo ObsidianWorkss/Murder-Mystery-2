@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.76 — 2026-11-30
+
+- Separate equipped-gun triggerbot rejection stages. Record bounded per-scan counts for camera/muzzle cover, no body parts, unavailable prediction, predicted offscreen point, crossfire guard, nominal body miss, and failed or passing arrival-time checks. Classify `MM2Assist.LastGunScan.Failure` and show a more specific skipped-shot reason instead of reporting every failed visible scan as generic cover/timing failure.
+- Retain ray-validated head-only peeks while an opponent is jumping: prioritize torso candidates and exclude fast-moving arms/legs, but consider the head only if it passes the unchanged screen visibility, true body-ray hit, timing coverage and other-player path checks.
+- Smooth the local client's three-second RTT readings with a 60 ms bounded step before weighting by 55%, so one abnormal ping spike cannot immediately drive gun prediction to the 200 ms cap. Expose the raw reading separately in `GetGunLatencyDiagnostics().RawPingMs`; sustained high ping still updates prediction.
+- Add source-extracted regression tests for the scan classifiers, ping outlier damping and convergence, and jumping head-only candidates. Confirm replicated Murderer role selects a gun target even if the knife is not equipped.
+- No auto-equip behavior, blind role inference, or server-side role manipulation is introduced. The claim of guaranteed Sheriff/Murderer from timing a late join is not verified.
+
 ## 1.0.0-rc.75 — 2026-11-29
 
 - Integrate multiple real latency signals into gun lead: local player RTT, per-opponent `HumanoidRootPart.ReceiveAge`, short-term per-target receive-age jitter, and an outlier-clamped EMA of correlated server gun-shot response time. Additional delay is residual rather than double-counting transport, bounded to small corrections, and expires after 12 s without feedback.

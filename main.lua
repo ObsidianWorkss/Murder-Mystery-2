@@ -17906,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.75"
+State.Version = "1.0.0-rc.76"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21482,6 +21482,20 @@ function State.RecordGunResponseLatency(seconds, timestamp)
     State.GunResponseAt=timestamp or os.clock()
     return true
 end
+function State.RecordLocalPing(seconds)
+    if type(seconds)~="number" or seconds~=seconds or seconds<0 or seconds==math.huge then
+        return false
+    end
+    local sample=math.clamp(seconds,0,.22)
+    local previous=State.Config.Ping
+    if type(previous)~="number" or previous~=previous or previous<0 then previous=sample end
+    -- A single three-second ping spike must not jump the aim lead straight to
+    -- the 200 ms limit. Repeated high readings converge without hiding raw RTT.
+    local bounded=math.clamp(sample,previous-.06,previous+.06)
+    State.Config.Ping=math.clamp(previous*.45+bounded*.55,0,.22)
+    State.LastRawPing=seconds
+    return true
+end
 function State.GunLatencyAdjustments(root, ping, sampleTime)
     local now=sampleTime or os.clock()
     local ownRTT=ping
@@ -21531,6 +21545,7 @@ function State.GetGunLatencyDiagnostics()
     local ms=function(seconds) return type(seconds)=="number" and seconds*1000 or nil end
     return {
         OwnPingMs=ms(value.OwnRTT or State.Config.Ping),
+        RawPingMs=ms(State.LastRawPing),
         TargetReceiveAgeMs=ms(value.TargetAge),
         TargetJitterMs=ms(value.TargetJitter),
         OtherPlayerPingMs=ms(value.PeerRTT),
@@ -21846,13 +21861,17 @@ function State.GunAutoPartNames(names, root, onScreenOnly)
     local state=hum and hum:GetState()
     local jumping=(v and math.abs(v.Y)>5) or (state and State.IsBallisticAimState(state))
     if not jumping then return names end
-    -- Rapid jumping makes small arm/leg/head hitboxes a poor use of the gun's
-    -- long reload. Prefer the broad central body for automatic shots only.
+    -- Prefer the torso when jumping, but do not discard a head-only peek.
+    -- The head still must pass the same body rays, cover, timing and bystander
+    -- checks, rather than sending an unsafe shot when the torso is hidden.
     local stable={}
     for _,name in ipairs(names) do
         if name=="UpperTorso" or name=="Torso" or name=="LowerTorso" then
             table.insert(stable,name)
         end
+    end
+    for _,name in ipairs(names) do
+        if name=="Head" then table.insert(stable,name);break end
     end
     return stable
 end
@@ -21867,7 +21886,7 @@ function State.GunReliablePartNames(names)
     end
     return reliable
 end
-local function exposedSolution(char, root, kind, origin, item, camera, bodySamples, onScreenOnly)
+local function exposedSolution(char, root, kind, origin, item, camera, bodySamples, onScreenOnly, trace)
     if not camera and kind ~= "Gun" then return nil end
     if not bodySamples then local _, body = visibleBodySamples(char, kind, origin, camera,nil,nil,nil,onScreenOnly); bodySamples = body end
     local names = hitPartNames[kind]
@@ -21884,7 +21903,10 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
             table.insert(queryParts,info.Part)
         end
     end
-    if #queryParts == 0 then return nil end
+    if #queryParts == 0 then
+        if trace then trace.NoBodyParts+=1 end
+        return nil
+    end
     local bodyQuery = RaycastParams.new()
     bodyQuery.FilterType = Enum.RaycastFilterType.Include
     bodyQuery.FilterDescendantsInstances = queryParts
@@ -21903,7 +21925,15 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                 local exposedSamples, partBest, partBestQuality = 0, nil, 0
                 for _, candidate in ipairs(info.Samples) do
                     local offset, worldOffset, sample, screen = candidate.Offset, candidate.WorldOffset, candidate.Position, candidate.Screen
-                    if clearPath(origin, sample, char) and (not onScreenOnly or State.IsAimPointOnScreen(sample,char)) then
+                    local sampleClear=clearPath(origin,sample,char)
+                    local sampleVisible=sampleClear and (not onScreenOnly or State.IsAimPointOnScreen(sample,char))
+                    if trace then
+                        trace.Samples+=1
+                        if not sampleClear then trace.CoverBlocked+=1
+                        elseif not sampleVisible then trace.CameraBlocked+=1
+                        else trace.VisibleSamples+=1 end
+                    end
+                    if sampleVisible then
                             -- Solve once per body part; apply its interior sample offsets.
                             if not predictionChecked then
                                 predicted, lead, airborne, source, positionAt, knifeSpeed, knifeDelay, aimAction, aimContext = predict(part, root, origin, kind, item, info.Frame.Position, bodySamples._GunProfile)
@@ -21920,15 +21950,29 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                             end
                             -- Translate the ray back into the current body geometry
                             -- rather than accepting an empty corner of a mesh's box.
-                            if point and (not onScreenOnly or State.IsAimPointOnScreen(point)) and clearPath(origin, point, char)
-                                and (kind~="Gun" or not State.GunPathClear
-                                    or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
-                                and sampleRayHitsBody(origin - (point - sample), sample, bodyQuery) then
+                            local leadVisible=point and (not onScreenOnly or State.IsAimPointOnScreen(point))
+                            local leadClear=leadVisible and clearPath(origin,point,char)
+                            local pathClear=leadClear and (kind~="Gun" or not State.GunPathClear
+                                or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
+                            local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery)
+                            if trace then
+                                if not point then trace.NoPrediction+=1
+                                elseif not leadVisible then trace.PredictedOffscreen+=1
+                                elseif not leadClear then trace.PredictedCover+=1
+                                elseif not pathClear then trace.CrossfireBlocked+=1
+                                elseif not bodyHit then trace.NominalMiss+=1
+                                else trace.NominalHit+=1 end
+                            end
+                            if bodyHit then
                                 exposedSamples += 1
                                 local centreWeight = offset == Vector3.zero and 1 or 0.85
                                 if maximumQuality * centreWeight > partBestQuality then
                                 local timingCoverage, timingPassed = gunTimingCoverage(origin, point, timingShifts, bodyQuery,
                                     onScreenOnly and 3 or nil)
+                                if trace then
+                                    if timingCoverage<=0 then trace.TimingRejected+=1
+                                    else trace.TimingPassed+=1 end
+                                end
                                 -- Reject failed timing hypotheses before the six
                                 -- neighbouring clearance rays. The bound cannot
                                 -- remove a candidate capable of beating the best.
@@ -21971,6 +22015,19 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
         end
     end
     return best
+end
+function State.ClassifyGunScan(trace)
+    if not trace or trace.Eligible==0 then return "NoEligible" end
+    if trace.OnScreen==0 then return "NoScreenSamples" end
+    if trace.Found then return "TargetFound" end
+    if trace.TimingRejected>0 and trace.TimingPassed==0 then return "TimingUncertain" end
+    if trace.CrossfireBlocked>0 and trace.NominalHit==0 then return "PlayerInPath" end
+    if trace.PredictedOffscreen>0 and trace.NominalHit==0 then return "PredictedOffscreen" end
+    if trace.CoverBlocked+trace.CameraBlocked+trace.PredictedCover>0
+        and trace.NominalHit==0 then return "CoverOrView" end
+    if trace.NominalMiss>0 then return "NoBodyIntersection" end
+    if trace.NoPrediction>0 then return "NoSafePrediction" end
+    return "NoSafeShot"
 end
 function State.TestCampChaseAim()
     local ownRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -22078,6 +22135,10 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     -- GetMouseLocation and WorldToViewportPoint both ignore the GUI inset; subtracting it shifted the cursor up.
     local cursor = UIS:GetMouseLocation()
     if camera and touchInput() then cursor = camera.ViewportSize / 2 end
+    local trace=kind=="Gun" and onScreenOnly and {Eligible=0,OnScreen=0,Found=false,
+        NoBodyParts=0,Samples=0,VisibleSamples=0,CoverBlocked=0,CameraBlocked=0,
+        NoPrediction=0,PredictedOffscreen=0,PredictedCover=0,CrossfireBlocked=0,
+        NominalHit=0,NominalMiss=0,TimingRejected=0,TimingPassed=0} or nil
     local candidates = {}
     local eligible=0
     local evaluatedBefore=State.Performance.CandidateEvaluations
@@ -22110,7 +22171,7 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
         end
         local other, char, root = candidate.Player, candidate.Character, candidate.Root
         State.Performance.CandidateEvaluations += 1
-            local solution = exposedSolution(char, root, kind, origin, item, camera, candidate.Body,onScreenOnly)
+            local solution = exposedSolution(char, root, kind, origin, item, camera, candidate.Body,onScreenOnly,trace)
             if solution then
                 local screen = solution.Screen
                 local score = solution.CursorScore or (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
@@ -22133,8 +22194,13 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     State.Performance.MaxSelectionMs = math.max(State.Performance.MaxSelectionMs or 0,
         State.Performance.LastSelectionMs)
     if kind=="Gun" and onScreenOnly then
-        State.LastGunScan={At=os.clock(),Eligible=eligible,OnScreen=#candidates,
-            Evaluated=State.Performance.CandidateEvaluations-evaluatedBefore,Found=best~=nil}
+        trace.At=os.clock()
+        trace.Eligible=eligible
+        trace.OnScreen=#candidates
+        trace.Found=best~=nil
+        trace.Evaluated=State.Performance.CandidateEvaluations-evaluatedBefore
+        trace.Failure=State.ClassifyGunScan(trace)
+        State.LastGunScan=trace
     end
     return best
 end
@@ -23241,6 +23307,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         local scan=onScreenOnly and State.LastGunScan
         return skip(scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
             or scan and scan.OnScreen==0 and "Shot skipped: no eligible opponent visible on screen"
+            or scan and scan.Failure=="TimingUncertain" and "Shot skipped: target timing rays did not agree"
+            or scan and scan.Failure=="PredictedOffscreen" and "Shot skipped: predicted shot point left the screen"
+            or scan and scan.Failure=="PlayerInPath" and "Shot skipped: another player's body or equipment in the path"
+            or scan and scan.Failure=="CoverOrView" and "Shot skipped: target body blocked by cover or camera"
+            or scan and scan.Failure=="NoBodyIntersection" and "Shot skipped: predicted ray missed visible body"
             or State.Config.ConservativeGun and "Shot skipped: visible target did not pass cover and timing checks"
             or "Shot skipped: no clear finite target")
     end
@@ -25847,9 +25918,7 @@ connect(RunService.Heartbeat, function(dt)
     if pingElapsed >= 3 then
         pingElapsed = 0
         local success, ping = pcall(player.GetNetworkPing, player)
-        if success and type(ping) == "number" and ping==ping and ping>=0 then
-            State.Config.Ping = math.clamp(ping, 0, .22)
-        end
+        if success then State.RecordLocalPing(ping) end
         -- On public MM2 clients, other:GetNetworkPing() typically returns -1.
         -- Only cache valid values; otherwise ReceiveAge remains the target-
         -- specific signal and must never be mislabeled as the other ping.

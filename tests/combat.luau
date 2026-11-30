@@ -17,6 +17,27 @@ local now=10
 local os={clock=function() return now end}
 
 do
+    local State={}
+    -- INSERT_GUN_SCAN_CLASSIFIER
+    local function scan(fields)
+        local t={Eligible=1,OnScreen=1,Found=false,TimingRejected=0,TimingPassed=0,
+            CrossfireBlocked=0,NominalHit=0,PredictedOffscreen=0,CoverBlocked=0,
+            CameraBlocked=0,PredictedCover=0,NominalMiss=0,NoPrediction=0}
+        for k,v in pairs(fields) do t[k]=v end
+        return State.ClassifyGunScan(t)
+    end
+    check(scan({Eligible=0})=="NoEligible","gun scan identifies no known murderer")
+    check(scan({OnScreen=0})=="NoScreenSamples","gun scan identifies no visible body points")
+    check(scan({Found=true})=="TargetFound","gun scan identifies its validated aim solution")
+    check(scan({TimingRejected=3})=="TimingUncertain","timing rejection is not reported as a wall")
+    check(scan({CrossfireBlocked=2})=="PlayerInPath","crossing avatar is distinguished from target timing")
+    check(scan({PredictedOffscreen=2})=="PredictedOffscreen","lead prediction leaving the screen is diagnosed")
+    check(scan({CameraBlocked=1})=="CoverOrView","camera-side obstruction is diagnosed separately")
+    check(scan({NominalMiss=2})=="NoBodyIntersection","a predicted miss is distinguished from no target")
+    check(scan({NoPrediction=1})=="NoSafePrediction","unavailable motion prediction gets a specific cause")
+end
+
+do
     local workspace={}
     local State={}
     -- INSERT_HIT_CLASSIFIERS
@@ -148,6 +169,20 @@ do
     check(lead<=.2 and lead>.12,
         "even simultaneous high local ping, opponent lag and server delay cannot exceed the 200 ms ray horizon")
     State.GunResponseEma=nil;State.GunResponseAt=nil;State.TargetPeerRTT=nil
+    check(not State.RecordLocalPing(-1) and not State.RecordLocalPing(0/0)
+        and State.Config.Ping==.04,
+        "invalid ping samples cannot poison gun prediction")
+    check(State.RecordLocalPing(.22) and State.Config.Ping<.08
+        and State.LastRawPing==.22,
+        "a single 220 ms ping spike does not saturate the 200 ms gun lead")
+    local first=State.Config.Ping
+    for _=1,6 do State.RecordLocalPing(.22) end
+    check(State.Config.Ping>first+.08 and State.Config.Ping<=.22,
+        "a real persistent high-ping connection is tracked instead of ignored")
+    State.RecordLocalPing(.04)
+    check(State.Config.Ping<.22 and State.LastRawPing==.04,
+        "lower ping after network recovery reduces predicted delay")
+    State.Config.Ping=.04;State.LastRawPing=nil
     local function rigFrame(x)
         local result=frame(x)
         function result:PointToObjectSpace(point) return vec(point.X-self.Position.X) end
@@ -310,8 +345,9 @@ do
     local original={"UpperTorso","Head","LeftUpperArm","LowerTorso","RightLowerLeg"}
     local movingRoot={AssemblyLinearVelocity={Y=48}}
     check(State.GunAutoPartNames(original,movingRoot,true)[1]=="UpperTorso"
-        and #State.GunAutoPartNames(original,movingRoot,true)==2,
-        "automatic jumping shots ignore fast-moving limbs and prefer the torso")
+        and #State.GunAutoPartNames(original,movingRoot,true)==3
+        and State.GunAutoPartNames(original,movingRoot,true)[3]=="Head",
+        "automatic jumping shots prefer broad torso but retain a ray-validated head peek")
     movingRoot.AssemblyLinearVelocity={Y=0}
     check(State.GunAutoPartNames(original,movingRoot,true)==original,
         "grounded automatic targets retain all candidate body parts")
@@ -794,6 +830,18 @@ do
     check(not sendGun(record(),nil,false,true)
         and State.LastGunSkip.Message=="Shot skipped: visible target did not pass cover and timing checks",
         "visible targets have a distinct covered-or-uncertain rejection reason")
+    State.LastGunScan={Eligible=1,OnScreen=1,Failure="TimingUncertain"}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: target timing rays did not agree",
+        "a timing-specific rejected scan surfaces its real timing reason")
+    State.LastGunScan={Eligible=1,OnScreen=1,Failure="PredictedOffscreen"}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: predicted shot point left the screen",
+        "screen-edge prediction rejection is not mislabeled as failed timing")
+    State.LastGunScan={Eligible=1,OnScreen=1,Failure="NoBodyIntersection"}
+    check(not sendGun(record(),nil,false,true)
+        and State.LastGunSkip.Message=="Shot skipped: predicted ray missed visible body",
+        "predicted body-ray miss is surfaced without firing blindly")
     check(not sendGun(record(),target,true) and payloadOrigin==nil,
         "explicit locked target refuses cursor fallback")
     State.ExcludedPlayerInShotPath=function() return blockedManual end

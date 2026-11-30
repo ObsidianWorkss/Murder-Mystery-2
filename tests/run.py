@@ -29,6 +29,7 @@ sections = {
     "PREVIEW": ("function State.GetCachedAimPreview(", "-- This executor cannot hook the live script's module cache."),
     "AIMPOINT": ("local function aimPoint(", "\ndo\n-- Predict only other players' possible ray obstruction"),
     "TIMING": ("local function gunTimingCoverage(", "local function exposedSolution("),
+    "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
     "STAB": ("function State.SelectStabAssistTarget(", "local function knifeFeedback(message)"),
     "THROW": ("local function knifeFeedback(message)", "local function takeOver(item)"),
     "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly)", "local installAuraTouch=function(C)"),

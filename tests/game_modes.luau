@@ -55,6 +55,9 @@ do
     for _=1,100 do c.Alive(f.Own) end
     check(f.Base.BoundsCalls==1,"hot-path role and alive checks reuse cached geometry")
     check(c.Target(f.Own,f.Other,"Gun") and not c.Target(f.Own,f.Own,"Gun"),"classic gun only selects another eligible player")
+    check(f.Other.Tools.Knife==nil and c.Role(f.Other)=="Murderer"
+        and c.Target(f.Own,f.Other,"Gun"),
+        "replicated Murderer role can be targeted before knife is equipped")
     f.Roles("Sheriff","Innocent")
     check(not c.Target(f.Own,f.Other,"Gun"),"classic gun cannot target innocent players")
     f.Roles("Murderer","Innocent")

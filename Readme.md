@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.75-7499ff" alt="Version 1.0.0-rc.75">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.76-7499ff" alt="Version 1.0.0-rc.76">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.75.** Gun prediction now combines your measured RTT, each opponent's physics replication age and bounded receive-age jitter, and a smoothed correlated server shot-response delay. A valid opponent RTT can contribute a small residual correction; in public MM2 clients that API typically returns -1, so unknown ping is never fabricated. Corrections cannot extend gun lead beyond the tested 200 ms horizon. See live signal sources and milliseconds with `getgenv().MM2Assist.GetGunLatencyDiagnostics()`, and per-shot timing with `GetGunMissDiagnostics()`. All visibility, body, bystander and cooldown checks remain unchanged. Actual hit-rate improvement remains unmeasured. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.76.** The gun triggerbot now records why an equipped-gun aim check could not validate a shot, separating timing disagreement, camera or muzzle cover, predicted offscreen positions, intercepted rays, and body-ray misses. It also checks valid head-only peeks on jumping opponents after prioritizing torso hitboxes, and dampens isolated local-ping spikes so a single RTT reading does not saturate prediction. The Murderer can be targeted before drawing a knife whenever replicated round-role data already identifies them; unknown roles are never guessed. Run `getgenv().MM2Assist.LastGunScan` to inspect the last automatic gun scan. Gun cooldown, cover and other-player safety checks remain intact; a higher live hit rate has not yet been measured. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
