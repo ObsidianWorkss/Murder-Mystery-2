@@ -29,6 +29,8 @@ sections = {
     "PREVIEW": ("function State.GetCachedAimPreview(", "-- This executor cannot hook the live script's module cache."),
     "AIMPOINT": ("local function aimPoint(", "\ndo\n-- Predict only other players' possible ray obstruction"),
     "TIMING": ("local function gunTimingCoverage(", "local function exposedSolution("),
+    "CEILING_JUMP": ("function State.PredictCeilingLimitedJump(", "function State.GunJumpCeilingRise("),
+    "JUMP_TRANSITION": ("function State.RecordObservedJump(", "local function sampleMotion("),
     "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
     "STAB": ("function State.SelectStabAssistTarget(", "local function knifeFeedback(message)"),
     "THROW": ("local function knifeFeedback(message)", "local function takeOver(item)"),
@@ -66,6 +68,13 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     finish = source.index("local victory = gameplayRemotes", begin)
     gun_diagnostics = gun_diagnostics.replace("-- INSERT_DIAGNOSTICS", source[begin:finish])
     harness.write_text(gun_diagnostics, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    ceiling = (root / "tests" / "jump_ceiling.luau").read_text(encoding="utf-8")
+    begin = source.index("function State.GunJumpCeilingRise(")
+    finish = source.index("local function motionPredictor(", begin)
+    ceiling = ceiling.replace("-- INSERT_CEILING_CAST", source[begin:finish])
+    harness.write_text(ceiling, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     path_guard = (root / "tests" / "gun_path.luau").read_text(encoding="utf-8")

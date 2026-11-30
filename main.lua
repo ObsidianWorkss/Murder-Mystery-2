@@ -17906,7 +17906,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.76"
+State.Version = "1.0.0-rc.77"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
@@ -21114,6 +21114,14 @@ end
 
 installAimFeedbackSafety(State)
 end
+function State.RecordObservedJump(record,now)
+    local gap=now-(record.LastJumpAt or -math.huge)
+    if gap>=0 and gap<=.2 then return false end
+    record.JumpRepeats=gap>=.32 and gap<=1.4
+        and math.min(6,(record.JumpRepeats or 1)+1) or 1
+    record.LastJumpAt=now
+    return true
+end
 local function sampleMotion(now, force)
     -- Records already have a 20 ms minimum interval; avoid walking the entire
     -- roster on intervening frames. Attack-time calls always inspect fresh state.
@@ -21134,8 +21142,11 @@ local function sampleMotion(now, force)
                     History = {{Time = now, Velocity = State.RootPointVelocity(root), Position = root.Position}}}
             else
                 if humanoidState ~= record.HumanoidState then
+                    local enteredJump=humanoidState==Enum.HumanoidStateType.Jumping
+                        and record.HumanoidState~=Enum.HumanoidStateType.Jumping
                     record.HumanoidState = humanoidState
                     record.VerticalResetUntil = now + 0.08
+                    if enteredJump then State.RecordObservedJump(record,now) end
                 end
                 local dt = now - record.Time
                 if dt >= 0.02 then
@@ -21149,6 +21160,12 @@ local function sampleMotion(now, force)
                     record.Interval = dt <= 0.15 and dt or nil
                     record.PreviousReported = record.Reported
                     record.Reported = State.RootPointVelocity(root)
+                    if record.Reported.Y>9 and record.PreviousReported
+                        and record.PreviousReported.Y<=3 then
+                        if State.RecordObservedJump(record,now) then
+                            record.VerticalResetUntil=now+.08
+                        end
+                    end
                     record.Position, record.Time = root.Position, now
                     if networkJump or dt > 0.15 then record.History = {} end
                     record.History = record.History or {}
@@ -21180,6 +21197,57 @@ local function constrainGunMotion(frame, size, desired, params)
         collided = true
     end
     return Vector3.new(current.X, desired.Y, current.Z), collided
+end
+function State.PredictCeilingLimitedJump(verticalSpeed, elapsed, gravity, ceilingRise)
+    if type(elapsed)~="number" or elapsed~=elapsed or elapsed<0 then return 0,false end
+    elapsed=math.min(elapsed,.25)
+    if type(verticalSpeed)~="number" or verticalSpeed~=verticalSpeed
+        or type(gravity)~="number" or gravity<=0 then return 0,false end
+    local normal=verticalSpeed*elapsed-0.5*gravity*elapsed*elapsed
+    if verticalSpeed<=0 or type(ceilingRise)~="number" or ceilingRise~=ceilingRise
+        or ceilingRise<0 then return normal,false end
+    local apex=verticalSpeed*verticalSpeed/(2*gravity)
+    if ceilingRise>=apex then return normal,false end
+    local reachTime=(verticalSpeed-math.sqrt(math.max(0,verticalSpeed*verticalSpeed
+        -2*gravity*ceilingRise)))/gravity
+    if elapsed<reachTime then return normal,false end
+    -- The upward velocity is cancelled on collision. Continue falling under
+    -- gravity instead of pinning the predicted character against the ceiling.
+    local after=elapsed-reachTime
+    return ceilingRise-0.5*gravity*after*after,true
+end
+function State.GunJumpCeilingRise(root, head, params, verticalSpeed, gravity, now)
+    if not root or not head or verticalSpeed<=3 or gravity<=0 then return nil end
+    local peakTime=math.min(.2,verticalSpeed/gravity)
+    local reach=verticalSpeed*peakTime-0.5*gravity*peakTime*peakTime
+    if reach<=.1 then return nil end
+    State.GunCeilingCache=State.GunCeilingCache or setmetatable({}, {__mode="k"})
+    local prior=State.GunCeilingCache[root]
+    if prior and now>=prior.At and now-prior.At<.04
+        and (root.Position-prior.Position).Magnitude<.25
+        and math.abs(verticalSpeed-prior.VerticalSpeed)<8 then
+        return prior.Rise
+    end
+    local querySize=Vector3.new(math.max(.45,head.Size.X*.85),
+        math.max(.45,head.Size.Y*.85),math.max(.45,head.Size.Z*.85))
+    local result=workspace:Blockcast(head.CFrame,querySize,Vector3.new(0,reach+.1,0),params)
+    local rise=result and result.Normal.Y<-.55 and math.max(0,result.Distance-.04) or nil
+    State.GunCeilingCache[root]={At=now,Position=root.Position,VerticalSpeed=verticalSpeed,Rise=rise}
+    return rise
+end
+function State.GetJumpPredictionDiagnostics()
+    local current=State.LastAimMotionPolicy or {}
+    local motion=State.LastMotionPrediction or {}
+    return {
+        Phase=current.JumpPhase or "Unknown",
+        RecentJumpSequence=current.RepeatedJumps or 0,
+        CeilingRiseStuds=current.CeilingRise,
+        CeilingLimited=type(current.CeilingRise)=="number",
+        ControlledVertical=current.ControlledVertical==true,
+        VerifiedFast=current.Fast==true,
+        HorizontalModel=motion.Kind or "Unknown",
+        ModelConfidence=motion.Confidence or 0,
+    }
 end
 local function motionPredictor(part, root, samplePosition, wallAware, historyOverride)
     local hum = root.Parent:FindFirstChildOfClass("Humanoid")
@@ -21229,8 +21297,23 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
     end
     local rootPosition, partPosition = root.Position, samplePosition or part.Position
     local rootFrame, rootSize = root.CFrame, root.Size
+    local ceilingRise=wallAware and ballistic and velocity.Y>3
+        and State.GunJumpCeilingRise(root,root.Parent:FindFirstChild("Head"),params,velocity.Y,gravity,os.clock())
+        or nil
+    if wallAware then
+        State.LastAimMotionPolicy.CeilingRise=ceilingRise
+        State.LastAimMotionPolicy.JumpPhase=airborne and (velocity.Y>5 and "Rising"
+            or velocity.Y< -5 and "Falling" or "Apex") or "Grounded"
+        State.LastAimMotionPolicy.RepeatedJumps=record and record.JumpRepeats or 0
+    end
     return function(dt)
         local point = futurePosition(partPosition, velocity, ballistic, gravity, nil, dt)
+        local ceilingHit=false
+        if ballistic and ceilingRise then
+            local vertical
+            vertical,ceilingHit=State.PredictCeilingLimitedJump(velocity.Y,dt,gravity,ceilingRise)
+            point=Vector3.new(point.X,partPosition.Y+vertical,point.Z)
+        end
         if model then
             local horizontal = State.HorizontalMotionDelta(model, dt, cap)
             point = Vector3.new(partPosition.X + horizontal.X, point.Y, partPosition.Z + horizontal.Z)
@@ -21250,7 +21333,7 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
             constrained, blocked = constrainGunMotion(rootFrame, rootSize, rootDesired, params)
             point += constrained - rootDesired
         end
-        return point, blocked
+        return point, blocked, ceilingHit
     end, airborne, source
 end
 function State.TestMotionIntegration()
@@ -21289,11 +21372,38 @@ function State.TestMotionIntegration()
         local jumping = motionPredictor(root, root, root.Position, true)
         local jumpPoint = jumping(0.1)
         result.JumpGravityPreserved = math.abs(jumpPoint.Y - (root.Position.Y + 5 - 0.5 * workspace.Gravity * 0.01)) < 0.001
+        local head=Instance.new("Part")
+        head.Name,head.Anchored,head.Size,head.Position,head.Parent="Head",true,
+            Vector3.new(2,1,1),root.Position+Vector3.new(0,2,0),char
+        local roof=Instance.new("Part")
+        roof.Anchored,roof.CanCollide,roof.Size,roof.Position,roof.Parent=true,true,
+            Vector3.new(12,1,12),head.Position+Vector3.new(0,1.85,0),folder
+        local cappedJump=motionPredictor(root,root,root.Position,true)
+        local cappedPoint,_,hitCeiling=cappedJump(.1)
+        result.CeilingHeightRespected=hitCeiling==true
+            and cappedPoint.Y<root.Position.Y+1
+            and State.LastAimMotionPolicy.CeilingRise
+            and State.LastAimMotionPolicy.CeilingRise<1
+        roof:Destroy()
+        State.GunCeilingCache[root]=nil
+        local freeAgain=motionPredictor(root,root,root.Position,true)
+        local freePoint=freeAgain(.1)
+        result.CeilingCacheInvalidated=math.abs(freePoint.Y-jumpPoint.Y)<.001
+        head:Destroy()
         root.AssemblyLinearVelocity = Vector3.new(0, -50, 0)
         local falling = motionPredictor(root, root, root.Position, true)
         local landed = falling(0.3)
         result.LandingClampPreserved = math.abs(landed.Y - (base.Y + 4)) < 0.001
-        result.OK = result.SteeringApplied and result.WallClampPreserved and result.JumpGravityPreserved and result.LandingClampPreserved
+        root.AssemblyLinearVelocity=Vector3.new(0,48,0)
+        local repeatRecord={Root=root,Time=os.clock(),JumpRepeats=3}
+        local rebound=motionPredictor(root,root,root.Position,true,repeatRecord)
+        local repeatPoint=rebound(.08)
+        result.RepeatedJumpAscent=(repeatPoint.Y-root.Position.Y)>2
+            and State.LastAimMotionPolicy.RepeatedJumps==3
+            and State.LastAimMotionPolicy.JumpPhase=="Rising"
+        result.OK = result.SteeringApplied and result.WallClampPreserved and result.JumpGravityPreserved
+            and result.CeilingHeightRespected and result.CeilingCacheInvalidated
+            and result.LandingClampPreserved and result.RepeatedJumpAscent
     end)
     folder:Destroy()
     if not ok then result.OK, result.Error = false, tostring(message) end
@@ -21607,8 +21717,9 @@ local function predict(part, root, origin, kind, item, samplePosition, gunProfil
         State.CurrentGunLead = lead or 0
         if not lead then return nil,nil,airborne,source.."+"..leadSource,positionAt,nil,nil,nil,nil end
         source ..= "+"..leadSource
-        local point, blocked = positionAt(lead)
-        return point, lead, airborne, blocked and (source .. "+Wall") or source,
+        local point, blocked, ceilingHit = positionAt(lead)
+        return point, lead, airborne, (blocked and (source .. "+Wall") or source)
+            .. (ceilingHit and "+Ceiling" or ""),
             positionAt,nil,nil,action,context
     end
     local speed = item and (item:GetAttribute("ProjectileSpeed") or item:GetAttribute("KnifeSpeed"))
@@ -21992,6 +22103,12 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                             AimLearningAction=kind=="Gun" and aimAction or nil,
                                             AimLearningContext=kind=="Gun" and aimContext or nil,
                                             Latency=kind=="Gun" and State.LastGunLatency and table.clone(State.LastGunLatency) or nil,
+                                            JumpPhase=kind=="Gun" and State.LastAimMotionPolicy
+                                                and State.LastAimMotionPolicy.JumpPhase or nil,
+                                            JumpRepeats=kind=="Gun" and State.LastAimMotionPolicy
+                                                and State.LastAimMotionPolicy.RepeatedJumps or nil,
+                                            CeilingRise=kind=="Gun" and State.LastAimMotionPolicy
+                                                and State.LastAimMotionPolicy.CeilingRise or nil,
                                             TimingCoverage = kind == "Gun" and timingCoverage or nil,
                                             TimingPassed = kind == "Gun" and timingPassed or nil,
                                             CursorScore = candidate.CursorScore, Offscreen = not candidate.Visible,
@@ -22870,6 +22987,7 @@ if gunFired and gunFired:IsA("RemoteEvent") then
             TargetTravel=targetRoot and pending.TargetRootAtFire
                 and (targetRoot.Position-pending.TargetRootAtFire).Magnitude or nil,
             TargetVelocity = pending.Velocity, LeadTime = pending.LeadTime, Airborne = pending.Airborne,
+            JumpPhase=pending.JumpPhase,JumpRepeats=pending.JumpRepeats,CeilingRise=pending.CeilingRise,
             Latency = pending.Latency,
             AimPart = pending.AimPart, SampleOffset = pending.SampleOffset, VelocitySource = pending.VelocitySource,
             TargetMode = pending.TargetMode,
@@ -22907,6 +23025,7 @@ function State.GetGunMissDiagnostics()
         table.insert(summary.Recent,{Outcome=outcome,ShotId=shot.ShotId,
             ShooterSpeed=shot.ShooterSpeedAtFire,TargetSpeed=shot.TargetSpeedAtFire,
             TargetTravel=shot.TargetTravel,SelectionMs=shot.SelectionMs,
+            JumpPhase=shot.JumpPhase,JumpRepeats=shot.JumpRepeats,CeilingRise=shot.CeilingRise,
             OwnPingMs=shot.Latency and shot.Latency.OwnRTT and shot.Latency.OwnRTT*1000,
             TargetAgeMs=shot.Latency and shot.Latency.TargetAge and shot.Latency.TargetAge*1000,
             OtherPlayerPingMs=shot.Latency and shot.Latency.PeerRTT and shot.Latency.PeerRTT*1000,
@@ -23387,6 +23506,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         BodyPoint=solution and solution.BodyPoint,Velocity=solution and solution.Velocity,
         LeadTime=solution and solution.LeadTime,Airborne=solution and solution.Airborne,
         Latency=solution and solution.Latency,
+        JumpPhase=solution and solution.JumpPhase,
+        JumpRepeats=solution and solution.JumpRepeats,CeilingRise=solution and solution.CeilingRise,
         AimPart=solution and solution.AimPart,SampleOffset=solution and solution.SampleOffset,
         AimLearningAction=solution and solution.AimLearningAction,
         AimLearningContext=solution and solution.AimLearningContext,

@@ -18,6 +18,53 @@ local os={clock=function() return now end}
 
 do
     local State={}
+    -- INSERT_CEILING_JUMP
+    local flat,collision=State.PredictCeilingLimitedJump(50,.1,196.2,nil)
+    check(not collision and math.abs(flat-(5-.981))<.00001,
+        "unobstructed rising jump follows gravity without any ceiling adjustment")
+    local partial,early=State.PredictCeilingLimitedJump(50,.01,196.2,.85)
+    check(not early and math.abs(partial-(.5-.00981))<.00001,
+        "ceiling does not affect the trajectory before the head makes contact")
+    local stopped,hit=State.PredictCeilingLimitedJump(50,.1,196.2,.85)
+    check(hit and stopped<.85 and stopped<flat-2,
+        "low ceiling cuts off vertical velocity and starts gravity-driven descent")
+    local nearApex,roofHit=State.PredictCeilingLimitedJump(50,.2,196.2,1.5)
+    check(roofHit and nearApex<1.5,
+        "ceiling-limited jump falls away instead of hovering at the ceiling")
+    local fall,upHit=State.PredictCeilingLimitedJump(-24,.1,196.2,.25)
+    check(not upHit and math.abs(fall-(-2.4-.981))<.00001,
+        "falling characters do not collide with an imaginary upward ceiling")
+    local apex=50*50/(2*196.2)
+    local open,blocked=State.PredictCeilingLimitedJump(50,.2,196.2,apex+2)
+    check(not blocked and math.abs(open-(10-3.924))<.00001,
+        "ceiling higher than physical jump apex never artificially limits ascent")
+    local repeatJump,repeatHit=State.PredictCeilingLimitedJump(48,.08,196.2,.7)
+    check(repeatHit and repeatJump<.7,
+        "fresh repeated-jump vertical impulse is immediately limited by a nearby roof")
+end
+
+do
+    local State={}
+    -- INSERT_JUMP_TRANSITION
+    local record={}
+    check(State.RecordObservedJump(record,10) and record.JumpRepeats==1,
+        "first observed ascent starts jump-cadence tracking")
+    check(not State.RecordObservedJump(record,10.04) and record.JumpRepeats==1,
+        "a single replicated jump cannot count as multiple jumps")
+    check(State.RecordObservedJump(record,10.52) and record.JumpRepeats==2,
+        "second valid ground-to-ascent transition confirms repeated jumps")
+    check(State.RecordObservedJump(record,11.02) and record.JumpRepeats==3,
+        "consecutive rapid jumps increase the observed repetition score")
+    check(State.RecordObservedJump(record,13) and record.JumpRepeats==1,
+        "long idle period clears the jump-spam classification")
+    check(State.RecordObservedJump(record,1) and record.JumpRepeats==1,
+        "clock reset cannot leave jump cadence stuck on stale timestamps")
+    for i=1,10 do State.RecordObservedJump(record,1+i*.45) end
+    check(record.JumpRepeats==6,"repeated-jump tracking remains bounded at six observations")
+end
+
+do
+    local State={}
     -- INSERT_GUN_SCAN_CLASSIFIER
     local function scan(fields)
         local t={Eligible=1,OnScreen=1,Found=false,TimingRejected=0,TimingPassed=0,

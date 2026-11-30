@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.77 — 2026-11-30
+
+- Add ceiling-aware gun jump trajectories. For airborne, rising opponents, perform a collision-filtered head-volume Blockcast within the 200 ms gun prediction horizon. Limit the extrapolated ascent to verified ceiling headroom; when the head strikes a roof, remove upward velocity and continue a falling trajectory under gravity rather than projecting through the ceiling. Keep existing wall sliding and future-floor clamps; knife predictions are unchanged.
+- Cache ceiling observations per target root for 40 ms, invalidating on meaningful movement or vertical-velocity changes. Falling, grounded, or streamed-out-head predictions do not perform an additional upward cast.
+- Detect genuine repeated jump starts from replicated Humanoid state transitions and sharp downward-to-upward velocity resets. Debounce duplicate replication updates, bound the recorded jump sequence, and restart rising predictions from the latest observed impulse rather than assuming future jump inputs.
+- Expose latest sampled jump phase, observed repeat count, constrained ceiling rise and horizontal motion-model confidence via `GetJumpPredictionDiagnostics()`. Attach those observations to per-shot diagnostics to distinguish high-ceiling and repeatedly jumping targets during measured server-ray feedback.
+- Add source-extracted regression tests for unconstrained jumping, ceilings, apex bounds, early impacts and descents, falling, cadence transitions, ceiling-cache invalidation, collision misses, and diagnostic attribution. A synthetic Roblox dummy integration probe additionally exercises an actual low ceiling and a new rising impulse.
+- Never claim perfect immunity to unpredictable jump inputs, unknown server-side motion, or future map geometry; no safety or cooldown bypasses were introduced.
+
 ## 1.0.0-rc.76 — 2026-11-30
 
 - Separate equipped-gun triggerbot rejection stages. Record bounded per-scan counts for camera/muzzle cover, no body parts, unavailable prediction, predicted offscreen point, crossfire guard, nominal body miss, and failed or passing arrival-time checks. Classify `MM2Assist.LastGunScan.Failure` and show a more specific skipped-shot reason instead of reporting every failed visible scan as generic cover/timing failure.
