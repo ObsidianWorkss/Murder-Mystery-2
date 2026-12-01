@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.81-7499ff" alt="Version 1.0.0-rc.81">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.82-7499ff" alt="Version 1.0.0-rc.82">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.81.** **Movement → A to B travel spots** now has two selectable modes. Press **F5** at A, move to B and press **F5** again. Press **9** to switch between **TP Mode** (immediate arrival) and **Fling Mode** (fast, visible curved flight with a controlled landing), then press **0** to arm or stop the selected mode. Touching glowing A sends you to B. Both modes use the same saved locations, preserve the 750 ms cooldown and safe destination checks, and never bounce automatically back to A. The menu includes separate TP/Fling buttons and displays the current mode; markers change their labels to match. Switching modes during a flight stops it safely and leaves the saved spots intact. Your selected mode and same-map A/B spots are retained on compatible reloads, but the travel spot remains disarmed after reload. MM2 server authority can still correct client-side movement. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.82.** Startup messages now distinguish an access-key prompt, initialization, menu creation, and a truly ready script. The loader reports a closed/replaced key prompt instead of silently returning, and the console only prints `ready` after UI initialization and remaining startup steps complete. If the script is loaded but its menu is hidden, press **Right Shift**, or explicitly run `getgenv().MM2Assist.ShowMenu()` in your executor to re-enable and center it. `getgenv().MM2Assist.GetStartupDiagnostics()` reports its readiness and UI status without revealing keys or player identities. The previous **F5** to save A/B, **9** to switch TP/Fling modes, and **0** to arm or stop remain unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -36,6 +36,10 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder
 4. Choose the features you need. Use **End** on PC or **Stop** on a phone to cancel active actions.
 
 The loader follows `main`, so re-run it to receive updates. [`loader.lua`](loader.lua) adds clearer download, compilation and startup errors. For a fixed offline copy, use `main.lua` from a [versioned release](https://github.com/ObsidianWorkss/Murder-Mystery-2/releases).
+
+### If the menu does not appear
+
+Use the full [`loader.lua`](loader.lua) rather than a partial script or an old 11 KB combined hub. The console should say `MM2 Universal ... ready` after the menu initializes. `MM2: waiting for access key` means the key dialog must be completed first; a closed dialog does not load the features. If it says `ready` but the menu is hidden, use **Right Shift** or call `getgenv().MM2Assist.ShowMenu()` explicitly. Inspect `getgenv().MM2Assist.GetStartupDiagnostics()` to distinguish an initialized UI, a destroyed menu, and a superseded script instance. Console messages from other hubs do not prove that MM2 Universal loaded or failed.
 
 ### Requirements
 

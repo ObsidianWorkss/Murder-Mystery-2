@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.82 — 2026-12-01
+
+- Fix misleading startup reporting: **MM2 Universal ready** is logged only after the main WindUI interface and remaining startup steps have initialized successfully, not before the UI is constructed.
+- Report clearly when the access-key prompt is waiting, closed or replaced by a newer load. The official loader treats a script returning without initializing as a startup failure rather than a silent success.
+- Add an explicit `MM2Assist.ShowMenu()` recovery API that re-enables the main ScreenGui, opens it if closed and recenters it without affecting the character or requiring external input automation. The existing Right Shift menu shortcut remains unchanged.
+- Add `MM2Assist.GetStartupDiagnostics()` and a bounded `Startup` section in the support report: stage, menu readiness, visibility, recoverability, active instance and input mode. Excludes keys, player names and raw account details.
+- Add source-extracted regression tests for menu recovery, idempotent reopen, stopped/destroyed guards, startup diagnostic stages and a closed-key-dialog loader outcome. No in-game input or automatic UI control is performed.
+
 ## 1.0.0-rc.81 — 2026-11-30
 
 - Add two selectable A-to-B travel spot modes sharing the existing saved coordinates: **TP** instantly moves the local character to B with zero velocity, while **Fling** retains the rc.80 geometry-aware, elevated diagonal launch and smooth landing.

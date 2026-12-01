@@ -54,6 +54,7 @@ do
         return function()
             executions+=1
             if mode=="startup" then error("mock startup error") end
+            if mode=="no-key" then return nil end
             return "loaded"
         end
     end
@@ -62,12 +63,13 @@ do
     end
     check(boot()=="loaded" and executions==1,"loader executes a successful download once")
     for _,case in ipairs({{"network","download failed"},{"html","not the expected script"},
-        {"syntax","compilation failed"},{"startup","startup failed"}}) do
+        {"syntax","compilation failed"},{"startup","startup failed"},
+        {"no-key","access-key dialog may have been closed"}}) do
         mode=case[1]
         local ok,message=pcall(boot)
         check(not ok and tostring(message):find(case[2],1,true)~=nil,"loader reports "..case[1].." failure")
     end
-    check(executions==2,"network, invalid response and syntax failures never execute the script")
+    check(executions==3,"network, invalid response and syntax failures never execute the script")
     loadstring=nil
     local ok,message=pcall(boot)
     check(not ok and tostring(message):find("does not provide loadstring",1,true)~=nil,"loader reports unsupported environment")

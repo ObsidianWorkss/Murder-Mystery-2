@@ -265,9 +265,25 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     end = source.index("    local function action(callback)", start)
     hotkeys = hotkeys.replace("-- INSERT_MENU_INPUT", source[start:end])
     hotkeys = hotkeys.replace("-- INSERT_MENU_FALLBACK", source[start:end])
+    start = source.index("    function mobile.ShowMenu()")
+    end = source.index("    -- Tabs follow your role", start)
+    hotkeys = hotkeys.replace("-- INSERT_MENU_RECOVERY", source[start:end])
     if "-- INSERT_" in hotkeys:
         raise RuntimeError("Unexpanded menu keybinding source marker")
     harness.write_text(hotkeys, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    startup = (root / "tests" / "startup_diagnostics.luau").read_text(encoding="utf-8")
+    start = source.index("function State.GetStartupDiagnostics()")
+    end = source.index("-- Support diagnostics intentionally omit", start)
+    startup = startup.replace("-- INSERT_STARTUP_DIAGNOSTICS", source[start:end])
+    if "-- INSERT_" in startup:
+        raise RuntimeError("Unexpanded startup diagnostics source marker")
+    if source.index('State.Startup.Phase="Ready"') < source.index("        createMobileUI({"):
+        raise RuntimeError("A ready log cannot precede UI initialization")
+    if not source.rstrip().endswith("return State"):
+        raise RuntimeError("Main script must report its successful startup to the loader")
+    harness.write_text(startup, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     camera_guard = (root / "tests" / "camera_guard.luau").read_text(encoding="utf-8")

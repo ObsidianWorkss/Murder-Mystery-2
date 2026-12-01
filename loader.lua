@@ -13,4 +13,7 @@ local chunk, message = loadstring(source, "@MM2Universal")
 if not chunk then error("MM2: script compilation failed: " .. tostring(message), 0) end
 local started, result = pcall(chunk)
 if not started then error("MM2: startup failed: " .. tostring(result), 0) end
+if result == nil then
+    error("MM2: startup ended before the menu loaded. The access-key dialog may have been closed or replaced. Enter your key and run the loader again.", 0)
+end
 return result

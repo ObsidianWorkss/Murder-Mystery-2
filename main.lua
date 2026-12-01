@@ -17635,6 +17635,7 @@ if not unlocked then
     end
     prompt.Cancel = function() finish("replaced") end
     keyEnv.MM2KeyPrompt = prompt
+    print("MM2: waiting for access key in the MM2 Universal dialog.")
     library:KeyPrompt({
         Title = "MM2 Universal",
         Icon = "crosshair",
@@ -17680,7 +17681,9 @@ if not unlocked then
         task.delay(outcome == "replaced" and 0 or 0.3, library.__MM2Dispose)
     end
     if outcome ~= "unlocked" then
-        if outcome == "closed" then warn("MM2: an access key is required. Nothing was loaded.") end
+        if outcome == "closed" then warn("MM2: access key dialog closed; the main menu did not load.")
+        elseif outcome == "replaced" then warn("MM2: key dialog replaced by another script start; the older copy did not load.")
+        else warn("MM2: key validation did not complete; the main menu did not load.") end
         return
     end
 end
@@ -17917,9 +17920,19 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.81"
+State.Version = "1.0.0-rc.82"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
+State.Startup = {Phase="Initializing",UIReady=false}
+function State.GetStartupDiagnostics()
+    local ui=State.MobileUI
+    return {Version=State.Version,Running=State.Running,Phase=State.Startup.Phase,
+        UIReady=State.Startup.UIReady,MenuOpen=ui and ui.MenuOpen==true or false,
+        MenuDestroyed=ui and ui.Destroyed==true or false,
+        MenuAvailable=ui and type(ui.ShowMenu)=="function" or false,
+        InstanceActive=player:GetAttribute("MM2UniversalInstance")==State.InstanceToken,
+        InputMode=State.InputMode or "Unknown"}
+end
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
 function State.GetSupportSnapshot()
     local handlers, connections = 0, 0
@@ -17968,6 +17981,7 @@ function State.GetSupportSnapshot()
         Streamer=State.GetStreamerSnapshot and State.GetStreamerSnapshot() or nil,
         GameMode=State.GetGameModeSnapshot and State.GetGameModeSnapshot() or nil,
         Visuals=State.GetESPSnapshot and State.GetESPSnapshot() or nil,
+        Startup=State.GetStartupDiagnostics and State.GetStartupDiagnostics() or nil,
         Updates=State.FeatureGuard and State.FeatureGuard.Snapshot() or nil}
 end
 function State.GetSupportReport()
@@ -26100,7 +26114,6 @@ connect(RunService.Heartbeat, function(dt)
 end)
 State.RefreshVisuals()
 State.FeatureGuard.Run("Weapons",syncWeapons)
-print("MM2 Universal " .. State.Version .. " loaded. Right Shift or the MM2 button opens the menu.")
 
 State.CancelExcludedWeaponActions = function(id)
     for _, record in pairs(State.WeaponHandlers) do
@@ -30650,6 +30663,18 @@ local createMobileUI = function(C)
     window:OnDestroy(function()
         if State.Running then State.Destroy() end
     end)
+    -- Recovery is explicit: it never takes focus or repositions the menu
+    -- unless the user calls ShowMenu themselves.
+    function mobile.ShowMenu()
+        if mobile.Destroyed or not State.Running then return false,"The menu is not running" end
+        local ok,reason=pcall(function()
+            if library and library.ScreenGui then library.ScreenGui.Enabled=true end
+            if window.Closed then window:Toggle() end
+            window:SetToTheCenter()
+        end)
+        return ok,ok and "MM2 menu opened and centered" or ("Menu recovery failed: "..tostring(reason))
+    end
+    State.ShowMenu=mobile.ShowMenu
 
     -- Tabs follow your role in the round; each holds collapsible cards created in display order,
     -- so the builders below can keep filling them in any order.
@@ -32273,6 +32298,7 @@ local createMobileUI = function(C)
 end
 
 do
+    State.Startup.Phase="Creating menu"
     local ok, message = pcall(function()
         createMobileUI({
             State = State, UIS = UIS, RunService = RunService, Parent = gui.Parent,
@@ -32311,9 +32337,13 @@ do
         })
     end)
     if not ok then
+        State.Startup.Phase="Menu failed"
+        warn("MM2: menu initialization failed: " .. tostring(message))
         State.Destroy()
-        error("MM2 could not open its UI: " .. tostring(message))
+        error("MM2 could not open its UI: " .. tostring(message),0)
     end
+    State.Startup.Phase="Menu created"
+    State.Startup.UIReady=true
 end
 
 do
@@ -32663,3 +32693,7 @@ installStreamerMode({State=State,Send=send,Enter=function() State.Streamer.Surfa
     Changed=function() if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end end,
     Tick=function(callback) connect(RunService.Heartbeat,callback) end})
 end
+
+State.Startup.Phase="Ready"
+print("MM2 Universal " .. State.Version .. " ready. Right Shift opens the menu; if it is hidden, call getgenv().MM2Assist.ShowMenu().")
+return State

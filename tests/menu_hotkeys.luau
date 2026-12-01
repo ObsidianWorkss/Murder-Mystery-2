@@ -81,4 +81,28 @@ do
     check(toggles==before+2,"fallback Right Shift does not interrupt typing")
     focused=false
 end
+do
+    local State={Running=true}
+    local mobile={Destroyed=false}
+    local library={ScreenGui={Enabled=false}}
+    local count,centers=0,0
+    local window={Closed=true}
+    function window:Toggle() self.Closed=not self.Closed;count+=1 end
+    function window:SetToTheCenter() centers+=1 end
+    -- INSERT_MENU_RECOVERY
+    local ok,msg=State.ShowMenu()
+    check(ok and not window.Closed and library.ScreenGui.Enabled and count==1
+        and centers==1 and msg=="MM2 menu opened and centered",
+        "explicit menu recovery re-enables the UI and opens and recenters the window")
+    ok=State.ShowMenu()
+    check(ok and not window.Closed and count==1 and centers==2,
+        "menu recovery never accidentally closes an already-open menu")
+    State.Running=false
+    check(not State.ShowMenu() and count==1,
+        "stopped instances cannot reopen a stale menu")
+    State.Running=true
+    mobile.Destroyed=true
+    check(not State.ShowMenu() and count==1,
+        "destroyed menu references are not reopened")
+end
 print(passed.." menu shortcut assertions passed")
