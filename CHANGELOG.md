@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.83 — 2026-12-01
+
+- Add a **System health** dashboard on Home and Settings. It distinguishes healthy closed-menu sessions from damaged UI instances, an unbound PC menu hotkey, a stalled startup, or a previous script instance replaced by a newer load.
+- Add `MM2Assist.GetHealthStatus()` for bounded structured diagnostics and `MM2Assist.GetHealthSummary()` for a concise readable result. Repeated feature-update failures (three consecutive failures or more) are summarized by feature name, without raw error strings, access keys or player identities.
+- Add user-initiated **Run system check** and **Repair menu display** actions in Settings. Health updates every two seconds while the menu is open and avoids repeated work while closed.
+- Strengthen `MM2Assist.ShowMenu()` to reattach a detached WindUI ScreenGui and re-enable it when explicitly requested. An old instance that has been replaced by a newer MM2 Universal copy refuses to restore its stale menu.
+- Track ScreenGui attachment, enablement and menu-key registration in startup diagnostics, with additional offline regression coverage for healthy-but-closed menus, lost UI, repeated guarded errors, superseded instances and recovery.
+- Preserve existing combat, movement, keyboard shortcuts and settings. No automatic avatar movement or externally driven desktop input was added.
+
 ## 1.0.0-rc.82 — 2026-12-01
 
 - Fix misleading startup reporting: **MM2 Universal ready** is logged only after the main WindUI interface and remaining startup steps have initialized successfully, not before the UI is constructed.

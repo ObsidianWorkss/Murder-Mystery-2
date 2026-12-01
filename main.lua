@@ -17920,7 +17920,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.82"
+State.Version = "1.0.0-rc.83"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -17930,8 +17930,46 @@ function State.GetStartupDiagnostics()
         UIReady=State.Startup.UIReady,MenuOpen=ui and ui.MenuOpen==true or false,
         MenuDestroyed=ui and ui.Destroyed==true or false,
         MenuAvailable=ui and type(ui.ShowMenu)=="function" or false,
+        MenuGuiPresent=ui and ui.RootGui~=nil and ui.RootGui.Parent~=nil or false,
+        MenuGuiEnabled=ui and ui.RootGui~=nil and ui.RootGui.Enabled==true or false,
+        MenuHotkeyBound=ui and ui.MenuHotkeyBound==true or false,
         InstanceActive=player:GetAttribute("MM2UniversalInstance")==State.InstanceToken,
         InputMode=State.InputMode or "Unknown"}
+end
+function State.GetHealthStatus()
+    local startup=State.GetStartupDiagnostics()
+    local problems={}
+    if not startup.Running then table.insert(problems,"Script has stopped") end
+    if not startup.InstanceActive then table.insert(problems,"Another MM2 Universal instance replaced this copy") end
+    if startup.Phase~="Ready" then table.insert(problems,"Startup incomplete: "..startup.Phase)
+    elseif not startup.UIReady or startup.MenuDestroyed or not startup.MenuAvailable then
+        table.insert(problems,"The menu could not initialize or was destroyed")
+    elseif not startup.MenuGuiPresent or not startup.MenuGuiEnabled then
+        table.insert(problems,"The menu ScreenGui is missing or disabled")
+    end
+    if startup.Phase=="Ready" and startup.InputMode=="PC" and not startup.MenuHotkeyBound then
+        table.insert(problems,"PC menu hotkey is not bound")
+    end
+    local failing={}
+    local updates=State.FeatureGuard and State.FeatureGuard.Snapshot and State.FeatureGuard.Snapshot() or {}
+    for name,record in pairs(updates) do
+        if record.Consecutive and record.Consecutive>=3 then table.insert(failing,name) end
+    end
+    table.sort(failing)
+    if #failing>0 then table.insert(problems,("Repeated update errors: %s"):format(table.concat(failing,", "))) end
+    local health=#problems==0 and "Healthy" or startup.Running and startup.InstanceActive and "Attention" or "Stopped"
+    return {Status=health,Version=State.Version,Startup=startup,
+        Issues=problems,IssueCount=#problems,FailingFeatures=failing,
+        RecoveryAvailable=startup.MenuAvailable and startup.InstanceActive and startup.Running
+            and not startup.MenuDestroyed}
+end
+function State.GetHealthSummary()
+    local report=State.GetHealthStatus()
+    if report.Status=="Healthy" then
+        return "Healthy | "..report.Version.." | "..report.Startup.Phase
+            .." | "..(report.Startup.MenuOpen and "Menu open" or "Menu closed (Right Shift)")
+    end
+    return report.Status.." | "..report.Version.."\n"..table.concat(report.Issues,"\n")
 end
 -- Support diagnostics intentionally omit player identities, access keys and shot payloads.
 function State.GetSupportSnapshot()
@@ -17982,6 +18020,7 @@ function State.GetSupportSnapshot()
         GameMode=State.GetGameModeSnapshot and State.GetGameModeSnapshot() or nil,
         Visuals=State.GetESPSnapshot and State.GetESPSnapshot() or nil,
         Startup=State.GetStartupDiagnostics and State.GetStartupDiagnostics() or nil,
+        Health=State.GetHealthStatus and State.GetHealthStatus() or nil,
         Updates=State.FeatureGuard and State.FeatureGuard.Snapshot() or nil}
 end
 function State.GetSupportReport()
@@ -30603,6 +30642,7 @@ local createMobileUI = function(C)
     function mobile.Destroy()
         if mobile.Destroyed then return end
         mobile.Destroyed = true
+        mobile.MenuHotkeyBound=false
         if menuBound then actionService:UnbindAction(menuAction); menuBound = false end
         if emergencyBound then actionService:UnbindAction(emergencyAction); emergencyBound = false end
         if window then pcall(function() window:Destroy() end) end
@@ -30626,6 +30666,7 @@ local createMobileUI = function(C)
     canvas.Parent = overlay
 
     library:SetParent(C.Parent)
+    mobile.RootGui=library.ScreenGui
     library:AddTheme({Name="MM2 Midnight",Accent=Color3.fromRGB(19,23,32),Background=Color3.fromRGB(13,17,24),
         Dialog=Color3.fromRGB(23,28,39),Text=Color3.fromRGB(233,239,249),Placeholder=Color3.fromRGB(148,161,184),
         Icon=Color3.fromRGB(164,181,207),Toggle=Color3.fromRGB(116,153,255),Primary=Color3.fromRGB(116,153,255),
@@ -30667,8 +30708,14 @@ local createMobileUI = function(C)
     -- unless the user calls ShowMenu themselves.
     function mobile.ShowMenu()
         if mobile.Destroyed or not State.Running then return false,"The menu is not running" end
+        if player:GetAttribute("MM2UniversalInstance")~=State.InstanceToken then
+            return false,"This script was replaced by a newer MM2 Universal instance"
+        end
         local ok,reason=pcall(function()
-            if library and library.ScreenGui then library.ScreenGui.Enabled=true end
+            if library and library.ScreenGui then
+                if not library.ScreenGui.Parent then library:SetParent(C.Parent) end
+                library.ScreenGui.Enabled=true
+            end
             if window.Closed then window:Toggle() end
             window:SetToTheCenter()
         end)
@@ -31123,6 +31170,7 @@ local createMobileUI = function(C)
     animations:Button({Title = "Restore default animations", Callback = function() State.StopPose(); State.RestoreMage(); refresh() end})
     local help=home
     mobile.ControlsCard=help:Paragraph({Title="Controls",Desc="PC  Right Shift menu  ·  Click fire or stab  ·  E or right-click throw  ·  End stop\nMobile  MM2 button  ·  Fire  ·  Throw  ·  Stop  ·  Up and Down while flying"})
+    mobile.HealthHome=home:Paragraph({Title="System health",Desc="Initializing"})
     function mobile.SyncSliders()
         for key,element in pairs(mobile.Sliders) do
             local value=State.Config[key]
@@ -31165,6 +31213,27 @@ local createMobileUI = function(C)
         end})
     end
     local repairs=settings
+    mobile.HealthStatus=settings:Paragraph({Title="System health",Desc="Initializing"})
+    function mobile.RefreshHealth()
+        local ok,summary=pcall(State.GetHealthSummary)
+        local result=ok and summary or "Health check could not complete"
+        for _,card in ipairs({mobile.HealthHome,mobile.HealthStatus}) do
+            if card and card.ParagraphFrame then card.ParagraphFrame:SetDesc(result) end
+        end
+        return ok,result
+    end
+    settings:Button({Title="Run system check",Desc="Check menu, instance ownership and recurring feature errors",Callback=function()
+        suppressInput()
+        local ok,summary=mobile.RefreshHealth()
+        if mobile.Toast then mobile.Toast(summary,ok and "info" or "warn",true) end
+    end})
+    settings:Button({Title="Repair menu display",Desc="Only restores the UI when you click; does not affect gameplay",Callback=function()
+        suppressInput()
+        local ok,message=State.ShowMenu()
+        mobile.RefreshHealth()
+        if mobile.Toast then mobile.Toast(message,ok and "info" or "warn",true) end
+    end})
+    mobile.RefreshHealth()
     local supportStatus=settings:Paragraph({Title="Support",Desc=State.Build .. " · " .. State.ReleaseChannel})
     settings:Button({Title="Copy support report",Desc="Version, settings and counters. No names or keys.",Callback=function()
         suppressInput()
@@ -31726,6 +31795,7 @@ local createMobileUI = function(C)
             actionService:BindActionAtPriority(emergencyAction, stopPressed, false, Enum.ContextActionPriority.High.Value + 110, wantedStop)
             emergencyBound, boundStopKey = true, wantedStop
         end
+        mobile.MenuHotkeyBound=menuBound
     end
     if actionService then
         mobile.BindMenuKeys()
@@ -31739,6 +31809,7 @@ local createMobileUI = function(C)
             if input.KeyCode == menuKey() then window:Toggle() end
             if input.KeyCode == stopKey() and State.EmergencyStop then mobile.TriggerEmergencyStop() end
         end)
+        mobile.MenuHotkeyBound=true
     end
     local function action(callback)
         if mobile.Destroyed or not State.Running or mobile.Mode ~= "Mobile" or mobile.MenuOpen or UIS:GetFocusedTextBox() then return end
@@ -32220,6 +32291,14 @@ local createMobileUI = function(C)
                         spot.Elevation or 0,spot.LateralBend or 0)
             end
             updateDescription(mobile.SpotShuttleStatus,"SpotShuttle",summary)
+        end
+        if mobile.MenuOpen and os.clock()>=(mobile.NextHealthCheckAt or 0) then
+            mobile.NextHealthCheckAt=os.clock()+2
+            local ok,summary=pcall(State.GetHealthSummary)
+            if ok then
+                updateDescription(mobile.HealthHome,"HealthHome",summary)
+                updateDescription(mobile.HealthStatus,"HealthStatus",summary)
+            end
         end
         if State.Invis and mobile.InvisibilityStatus and mobile.InvisibilityStatus.ParagraphFrame and mobile.LastInvisibilityStatus~=State.Invis.Status then
             mobile.InvisibilityStatus.ParagraphFrame:SetDesc(State.Invis.Status)

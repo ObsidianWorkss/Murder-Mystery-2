@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.82-7499ff" alt="Version 1.0.0-rc.82">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.83-7499ff" alt="Version 1.0.0-rc.83">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.82.** Startup messages now distinguish an access-key prompt, initialization, menu creation, and a truly ready script. The loader reports a closed/replaced key prompt instead of silently returning, and the console only prints `ready` after UI initialization and remaining startup steps complete. If the script is loaded but its menu is hidden, press **Right Shift**, or explicitly run `getgenv().MM2Assist.ShowMenu()` in your executor to re-enable and center it. `getgenv().MM2Assist.GetStartupDiagnostics()` reports its readiness and UI status without revealing keys or player identities. The previous **F5** to save A/B, **9** to switch TP/Fling modes, and **0** to arm or stop remain unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.83.** A new **System health** card on Home and Settings shows whether the main menu is actually available, checks PC menu-key registration, detects old instances superseded by a reload, and identifies repeatedly failing feature updates without exposing player names or access keys. Open **Settings → Run system check** to refresh the status or **Repair menu display** to reattach and open a lost UI manually. The API `getgenv().MM2Assist.GetHealthStatus()` returns a structured health report; `getgenv().MM2Assist.GetHealthSummary()` returns a readable description. The previous startup readiness fixes remain. Press **Right Shift** to open the menu, or run `getgenv().MM2Assist.ShowMenu()` explicitly to repair a hidden window. **F5** saves A/B, **9** switches TP/Fling, and **0** arms or stops the selected travel mode. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

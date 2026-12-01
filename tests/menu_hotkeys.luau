@@ -82,9 +82,15 @@ do
     focused=false
 end
 do
-    local State={Running=true}
+    local State={Running=true,InstanceToken="session"}
+    local owner="session"
+    local player={GetAttribute=function(_,key)
+        return key=="MM2UniversalInstance" and owner or nil
+    end}
     local mobile={Destroyed=false}
+    local C={Parent={}}
     local library={ScreenGui={Enabled=false}}
+    function library:SetParent(parent) self.ScreenGui.Parent=parent end
     local count,centers=0,0
     local window={Closed=true}
     function window:Toggle() self.Closed=not self.Closed;count+=1 end
@@ -92,11 +98,16 @@ do
     -- INSERT_MENU_RECOVERY
     local ok,msg=State.ShowMenu()
     check(ok and not window.Closed and library.ScreenGui.Enabled and count==1
+        and library.ScreenGui.Parent==C.Parent
         and centers==1 and msg=="MM2 menu opened and centered",
-        "explicit menu recovery re-enables the UI and opens and recenters the window")
+        "explicit recovery reattaches a disabled UI and opens and recenters its window")
     ok=State.ShowMenu()
     check(ok and not window.Closed and count==1 and centers==2,
         "menu recovery never accidentally closes an already-open menu")
+    owner="replacement"
+    check(not State.ShowMenu() and count==1,
+        "superseded scripts cannot resurrect a stale window over a newer UI")
+    owner="session"
     State.Running=false
     check(not State.ShowMenu() and count==1,
         "stopped instances cannot reopen a stale menu")
