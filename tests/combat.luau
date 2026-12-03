@@ -309,6 +309,18 @@ do
     local _,outside,rejected=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=false},true,true)
     check(#outside.Torso.Samples==0 and rejected>0,
         "tight gun trigger FOV refuses visible body samples far outside the selected cone")
+    State.Config.GunTriggerMode="Full screen"
+    local _,_,fullRadius=State.TriggerbotScreenPolicy(camera)
+    check(fullRadius==0,
+        "full-screen mode ignores a saved center FOV without overwriting it")
+    State.Config.GunTriggerMode="Crosshair ray"
+    local _,_,rayRadius=State.TriggerbotScreenPolicy(camera)
+    check(rayRadius==0,
+        "a direct crosshair ray does not incorrectly apply the center-FOV radius to its predicted target")
+    State.Config.GunTriggerMode="Center FOV"
+    local _,_,restoredRadius=State.TriggerbotScreenPolicy(camera)
+    check(restoredRadius==50,
+        "switching back to Center FOV restores the previously selected radius")
     check(State.TriggerbotInFOV({X=430,Y=340},centreX,centreY,50)
         and not State.TriggerbotInFOV({X=451,Y=300},centreX,centreY,50),
         "FOV circle includes its boundary and rejects the nearest outside pixel")

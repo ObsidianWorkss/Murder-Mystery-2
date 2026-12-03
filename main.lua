@@ -17738,7 +17738,8 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
-        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, GunCameraLockFOV = 0,
+        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0,
+        GunTriggerMode = "Center FOV", ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
         AutoJuke = true, AutoTrickshot = true,
         KillAuraTargetMode = "All eligible",
@@ -17920,6 +17921,9 @@ if State.Config.MaxRange == 300 then State.Config.MaxRange = 1000 end
 if type(State.Config.TriggerbotFOV)~="number" or State.Config.TriggerbotFOV~=State.Config.TriggerbotFOV
     or math.abs(State.Config.TriggerbotFOV)==math.huge then State.Config.TriggerbotFOV=0 end
 State.Config.TriggerbotFOV=math.clamp(State.Config.TriggerbotFOV,0,600)
+if State.Config.GunTriggerMode~="Center FOV" and State.Config.GunTriggerMode~="Full screen"
+    and State.Config.GunTriggerMode~="Crosshair ray" then State.Config.GunTriggerMode="Center FOV" end
+State.Config.ShowGunTriggerFOV=State.Config.ShowGunTriggerFOV==true
 for _,entry in ipairs({{"GunCameraLockFOV",0,600,0},{"GunCameraLockSpeed",6,35,18},
     {"GunCameraLockPredictionMs",0,120,65}}) do
     local name,minimum,maximum,fallback=table.unpack(entry)
@@ -17933,7 +17937,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.87"
+State.Version = "1.0.0-rc.88"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18018,6 +18022,11 @@ function State.GetSupportSnapshot()
         GunChecksAvoided = bot.SkippedGunChecks or 0,
         KnifeChecksAvoided = bot.SkippedKnifeChecks or 0,
         GunNoDecisionChecks = bot.NilGunChecks or 0,
+        GunMode = State.Config.GunTriggerMode,
+        GunScanMsLast = bot.LastScanMs or 0,
+        GunScanMsMax = bot.MaxScanMs or 0,
+        GunScanMsAverage = (bot.ScanMsTotal or 0)/math.max(1,bot.TimedScans or 0),
+        EstimatedFPS = bot.FPS or 0,
         GunRequests = bot.Shots or 0, KnifeStabRequests = bot.Stabs or 0,
     } or nil
     return {Version=State.Version,Build=State.Build,Channel=State.ReleaseChannel,Running=State.Running,
@@ -21929,6 +21938,8 @@ function State.TriggerbotScreenPolicy(camera)
     local radius=State.Config.TriggerbotFOV
     radius=type(radius)=="number" and radius==radius and math.abs(radius)<math.huge
         and math.clamp(radius,0,600) or 0
+    if State.Config.GunTriggerMode=="Full screen"
+        or State.Config.GunTriggerMode=="Crosshair ray" then radius=0 end
     local view=camera and camera.ViewportSize
     if not view or type(view.X)~="number" or type(view.Y)~="number"
         or view.X<=0 or view.Y<=0 then return nil,nil,radius end
@@ -29583,13 +29594,53 @@ end
 
 
 do
+-- Crosshair mode uses a real central camera ray, not a pixel-radius guess.
+-- Transparent body roots can be skipped; an innocent, wall or accessory stops it.
+local crosshairRayParams=RaycastParams.new()
+crosshairRayParams.FilterType=Enum.RaycastFilterType.Exclude
+crosshairRayParams.IgnoreWater=true
+local crosshairIgnored={}
+local selectCrosshairGunTarget=function(C)
+    local camera=C.Camera()
+    local view=camera and camera.ViewportSize
+    if not view or view.X<=0 or view.Y<=0 then return nil end
+    local ray=camera:ViewportPointToRay(view.X*.5,view.Y*.5)
+    if not ray or not ray.Origin or not ray.Direction or ray.Direction.Magnitude<.01 then return nil end
+    table.clear(crosshairIgnored)
+    if C.Player.Character then table.insert(crosshairIgnored,C.Player.Character) end
+    local range=C.State.Config.MaxRange
+    if type(range)~="number" or range~=range or math.abs(range)==math.huge then range=1000 end
+    range=math.clamp(range,1,1000)
+    for _=1,12 do
+        crosshairRayParams.FilterDescendantsInstances=crosshairIgnored
+        local result=C.World:Raycast(ray.Origin,ray.Direction*range,crosshairRayParams)
+        if not result then return nil end
+        local part=result.Instance
+        if not part or not part:IsA("BasePart") then return nil end
+        local character=part.Parent
+        local target=C.Players:GetPlayerFromCharacter(character)
+        if target and target~=C.Player and C.Alive(target)
+            and not C.State.IsPlayerExcluded(target) and C.IsTarget("Gun",target) then
+            if part.Transparency<1 and part.CanQuery and part.LocalTransparencyModifier<.95
+                and reliableGunPart(part.Name) then return target end
+            if part.Transparency>=1 and part.Parent==target.Character then
+                table.insert(crosshairIgnored,part)
+            else return nil end
+        elseif part.Transparency>=1 and not part.CanCollide
+            and not C.State.ServerBlockers[part] then
+            table.insert(crosshairIgnored,part)
+        else return nil end
+    end
+    return nil
+end
 -- Automatic weapon assistance only uses visible on-screen targets. Every send
 -- recalculates and revalidates its solution; no cursor hit or queued click is needed.
 local installTriggerbot=function(C)
     local State,player,UIS,world=C.State,C.Player,C.UIS,C.World
     local clock=C.Clock or os.clock
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
-        SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge}
+        SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge,
+        ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0}
     State.Triggerbot=bot
     State.Config.KnifeTriggerbot=false -- knife automation remains opt-in each launch
     -- Gun triggerbot honors the saved or previous-session setting on reload.
@@ -29667,8 +29718,22 @@ local installTriggerbot=function(C)
     function State.SetTriggerbot(enabled)
         State.Config.Triggerbot=enabled==true
         bot.GunRejection=nil
+        if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
+            State.MobileUI.UpdateGunTriggerOverlay()
+        end
         reset(enabled and "Waiting for an assisted gun shot" or "Gun triggerbot off")
         return true
+    end
+    function State.SetGunTriggerMode(mode)
+        if mode~="Center FOV" and mode~="Full screen" and mode~="Crosshair ray" then
+            return false,"Unknown gun trigger mode"
+        end
+        State.Config.GunTriggerMode=mode
+        bot.GunRejection=nil
+        if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
+            State.MobileUI.UpdateGunTriggerOverlay()
+        end
+        return true,mode
     end
     function State.SetKnifeTriggerbot(enabled)
         State.Config.KnifeTriggerbot=enabled==true
@@ -29679,8 +29744,17 @@ local installTriggerbot=function(C)
     function State.StopTriggerbot(message)
         State.Config.Triggerbot,State.Config.KnifeTriggerbot=false,false
         bot.GunRejection,bot.KnifeRejection=nil,nil
+        if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
+            State.MobileUI.UpdateGunTriggerOverlay()
+        end
         reset(message or "Off")
         return true
+    end
+    local function recordGunScan(started)
+        local elapsed=math.clamp((os.clock()-started)*1000,0,500)
+        bot.LastScanMs,bot.ScanMsTotal=elapsed,bot.ScanMsTotal+elapsed
+        bot.TimedScans+=1
+        bot.MaxScanMs=math.max(bot.MaxScanMs,elapsed)
     end
     function bot.Step()
         if not State.Running or not (State.Config.Triggerbot or State.Config.KnifeTriggerbot) then
@@ -29733,7 +29807,19 @@ local installTriggerbot=function(C)
             bot.AimChecks+=1
             -- Reuse gun prediction and path validation with an explicit screen-only
             -- policy. Both the visible body point and the lead point must stay on screen.
-            local sent=C.SendGun(record,nil,false,true)
+            local scanStarted=os.clock()
+            local preferred
+            if State.Config.GunTriggerMode=="Crosshair ray" then
+                preferred=C.CrosshairTarget()
+                if not preferred then
+                    recordGunScan(scanStarted)
+                    bot.GunRejection=reject(item,now)
+                    reset("Place the crosshair directly on a visible opponent")
+                    return
+                end
+            end
+            local sent=C.SendGun(record,preferred,preferred~=nil,true)
+            recordGunScan(scanStarted)
             if sent==true then
                 bot.GunRejection=nil
                 bot.Shots+=1
@@ -29816,7 +29902,12 @@ local installTriggerbot=function(C)
         bot.GunRejection,bot.KnifeRejection=nil,nil
         reset((State.Config.Triggerbot or State.Config.KnifeTriggerbot) and "Waiting for an assisted shot or knife target" or "Off")
     end)
-    C.Connect(C.Heartbeat,function()
+    C.Connect(C.Heartbeat,function(dt)
+        if State.Config.Triggerbot and type(dt)=="number" and dt>0 and dt<=1 then
+            local instantaneous=math.clamp(1/dt,1,360)
+            bot.FPS=bot.FPS==0 and instantaneous or bot.FPS*.92+instantaneous*.08
+            bot.Frames+=1
+        end
         local ok,message=pcall(bot.Step)
         if not ok then State.StopTriggerbot("Triggerbot stopped: "..tostring(message)) end
     end)
@@ -29833,6 +29924,10 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
         return false
     end,
     ClearPath=clearPath,SendGun=sendGun,StabKnife=stabKnife,ReportContact=reportStabContact,
+    CrosshairTarget=function()
+        return selectCrosshairGunTarget({State=State,Player=player,Players=Players,World=workspace,
+            Camera=function() return workspace.CurrentCamera end,Alive=alive,IsTarget=State.IsCombatTarget})
+    end,
     ScreenKnifeTarget=function() return State.SelectStabAssistTarget(true,true) end,
     InputBlocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end})
 end
@@ -30389,7 +30484,12 @@ local installGunCameraLock=function(C)
         State.Config.GunCameraLockPredictionMs=65
         State.Config.GunCameraLockFOV=0
         State.Config.TriggerbotFOV=0
+        State.Config.GunTriggerMode="Center FOV"
+        State.Config.ShowGunTriggerFOV=false
         if State.Triggerbot then State.Triggerbot.GunRejection=nil end
+        if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
+            State.MobileUI.UpdateGunTriggerOverlay()
+        end
         return true
     end
     local function predictedPoint(point,char,cameraOrigin,gunOrigin)
@@ -30924,6 +31024,7 @@ local createMobileUI = function(C)
         if emergencyBound then actionService:UnbindAction(emergencyAction); emergencyBound = false end
         if window then pcall(function() window:Destroy() end) end
         if overlay then overlay:Destroy() end
+        if mobile.GunTriggerOverlay then mobile.GunTriggerOverlay:Destroy() end
         if library then
             if window then task.delay(0.5, library.__MM2Dispose)
             else library.__MM2Dispose() end
@@ -30941,6 +31042,42 @@ local createMobileUI = function(C)
     canvas.Size = UDim2.fromScale(1, 1)
     canvas.BackgroundTransparency = 1
     canvas.Parent = overlay
+    -- A passive viewport-aligned circle; no render-step bindings, drawing API or input capture.
+    local gunOverlay=Instance.new("ScreenGui")
+    gunOverlay.Name="MM2GunTriggerFOV"
+    gunOverlay.ResetOnSpawn=false
+    gunOverlay.IgnoreGuiInset=true
+    pcall(function() gunOverlay.ScreenInsets=Enum.ScreenInsets.None end)
+    gunOverlay.DisplayOrder=505
+    gunOverlay.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+    gunOverlay.Parent=C.Parent
+    mobile.GunTriggerOverlay=gunOverlay
+    local gunCircle=Instance.new("Frame")
+    gunCircle.Name="AcquisitionCircle"
+    gunCircle.AnchorPoint=Vector2.new(.5,.5)
+    gunCircle.Position=UDim2.fromScale(.5,.5)
+    gunCircle.BackgroundTransparency=1
+    gunCircle.BorderSizePixel=0
+    gunCircle.Active=false
+    gunCircle.Selectable=false
+    gunCircle.Visible=false
+    gunCircle.Parent=gunOverlay
+    Instance.new("UICorner",gunCircle).CornerRadius=UDim.new(1,0)
+    local gunCircleStroke=Instance.new("UIStroke")
+    gunCircleStroke.Color=Color3.fromRGB(116,153,255)
+    gunCircleStroke.Thickness=1.5
+    gunCircleStroke.Transparency=.25
+    gunCircleStroke.Parent=gunCircle
+    function mobile.UpdateGunTriggerOverlay()
+        local radius=State.Config.TriggerbotFOV
+        local visible=State.Running and State.Config.Triggerbot and State.Config.ShowGunTriggerFOV
+            and State.Config.GunTriggerMode=="Center FOV"
+            and type(radius)=="number" and radius==radius and radius>0 and radius<=600
+        gunCircle.Visible=visible==true
+        if visible then gunCircle.Size=UDim2.fromOffset(radius*2,radius*2) end
+        return gunCircle.Visible
+    end
+    mobile.UpdateGunTriggerOverlay()
 
     library:SetParent(C.Parent)
     mobile.RootGui=library.ScreenGui
@@ -31106,6 +31243,9 @@ local createMobileUI = function(C)
         elseif key == "MageAnimations" then accepted,reason=State.SetMageAnimations(enabled) end
         if key == "TargetContinuity" then State.SetTargetContinuity(enabled) end
         if key == "LearnedSheriffGuide" then State.SetLearnedSheriffGuide(enabled) end
+        if key == "ShowGunTriggerFOV" and mobile.UpdateGunTriggerOverlay then
+            mobile.UpdateGunTriggerOverlay()
+        end
         C.SyncWeapons()
         C.UpdateVisuals()
         refresh()
@@ -31183,6 +31323,19 @@ local createMobileUI = function(C)
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
     option(combat,"Gun triggerbot","Triggerbot","Center-prioritized, predicted shots at visible opponents. Set a gun trigger FOV for tighter acquisition. Requires Aim assist and Gun aim.")
+    mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
+        Title="Gun trigger mode",
+        Desc="Full screen: any visible opponent. Center FOV: within the circle. Crosshair ray: fire only when the crosshair directly intersects a valid body.",
+        Values={"Center FOV","Full screen","Crosshair ray"},Value=State.Config.GunTriggerMode,
+        Multi=false,Callback=function(value)
+            if mobile.PickerSyncing or syncing or value==State.Config.GunTriggerMode then return end
+            suppressInput()
+            State.SetGunTriggerMode(value)
+            if mobile.UpdateGunTriggerOverlay then mobile.UpdateGunTriggerOverlay() end
+            refresh()
+        end})}
+    option(combat,"Show gun trigger FOV","ShowGunTriggerFOV",
+        "Show a passive center circle for the Center FOV mode. Disabled for crosshair-ray and full-screen modes.")
     combat:Button({Title="Lock camera on murderer (;)",Desc="Press ; to track a visible murderer while holding a gun. Press again to release. Camera only; does not shoot.",
         Callback=function()
             suppressInput()
@@ -31217,6 +31370,7 @@ local createMobileUI = function(C)
             if syncing or not State.Running or type(value)~="number" then return end
             State.Config.TriggerbotFOV=math.clamp(value,0,600)
             if State.Triggerbot then State.Triggerbot.GunRejection=nil end
+            if mobile.UpdateGunTriggerOverlay then mobile.UpdateGunTriggerOverlay() end
         end})
     combat:Button({Title="Reset camera and trigger tuning",
         Desc="Restore the original tracking speed, lead and FOV defaults without changing enabled features.",
@@ -31224,6 +31378,7 @@ local createMobileUI = function(C)
             suppressInput()
             State.ResetGunCameraTuning()
             if mobile.SyncSliders then mobile.SyncSliders() end
+            refresh()
             if mobile.Toast then mobile.Toast("Aim tuning restored to defaults","info",true) end
         end})
     mobile.TriggerbotStatus=combat:Paragraph({Title="Triggerbot status",Desc="Off"})
@@ -31795,6 +31950,9 @@ local createMobileUI = function(C)
             local bot=State.Triggerbot
             local detail=bot.Status..("\n%d gun checks · %d knife checks · %d gun requests · %d stab requests (not confirmed kills)"):format(bot.AimChecks,bot.KnifeChecks,bot.Shots,bot.Stabs)
             detail..=("\n%d redundant gun scans · %d redundant knife scans avoided"):format(bot.SkippedGunChecks,bot.SkippedKnifeChecks)
+            detail..=("\n%s | %.1f ms last / %.1f ms mean | %.0f FPS estimated"):format(
+                State.Config.GunTriggerMode,bot.LastScanMs,
+                bot.ScanMsTotal/math.max(bot.TimedScans,1),bot.FPS)
             if bot.LastAimCheck then detail..="\nLast gun check: "..bot.LastAimCheck.Message end
             if bot.BeforePause then detail..="\nBefore pause: "..bot.BeforePause end
             updateDescription(mobile.TriggerbotStatus,"GunTriggerbot",detail)

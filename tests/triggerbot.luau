@@ -21,7 +21,7 @@ local function fixture(gun_enabled)
     local gun={Parent=own.Character,Enabled=true}
     function gun:GetAttribute(key) return self[key] end
     local record={Item=gun,Kind="Gun",Active=true,LastGun=-math.huge,LastStab=-math.huge,LastThrow=-math.huge}
-    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=true},
+    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=true,GunTriggerMode="Center FOV"},
         WeaponHandlers={[gun]=record},PendingGun={}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
     local UIS={WindowFocusReleased={},WindowFocused={}}
@@ -44,6 +44,7 @@ local function fixture(gun_enabled)
             if f.Send then r.LastGun=f.Now else State.LastGunFeedback={Message="No clear on-screen shot"} end
             return f.Send
         end,
+        CrosshairTarget=function() f.CrosshairReads=(f.CrosshairReads or 0)+1; return f.CrosshairHit and target or nil end,
         GunTargetEligible=function() return f.TargetEligible~=false end,
         ScreenKnifeTarget=function()
             f.Selections+=1
@@ -54,10 +55,31 @@ local function fixture(gun_enabled)
     installTriggerbot(C)
     f.Own,f.Target,f.Gun,f.Record,f.State,f.UIS,f.World,f.Callbacks=own,target,gun,record,State,UIS,world,callbacks
     f.Context=C; f.Bot=State.Triggerbot
-    function f.Step(dt) f.Now+=dt or .04; callbacks[heartbeat]() end
+    function f.Step(dt) dt=dt or .04; f.Now+=dt; callbacks[heartbeat](dt) end
     function f.Hold(n) for _=1,n or 5 do f.Step() end end
     function f.EnableKnife() record.Kind="Knife"; own.Role="Murderer"; target.Role="Innocent"; State.SetKnifeTriggerbot(true) end
     return f
+end
+do
+    local f=fixture()
+    local ok,message=f.State.SetGunTriggerMode("Crosshair ray")
+    check(ok and message=="Crosshair ray" and f.State.Config.GunTriggerMode=="Crosshair ray",
+        "crosshair-ray trigger mode can be selected without auto-enabling combat")
+    f.State.SetTriggerbot(true)
+    f.Step()
+    check(f.Attempts==0 and f.Bot.Status:find("crosshair",1,true) and f.CrosshairReads==1,
+        "crosshair mode refuses firing if the ray is not touching an eligible body")
+    f.CrosshairHit=true;f.Step(.03)
+    check(f.Attempts==1 and f.Preferred==f.Target and f.Strict==true and f.ScreenOnly==true,
+        "crosshair hit passes only the directly intersected opponent to strict gun-shot verification")
+    check(f.Bot.TimedScans==2 and f.Bot.ScanMsTotal>=0 and f.Bot.FPS>0,
+        "gun timing includes both crosshair misses and checked shots without extra render loops")
+    local allowed,denied=f.State.SetGunTriggerMode("Impossible mode")
+    check(not allowed and denied=="Unknown gun trigger mode" and f.State.Config.GunTriggerMode=="Crosshair ray",
+        "invalid saved or requested mode is rejected without changing the active mode")
+    f.State.SetGunTriggerMode("Full screen")
+    check(f.State.Config.GunTriggerMode=="Full screen" and f.Bot.GunRejection==nil,
+        "changing modes invalidates stale rejected-target cache without resetting cooldown")
 end
 do
     local f=fixture(); f.Hold()

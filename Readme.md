@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.87-7499ff" alt="Version 1.0.0-rc.87">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.88-7499ff" alt="Version 1.0.0-rc.88">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.87.** Camera lock now acquires a murderer only when **both the camera and the gun muzzle have a clear firing path**, and can switch from a hidden, transparent or obstructed upper torso to another exposed body part. Movement prediction rejects invalid or implausible velocities instead of breaking the camera. **Sheriff → Gun Aim** contains one camera-prediction slider (the duplicate was removed), a new **Reset camera and trigger tuning** control, and detailed visibility/fallback counters. The existing **semicolon (;)** camera lock, first-person and shift-lock support, gun triggerbot, roles, saved settings and emergency-stop behavior remain unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.88.** **Sheriff → Gun Aim** now offers three distinct gun-trigger behaviors: **Center FOV** (current default, 0–600 px), **Full screen** (any eligible visible opponent), and **Crosshair ray** (only when a real camera-center ray intersects an exposed eligible body part). Every automatic request still uses the original gun path, prediction, bystander and server-timing validation. An optional lightweight **Show gun trigger FOV** setting draws a non-interactive circle aligned with the camera viewport, without adding any render-loop work. Trigger diagnostics now include measured selection cost, scan counts and an estimated frame rate. Existing **semicolon (;)** camera tracking, first-person and shift-lock support, key access, gun cooldowns and emergency stop remain unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

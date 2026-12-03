@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.88 — 2026-12-03
+
+- Add an explicit gun-trigger mode selector in Sheriff → Gun Aim. **Center FOV** preserves the previous behavior and saved radius; **Full screen** temporarily ignores that radius without overwriting it; **Crosshair ray** requires a direct center-camera ray intersecting an eligible visible gun body part, then strictly locks the regular gun validator to that opponent.
+- Crosshair raycasting fails closed for walls, innocent avatars, protected/dead opponents, accessories, invisible solid blockers and non-queryable body parts. It can skip a fully transparent target root or noncollidable visual helper but never bypasses normal gun cover, prediction, bystander and server-timing checks.
+- Optional **Show gun trigger FOV** displays a non-interactive, viewport-aligned circle in Center FOV mode. No drawing executor, mouse movement, new per-frame rendering callbacks or active HUD overlay are required. The circle is hidden when disabled and destroyed on unload.
+- Expand trigger diagnostics with aggregate last/mean/max gun selection time and estimated heartbeat frame rate. Do not expose player identifiers, access keys or raw shot positions.
+- Save the chosen mode and overlay preference using existing settings; reject unknown mode values, refresh the FOV view after toggles or resetting tuning, and clear stale negative-cache entries when switching modes.
+- Add crosshair-ray source-backed fixtures and trigger-mode/rejection-cache regressions alongside existing combat, gun timing, safety and UI lifecycle tests. No new automatic firing is enabled by default; server hit accuracy is not guaranteed.
+
 ## 1.0.0-rc.87 — 2026-12-03
 
 - Make semicolon camera lock **fail closed at acquisition** if the gun's muzzle or camera is obstructed; never begin a lock that will instantly pause for a blocked gun path.

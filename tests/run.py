@@ -227,6 +227,14 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     start = source.index("local installTriggerbot=function(C)")
     end = source.index("installTriggerbot({", start)
     trigger = trigger.replace("-- INSERT_TRIGGERBOT", source[start:end])
+    crosshair = (root / "tests" / "crosshair_ray.luau").read_text(encoding="utf-8")
+    start = source.index("local crosshairRayParams=RaycastParams.new()")
+    end = source.index("-- Automatic weapon assistance only uses visible on-screen targets.", start)
+    crosshair = crosshair.replace("-- INSERT_CROSSHAIR", source[start:end])
+    if "-- INSERT_" in crosshair:
+        raise RuntimeError("Unexpanded crosshair-ray source marker")
+    harness.write_text(crosshair, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
     start = source.index("local installEmergencyStop = function(C)")
     end = source.index("installEmergencyStop({", start)
     trigger = trigger.replace("-- INSERT_EMERGENCY", source[start:end])
@@ -310,6 +318,14 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("Camera prediction must have exactly one menu slider")
     if source.count('Title="Reset camera and trigger tuning"') != 1:
         raise RuntimeError("Camera/trigger reset action must exist exactly once")
+    if source.count('Title="Gun trigger mode"') != 1:
+        raise RuntimeError("Gun-trigger firing mode must have exactly one selector")
+    if source.count('option(combat,"Show gun trigger FOV"') != 1:
+        raise RuntimeError("Gun-trigger overlay must have exactly one menu toggle")
+    if source.count('gunOverlay.Name="MM2GunTriggerFOV"') != 1:
+        raise RuntimeError("Passive gun-trigger FOV circle must be constructed exactly once")
+    if source.count('if mobile.GunTriggerOverlay then mobile.GunTriggerOverlay:Destroy() end') != 1:
+        raise RuntimeError("Gun-trigger overlay must be destroyed on script unload")
     harness.write_text(startup, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
