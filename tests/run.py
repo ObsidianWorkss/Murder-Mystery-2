@@ -46,6 +46,17 @@ end = source.index("do\n-- Saved settings:", start)
 template = template.replace("-- INSERT_PENDING_ACCOUNTING", source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness = Path(directory) / "combat.luau"
+    keys = (root / "tests" / "access_keys.luau").read_text(encoding="utf-8")
+    start = source.index("local createKeyGate = function(entries)")
+    end = source.index("-- Launch key gate:", start)
+    keys = keys.replace("-- INSERT_KEY_GATE", source[start:end])
+    start = source.index("local KeyConfig = {")
+    end = source.index("local gate = createKeyGate(KeyConfig.Keys)", start)
+    keys = keys.replace("-- INSERT_KEY_CONFIG", source[start:end])
+    if "-- INSERT_" in keys:
+        raise RuntimeError("Unexpanded access-key source marker")
+    harness.write_text(keys, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
     modes = (root / "tests" / "game_modes.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("CONTEXT", "local createGameContext=function(C)", "local function toolFor(p, name)"),

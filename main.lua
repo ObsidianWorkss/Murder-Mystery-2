@@ -17586,6 +17586,7 @@ local KeyConfig = {
     Keys = {
         {Hash = "05eda8bfdbdd67dbd26c252eea3ce750c03cebb1110d6ffd55b664faf7c560d9", Note = "Launch key"},
         {Hash = "12cb1a3bb0f5226cc77c6ed17ab7bf9441aa0ee008cd72ae74c3f0e2de93aa31", Note = "Owner mobile launch key"},
+        {Hash = "a0c7a585f76ac0d8f1e7844b76d95a3d33cd779f3ebdce3488b52438cc991397", Note = "Owner recovery key"},
     },
     GetKeyUrl = nil, -- link copied by the dialog's Get key button; the button stays hidden while this is nil
     SaveKey = true, -- remember a valid key on this device
@@ -17920,7 +17921,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.83"
+State.Version = "1.0.0-rc.84"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}

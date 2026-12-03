@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.84 — 2026-12-03
+
+- Add a new randomly generated owner recovery access key to the existing SHA-256 allowlist. Only the normalized key hash is stored; neither the plaintext key nor user account details are included in the repository or release ZIP.
+- Keep the previous launch keys valid and preserve the saved-key and key-session behavior. No gameplay features or controls are changed.
+
 ## 1.0.0-rc.83 — 2026-12-01
 
 - Add a **System health** dashboard on Home and Settings. It distinguishes healthy closed-menu sessions from damaged UI instances, an unbound PC menu hotkey, a stalled startup, or a previous script instance replaced by a newer load.
