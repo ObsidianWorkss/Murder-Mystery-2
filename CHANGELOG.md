@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.86 — 2026-12-03
+
+- Add optional **semicolon (;) camera lock** for gun-equipped Sheriff/Hero players in Classic rounds, independently of the triggerbot. Acquires the nearest visible eligible murderer to the screen center; pressing the key again releases immediately. Saved/rebindable through Combat keys, with an in-menu toggle and status.
+- Follow the same character continuously using native `Custom` camera updates after Roblox's camera step (compatible with first-person and shift-lock). Smoothness is frame-time independent; the camera position, zoom, sensitivity, mouse input and character movement are not modified directly.
+- Add configurable acquisition FOV (0–600 pixels), tracking speed (6–35) and short prediction (0–120 ms). Clamp predicted movement to three studs, and fall back to the current visible torso if the predicted point would pass through cover.
+- Require clear line of sight **from both the camera and the equipped gun's muzzle** every frame. Pause instead of rotating through walls; stop tracking when the role/weapon/character changes or the user loses focus. Chat, menus and incompatible camera modes suspend tracking. Emergency stop, camera repair and unload always release the mode.
+- Add source-extracted camera-lock regression tests for acquisition, toggle/cleanup, smoothing, prediction, wall checks, eligibility and lifecycle. No automatic firing is added; real server hits cannot be guaranteed.
+
 ## 1.0.0-rc.85 — 2026-12-03
 
 - Improve Sheriff/Hero gun-trigger selection with **camera-center priority**, independent of the PC mouse pointer. Automatic screen-only gun fire keeps requiring eligible live opponents, body exposure, verified geometry, on-screen lead and server-side confirmation. Manual aim continues to use the mouse normally.

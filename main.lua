@@ -17738,7 +17738,9 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
-        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, AutoJuke = true, AutoTrickshot = true,
+        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, GunCameraLockFOV = 0,
+        GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
+        AutoJuke = true, AutoTrickshot = true,
         KillAuraTargetMode = "All eligible",
         AdaptiveJukeLearning = true, SelfLearningJukes = true, SelfLearningAim = true,
         BehaviorRecording = true, BehaviorSpectate = true, TacticalOverview = false,
@@ -17918,13 +17920,20 @@ if State.Config.MaxRange == 300 then State.Config.MaxRange = 1000 end
 if type(State.Config.TriggerbotFOV)~="number" or State.Config.TriggerbotFOV~=State.Config.TriggerbotFOV
     or math.abs(State.Config.TriggerbotFOV)==math.huge then State.Config.TriggerbotFOV=0 end
 State.Config.TriggerbotFOV=math.clamp(State.Config.TriggerbotFOV,0,600)
+for _,entry in ipairs({{"GunCameraLockFOV",0,600,0},{"GunCameraLockSpeed",6,35,18},
+    {"GunCameraLockPredictionMs",0,120,65}}) do
+    local name,minimum,maximum,fallback=table.unpack(entry)
+    local value=State.Config[name]
+    if type(value)~="number" or value~=value or math.abs(value)==math.huge then value=fallback end
+    State.Config[name]=math.clamp(value,minimum,maximum)
+end
 env.MM2Assist = State
 -- One copy at a time, even across executor environments: the newest start claims this marker, and an older
 -- copy that sees a newer claim unloads itself (main heartbeat). Two copies used to undo each other's toggles.
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.85"
+State.Version = "1.0.0-rc.86"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18026,6 +18035,7 @@ function State.GetSupportSnapshot()
         Visuals=State.GetESPSnapshot and State.GetESPSnapshot() or nil,
         Startup=State.GetStartupDiagnostics and State.GetStartupDiagnostics() or nil,
         Health=State.GetHealthStatus and State.GetHealthStatus() or nil,
+        CameraLock=State.GetGunCameraLockSnapshot and State.GetGunCameraLockSnapshot() or nil,
         Updates=State.FeatureGuard and State.FeatureGuard.Snapshot() or nil}
 end
 function State.GetSupportReport()
@@ -18136,6 +18146,7 @@ local function connect(signal, callback)
 end
 do
     function State.FixCamera()
+        if State.StopGunCameraLock then State.StopGunCameraLock("Camera repair selected") end
         if State.SetExperimentalInvisibility then State.SetExperimentalInvisibility(false) end
         local camera = workspace.CurrentCamera
         local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
@@ -18231,6 +18242,10 @@ do
         return cameras and input and utils
     end
     function State.CheckCameraLock()
+        if State.GunCameraLock and State.GunCameraLock.Active then
+            guard.Status="User-selected camera tracking active"
+            return false
+        end
         if touchInput() or not State.Running or not cameras or not module.Parent or vr.VREnabled
             or not UIS.MouseEnabled or GuiService.MenuIsOpen then return false end
         local camera = workspace.CurrentCamera
@@ -25997,6 +26012,7 @@ function State.Destroy()
     if State.StopXRay then State.StopXRay() end
     if State.StopAntiFling then State.StopAntiFling() end
     if State.StopTriggerbot then State.StopTriggerbot("Unloaded") end
+    if State.StopGunCameraLock then State.StopGunCameraLock("Unloaded") end
     if State.StopWeaponEquipRecovery then State.StopWeaponEquipRecovery() end
     if not State.Running then return end
     -- A reload preserves statistics and the shot log. Reconcile outstanding
@@ -28194,6 +28210,7 @@ local installEmergencyStop = function(C)
         end end)
         run("auto attack",function() if State.StopAutoAttack then State.StopAutoAttack("Emergency stop") end end)
         run("triggerbot",function() if State.StopTriggerbot then State.StopTriggerbot("Emergency stop") end end)
+        run("camera lock",function() if State.StopGunCameraLock then State.StopGunCameraLock("Emergency stop") end end)
         -- End dodge before fling return so a dodge restore cannot replace that return.
         State.Config.AutoKnifeDodge = false
         run("dodge",function() if State.SetAutoKnifeDodge then State.SetAutoKnifeDodge(false) end end)
@@ -30281,6 +30298,178 @@ installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartb
 end
 
 do
+-- Explicit, camera-only Sheriff/Hero lock. Never fires a weapon, changes
+-- native camera type, moves the mouse or turns the character.
+local installGunCameraLock=function(C)
+    local State,player=C.State,C.Player
+    local lock={Active=false,Status="Off",Target=nil,TargetCharacter=nil,Frames=0,Errors=0}
+    State.GunCameraLock=lock
+    local bound=false
+    local function stop(message)
+        if bound then C.UnbindRender(); bound=false end
+        lock.Active,lock.Target,lock.TargetCharacter=false,nil,nil
+        lock.Status=message or "Camera lock off"
+        return true,lock.Status
+    end
+    State.StopGunCameraLock=stop
+    local function eligible()
+        if not State.Running or not C.OwnerActive() then return false,"This script is not active" end
+        if C.InputMode()~="PC" then return false,"Camera lock requires keyboard controls" end
+        if C.Mode()~="Classic" then return false,"Camera lock is for Classic Sheriff/Hero rounds" end
+        if not C.Alive(player) then return false,"Wait for an active round" end
+        if not C.HasGun() then return false,"Equip your gun as Sheriff or Hero" end
+        return true
+    end
+    local function targetPoint(char)
+        if not char then return nil end
+        local part=char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+            or char:FindFirstChild("LowerTorso") or char:FindFirstChild("Head")
+        return part and part.Parent==char and part:IsA("BasePart")
+            and part.Transparency<1 and part.CanQuery and part.Position or nil
+    end
+    local function validTarget(target,char)
+        return target and target~=player and target.Character==char and C.Alive(target)
+            and not State.IsPlayerExcluded(target) and C.IsTarget("Gun",target)
+    end
+    local function acquire(camera)
+        local view=camera.ViewportSize
+        if not view or view.X<=0 or view.Y<=0 then return nil end
+        local radius=math.clamp(State.Config.GunCameraLockFOV or 0,0,600)
+        local best,bestDistance
+        for _,candidate in ipairs(C.Players:GetPlayers()) do
+            local char=candidate.Character
+            if validTarget(candidate,char) then
+                local point=targetPoint(char)
+                if point then
+                    local screen,visible=camera:WorldToViewportPoint(point)
+                    if visible and screen.Z>0 and screen.X>=0 and screen.Y>=0
+                        and screen.X<view.X and screen.Y<view.Y and C.CanSee(point,char) then
+                        local dx,dy=screen.X-view.X*.5,screen.Y-view.Y*.5
+                        local distance=dx*dx+dy*dy
+                        if (radius==0 or distance<=radius*radius)
+                            and (not bestDistance or distance<bestDistance) then
+                            best,bestDistance=candidate,distance
+                        end
+                    end
+                end
+            end
+        end
+        return best
+    end
+    function State.GetGunCameraLockSnapshot()
+        return {Active=lock.Active,Status=lock.Status,Frames=lock.Frames,Errors=lock.Errors,
+            FOV=State.Config.GunCameraLockFOV,Speed=State.Config.GunCameraLockSpeed,
+            PredictionMs=State.Config.GunCameraLockPredictionMs}
+    end
+    local function predictedPoint(point,char,cameraOrigin,gunOrigin)
+        local root=char:FindFirstChild("HumanoidRootPart")
+        local velocity=root and root.AssemblyLinearVelocity
+        local seconds=math.clamp(State.Config.GunCameraLockPredictionMs or 65,0,120)*.001
+        if not velocity or seconds<=0 then return point end
+        if velocity.X~=velocity.X or velocity.Y~=velocity.Y or velocity.Z~=velocity.Z then return point end
+        local delta=velocity*seconds
+        if delta.Magnitude>3 then delta=delta.Unit*3 end
+        if delta.Magnitude<.01 then return point end
+        local lead=point+delta
+        -- Never track a predicted point hidden by a wall or obstructed from
+        -- the gun. Use the visible current body instead of aiming through it.
+        if not C.ClearPath(cameraOrigin,lead,char,true)
+            or not C.ClearPath(gunOrigin,lead,char,true) then
+            return point
+        end
+        return lead
+    end
+    local function step(dt)
+        if not lock.Active then return end
+        local allowed,reason=eligible()
+        if not allowed then stop(reason); return end
+        local target,char=lock.Target,lock.TargetCharacter
+        if not validTarget(target,char) then stop("Murderer changed or was eliminated"); return end
+        local camera=C.Camera()
+        if not camera or camera.CameraType~=Enum.CameraType.Custom then
+            lock.Status="Paused: native camera unavailable"; return
+        end
+        if C.Blocked() then lock.Status="Paused: menu, chat or another action"; return end
+        local point=targetPoint(char)
+        if not point then stop("Murderer character is unavailable"); return end
+        local origin=camera.CFrame.Position
+        local gunOrigin=C.GunOrigin()
+        if not gunOrigin then stop("Gun muzzle is unavailable"); return end
+        if not C.ClearPath(origin,point,char) or not C.ClearPath(gunOrigin,point,char) then
+            lock.Status="Paused: murderer behind cover or blocked firing path"; return
+        end
+        if (point-origin).Magnitude<.5 then return end
+        local lookPoint=predictedPoint(point,char,origin,gunOrigin)
+        local speed=math.clamp(State.Config.GunCameraLockSpeed or 18,6,35)
+        local elapsed=type(dt)=="number" and dt==dt and math.clamp(dt,0,0.1) or 0
+        local alpha=1-math.exp(-speed*elapsed)
+        camera.CFrame=camera.CFrame:Lerp(CFrame.lookAt(origin,lookPoint),alpha)
+        lock.Frames+=1
+        lock.Status="Tracking murderer (camera only, no auto-fire)"
+    end
+    function State.ToggleGunCameraLock(fromMenu)
+        if lock.Active then return stop("Camera lock off") end
+        local allowed,reason=eligible()
+        if not allowed then lock.Status=reason; return false,reason end
+        if C.Blocked() and not fromMenu then
+            lock.Status="Close the menu or chat before locking"
+            return false,lock.Status
+        end
+        local camera=C.Camera()
+        if not camera or camera.CameraType~=Enum.CameraType.Custom then
+            lock.Status="Native camera unavailable"
+            return false,lock.Status
+        end
+        local target=acquire(camera)
+        if not target then
+            lock.Status="No clear on-screen murderer in the selected FOV"
+            return false,lock.Status
+        end
+        lock.Target,lock.TargetCharacter=target,target.Character
+        lock.Active=true
+        local ok=pcall(C.BindRender,function(dt)
+            local stepped=pcall(step,dt)
+            if not stepped then
+                lock.Errors+=1
+                stop("Camera lock stopped: camera update failed")
+            end
+        end)
+        if not ok then stop("Camera lock could not bind its render update"); return false,lock.Status end
+        bound=true
+        lock.Status="Tracking murderer (camera only, no auto-fire)"
+        return true,lock.Status
+    end
+    C.Connect(C.FocusLost,function()
+        if lock.Active then stop("Window unfocused: camera lock off") end
+    end)
+end
+local cameraLockBinding="MM2GunCameraLock_"..game:GetService("HttpService"):GenerateGUID(false)
+installGunCameraLock({State=State,Player=player,Players=Players,
+    Camera=function() return workspace.CurrentCamera end,
+    Mode=function() return State.GameContext.Mode() end,
+    InputMode=function() return detectInputMode(UIS) end,
+    HasGun=function()
+        local item,kind=equippedWeapon()
+        return item~=nil and kind=="Gun" and item.Parent==player.Character
+            and State.CanUseCombatWeapon("Gun")
+    end,
+    GunOrigin=function()
+        local item,kind=equippedWeapon()
+        return kind=="Gun" and shotOrigin("Gun",item) or nil
+    end,
+    Alive=alive,IsTarget=State.IsCombatTarget,
+    CanSee=function(point,char) return State.IsAimPointOnScreen(point,char) end,
+    ClearPath=clearPath,
+    Blocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end,
+    OwnerActive=function() return player:GetAttribute("MM2UniversalInstance")==State.InstanceToken end,
+    FocusLost=UIS.WindowFocusReleased,Connect=connect,
+    BindRender=function(callback)
+        RunService:BindToRenderStep(cameraLockBinding,Enum.RenderPriority.Camera.Value+20,callback)
+    end,
+    UnbindRender=function() RunService:UnbindFromRenderStep(cameraLockBinding) end})
+end
+
+do
 -- PC keybinds only act outside menus and text input; gameplay keys stay reserved.
 local installKeybinds=function(C)
     local State,UIS=C.State,C.UIS
@@ -30312,6 +30501,9 @@ local installKeybinds=function(C)
             State.SetTriggerbot(enabled)
             State.SetKnifeTriggerbot(enabled)
             return enabled end},
+        {Id="GunCameraLock",Title="Lock camera on murderer",Default="Semicolon",Group="Combat",Run=function()
+            local ok,message=State.ToggleGunCameraLock()
+            return nil,message,not ok end},
         {Id="KillAura",Title="Kill aura",Default="K",Run=function()
             local ok,message=State.SetKillAura(not cfg.KillAura)
             if ok==false then return nil,tostring(message),true end
@@ -30953,6 +31145,40 @@ local createMobileUI = function(C)
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
     option(combat,"Gun triggerbot","Triggerbot","Center-prioritized, predicted shots at visible opponents. Set a gun trigger FOV for tighter acquisition. Requires Aim assist and Gun aim.")
+    combat:Button({Title="Lock camera on murderer (;)",Desc="Press ; to track a visible murderer while holding a gun. Press again to release. Camera only; does not shoot.",
+        Callback=function()
+            suppressInput()
+            local ok,message=State.ToggleGunCameraLock(true)
+            if mobile.Toast then mobile.Toast(message,ok and "info" or "warn",true) end
+        end})
+    mobile.GunCameraLockStatus=combat:Paragraph({Title="Camera lock",Desc=State.GunCameraLock.Status})
+    mobile.Sliders.GunCameraLockSpeed=combat:Slider({Title="Camera tracking speed",Desc="Higher values turn toward the murderer faster. Default 18; does not alter sensitivity.",
+        Step=1,Value={Min=6,Max=35,Default=State.Config.GunCameraLockSpeed},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.GunCameraLockSpeed=math.clamp(value,6,35)
+        end})
+    mobile.Sliders.GunCameraLockPredictionMs=combat:Slider({Title="Camera prediction (ms)",
+        Desc="How far to lead the moving murderer. Default 65 ms; 0 turns off prediction. A blocked prediction falls back to the visible torso.",
+        Step=5,Value={Min=0,Max=120,Default=State.Config.GunCameraLockPredictionMs},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.GunCameraLockPredictionMs=math.clamp(value,0,120)
+        end})
+    mobile.Sliders.GunCameraLockFOV=combat:Slider({Title="Camera lock acquisition FOV (pixels)",
+        Desc="0 means any visible murderer. A larger value searches farther from the screen center.",
+        Step=10,Value={Min=0,Max=600,Default=State.Config.GunCameraLockFOV},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.GunCameraLockFOV=math.clamp(value,0,600)
+        end})
+    mobile.Sliders.GunCameraLockPredictionMs=combat:Slider({Title="Camera tracking lead (ms)",
+        Desc="Small lead for moving opponents. 0 aims at the visible torso; predicted points must have a clear camera and gun path.",
+        Step=5,Value={Min=0,Max=120,Default=State.Config.GunCameraLockPredictionMs},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.GunCameraLockPredictionMs=math.clamp(value,0,120)
+        end})
     mobile.Sliders.TriggerbotFOV=combat:Slider({Title="Gun trigger FOV (pixels)",
         Desc="0: anywhere visible. 80-250: near screen center. Auto shots prioritize the center, not the mouse pointer.",
         Step=10,Value={Min=0,Max=600,Default=State.Config.TriggerbotFOV},
@@ -31534,6 +31760,11 @@ local createMobileUI = function(C)
             if bot.BeforePause then detail..="\nBefore pause: "..bot.BeforePause end
             updateDescription(mobile.TriggerbotStatus,"GunTriggerbot",detail)
             updateDescription(mobile.KnifeTriggerbotStatus,"KnifeTriggerbot",detail)
+        end
+        if mobile.GunCameraLockStatus and State.GunCameraLock then
+            local lock=State.GunCameraLock
+            updateDescription(mobile.GunCameraLockStatus,"GunCameraLock",
+                lock.Status..("\n; toggles camera lock | %d tracking frames | %d errors"):format(lock.Frames,lock.Errors))
         end
         if State.KillAll then updateDescription(mobile.KillAllStatus,"KillAll",State.KillAll.Status) end
         if mobile.StyleStatus and State.GetStyleMoveSnapshot then

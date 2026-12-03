@@ -61,6 +61,14 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("Unexpanded access-key source marker")
     harness.write_text(keys, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+    camera_lock = (root / "tests" / "gun_camera_lock.luau").read_text(encoding="utf-8")
+    start = source.index("local installGunCameraLock=function(C)")
+    end = source.index("local cameraLockBinding=", start)
+    camera_lock = camera_lock.replace("-- INSERT_CAMERA_LOCK", source[start:end])
+    if "-- INSERT_" in camera_lock:
+        raise RuntimeError("Unexpanded gun camera-lock source marker")
+    harness.write_text(camera_lock, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
     modes = (root / "tests" / "game_modes.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("CONTEXT", "local createGameContext=function(C)", "local function toolFor(p, name)"),

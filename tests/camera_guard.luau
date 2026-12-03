@@ -68,4 +68,9 @@ settings.RotationType="CameraRelative"
 now+=.06
 check(State.CheckCameraLock() and settings.RotationType=="MovementRelative",
     "stale native rotation mode is restored when no camera lock was selected")
+UIS.MouseBehavior="LockCenter"
+State.GunCameraLock={Active=true}
+check(not State.CheckCameraLock() and UIS.MouseBehavior=="LockCenter"
+    and guard.Status=="User-selected camera tracking active",
+    "camera guard does not fight a user-selected first-person or shift-lock camera tracker")
 print(passed.." camera guard assertions passed")

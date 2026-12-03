@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.85-7499ff" alt="Version 1.0.0-rc.85">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.86-7499ff" alt="Version 1.0.0-rc.86">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.85.** The gun triggerbot now prioritizes opponents near the **center of the viewport** instead of wherever the PC mouse happens to be. A new **Gun trigger FOV (pixels)** slider in Sheriff → Gun Aim chooses an optional acquisition radius (0 = full visible screen, 80–250 = tight center cone). Both current exposed body samples and predicted lead positions must pass the selected radius, as well as the existing cover, body-ray and bystander checks. FOV rejections are diagnosed separately, and temporary missing firing-helper results are cached for a bounded retry instead of re-running the expensive target scan on every frame. Existing gun cooldowns, server-controlled outcomes, saved access keys, System Health and **Right Shift / F5 / 9 / 0** controls remain unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.86.** Press **semicolon (;)** while holding a gun as Sheriff or Hero in Classic mode to smoothly lock the native camera onto a visible murderer. Press it again to release. The camera follows the current visible torso continuously with a small, adjustable predicted lead. It checks **both camera and gun-muzzle wall clearance** before tracking, and falls back to the visible body if a predicted aim point is obstructed. Works with first-person and native shift-lock without changing mouse sensitivity or automatically shooting. Opening chat or the menu pauses movement; losing the gun, dying, changing rounds, or losing window focus cancels it. **Sheriff → Gun Aim** has manual **Lock camera**, tracking speed, prediction and acquisition FOV controls. The existing triggerbot, key access, movement and emergency stop remain unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
@@ -78,6 +78,7 @@ The [feature guide](docs/FEATURES.md) documents exact settings, default states, 
 | Throw knife | E or right click | Throw |
 | Emergency stop | End | Stop |
 | Universal triggerbot | T | Trigger |
+| Camera lock on murderer | Semicolon (;) | PC only |
 | Invisibility | F8 | Invis |
 | Speed boost | G | Speed |
 | Kill aura | K | Aura |

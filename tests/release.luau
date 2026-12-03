@@ -365,6 +365,11 @@ do
     local State={Running=true,Config=cfg,MobileUI={MenuOpen=false,Refresh=function() refreshed+=1 end,
         Toast=function(text,tone) table.insert(toasts,text); table.insert(tones,tone) end}}
     function State.SetMagicBullet(enabled) cfg.MagicBullet=enabled end
+    local cameraLockEnabled=false
+    function State.ToggleGunCameraLock()
+        cameraLockEnabled=not cameraLockEnabled
+        return true,cameraLockEnabled and "Tracking murderer (camera only, no auto-fire)" or "Camera lock off"
+    end
     function State.SetTriggerbot(enabled) cfg.Triggerbot=enabled end
     function State.SetKnifeTriggerbot(enabled) cfg.KnifeTriggerbot=enabled end
     function State.StartKillAll() return false,"Kill all requires a living murderer" end
@@ -389,6 +394,19 @@ do
     check(cfg.Keybinds.Noclip=="None","a saved reserved key is dropped")
     check(cfg.Keybinds.InfiniteJump=="None" and cfg.Keybinds.XRay=="X","a saved duplicate key stays with the earlier action")
     check(cfg.Keybinds.Aim=="F6" and cfg.Keybinds.KillAura=="K" and cfg.Keybinds.RevealRoles=="None","missing keybinds use their defaults")
+    check(cfg.Keybinds.GunCameraLock=="Semicolon" and press("Semicolon"):find("Tracking murderer",1,true)
+        and cameraLockEnabled,"semicolon key toggles the new camera-only tracking mode")
+    check(press("Semicolon")=="Camera lock off" and not cameraLockEnabled,
+        "pressing semicolon again releases the camera lock")
+    local accepted,bindMessage=State.SetKeybind("GunCameraLock","M")
+    check(accepted and cfg.Keybinds.GunCameraLock=="M" and press("M"):find("Tracking murderer",1,true)
+        and cameraLockEnabled,"camera lock can be rebound in the Combat keybind section")
+    State.SetKeybind("GunCameraLock","Semicolon")
+    check(press("M")==nil and cameraLockEnabled,"old camera key stops working after rebinding")
+    check(press("Semicolon",true)==nil and cameraLockEnabled,
+        "processed typing/game input never toggles the camera lock")
+    press("Semicolon")
+    refreshed=0
     check(press("Q")=="Fly on" and cfg.Fly and toasts[#toasts]=="Fly on" and tones[#tones]=="on" and refreshed==1,"a keybind toggles its feature and confirms it")
     check(press("Q")=="Fly off" and not cfg.Fly and tones[#tones]=="off","pressing again switches it off")
     check(press("F6")=="Aim assist off" and not cfg.Aim and synced==1,"aim assist keeps its F6 default")
@@ -398,6 +416,8 @@ do
     focused=nil; State.MobileUI.MenuOpen=true
     check(press("Q")==nil,"keys are ignored while the menu is open")
     check(cfg.Keybinds.StreamerMode=="F4","streamer default is F4")
+    check(press("Semicolon")==nil and not cameraLockEnabled,
+        "camera lock cannot be switched by hotkeys while the script menu is open")
     check(press("F4")=="Streamer mode on" and cfg.StreamerMode,"streamer escape key remains usable while menu is open")
     focused={}
     check(press("F4")==nil and cfg.StreamerMode,"streamer key respects focused text input")
@@ -482,7 +502,7 @@ do
     State.MobileUI.SetOption=nil
     State.ResetKeybinds()
     check(cfg.Keybinds.Fly=="F" and cfg.Keybinds.Noclip=="N" and cfg.Keybinds.RevealRoles=="None" and cfg.Keybinds.Menu=="RightShift"
-        and cfg.Keybinds.UniversalTriggerbot=="T",
+        and cfg.Keybinds.UniversalTriggerbot=="T" and cfg.Keybinds.GunCameraLock=="Semicolon",
         "reset restores default keys")
     cfg.Keybinds.Fly="F4"; cfg.Keybinds.StreamerMode=nil
     installKeybinds(C)
