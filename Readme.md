@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.86-7499ff" alt="Version 1.0.0-rc.86">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.87-7499ff" alt="Version 1.0.0-rc.87">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.86.** Press **semicolon (;)** while holding a gun as Sheriff or Hero in Classic mode to smoothly lock the native camera onto a visible murderer. Press it again to release. The camera follows the current visible torso continuously with a small, adjustable predicted lead. It checks **both camera and gun-muzzle wall clearance** before tracking, and falls back to the visible body if a predicted aim point is obstructed. Works with first-person and native shift-lock without changing mouse sensitivity or automatically shooting. Opening chat or the menu pauses movement; losing the gun, dying, changing rounds, or losing window focus cancels it. **Sheriff → Gun Aim** has manual **Lock camera**, tracking speed, prediction and acquisition FOV controls. The existing triggerbot, key access, movement and emergency stop remain unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.87.** Camera lock now acquires a murderer only when **both the camera and the gun muzzle have a clear firing path**, and can switch from a hidden, transparent or obstructed upper torso to another exposed body part. Movement prediction rejects invalid or implausible velocities instead of breaking the camera. **Sheriff → Gun Aim** contains one camera-prediction slider (the duplicate was removed), a new **Reset camera and trigger tuning** control, and detailed visibility/fallback counters. The existing **semicolon (;)** camera lock, first-person and shift-lock support, gun triggerbot, roles, saved settings and emergency-stop behavior remain unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

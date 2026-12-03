@@ -306,6 +306,10 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("A ready log cannot precede UI initialization")
     if not source.rstrip().endswith("return State"):
         raise RuntimeError("Main script must report its successful startup to the loader")
+    if source.count('mobile.Sliders.GunCameraLockPredictionMs=combat:Slider(') != 1:
+        raise RuntimeError("Camera prediction must have exactly one menu slider")
+    if source.count('Title="Reset camera and trigger tuning"') != 1:
+        raise RuntimeError("Camera/trigger reset action must exist exactly once")
     harness.write_text(startup, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 

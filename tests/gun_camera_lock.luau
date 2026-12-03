@@ -40,14 +40,17 @@ local function fixture()
         local result={}
         local torso={Position=vec(x,y or 2,10),Parent=result,Transparency=0,CanQuery=true,
             IsA=function(_,kind) return kind=="BasePart" end}
+        local lower={Position=vec(x,(y or 2)-.75,10),Parent=result,Transparency=0,CanQuery=true,
+            IsA=function(_,kind) return kind=="BasePart" end}
         local root={Position=vec(x,y or 2,10),Parent=result,AssemblyLinearVelocity=vec(0,0,0)}
         function result:FindFirstChild(name)
             if name=="UpperTorso" then return torso end
+            if name=="LowerTorso" then return lower end
             if name=="HumanoidRootPart" then return root end
         end
-        return result,torso
+        return result,torso,lower
     end
-    local targetChar,targetTorso=character(7)
+    local targetChar,targetTorso,targetLower=character(7)
     local otherChar,otherTorso=character(12)
     local decoyChar=character(1)
     own.Character=character(0)
@@ -57,15 +60,16 @@ local function fixture()
     local camera={CameraType="Custom",ViewportSize={X=800,Y=600},
         CFrame=frame(vec(0,3,0)),Seen={}}
     camera.Seen[targetTorso.Position]={X=420,Y=295,Z=12}
+    camera.Seen[targetLower.Position]={X=421,Y=298,Z=12}
     camera.Seen[otherTorso.Position]={X=680,Y=300,Z=13}
     function camera:WorldToViewportPoint(position)
         local result=self.Seen[position]
         return result or {X=0,Y=0,Z=-1},result~=nil
     end
     local f={HasGun=true,Mode="Classic",InputMode="PC",Owner=true,
-        Blocked=false,Clear=true,Visible=true,BlockGun=false,BlockLead=false,Connections={},Render=nil,
+        Blocked=false,Clear=true,Visible=true,BlockGun=false,BlockLead=false,BlockTorso=false,Connections={},Render=nil,
         Binds=0,Unbinds=0,Camera=camera,Target=target,Other=other,Decoy=decoy,
-        TargetTorso=targetTorso,OtherTorso=otherTorso,Own=own}
+        TargetTorso=targetTorso,TargetLower=targetLower,OtherTorso=otherTorso,Own=own}
     local State={Running=true,Config={GunCameraLockFOV=0,GunCameraLockSpeed=18,GunCameraLockPredictionMs=65}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
     local context={State=State,Player=own,Players={GetPlayers=function()
@@ -80,6 +84,7 @@ local function fixture()
         ClearPath=function(origin,point)
             if not f.Clear then return false end
             if f.BlockGun and origin.Z==-1 then return false end
+            if f.BlockTorso and point==f.TargetTorso.Position then return false end
             if f.BlockLead and point.X~=f.TargetTorso.Position.X then return false end
             return true
         end,
@@ -116,6 +121,8 @@ do
     check(snap.Active and snap.Frames==2 and snap.Speed==35 and snap.Target==nil,
         "diagnostics show camera activity without exposing target identities")
     check(snap.PredictionMs==65,"diagnostics report the prediction interval without target identities")
+    check(snap.CoverPauses==0 and snap.PredictionFallbacks==0 and snap.AcquisitionFailures==0,
+        "new camera-lock diagnostics do not falsely report failed checks")
     ok,status=f.State.ToggleGunCameraLock()
     check(ok and not f.State.GunCameraLock.Active and f.Unbinds==1
         and status=="Camera lock off" and f.Render==nil,
@@ -148,6 +155,38 @@ end
 
 do
     local f=fixture()
+    f.BlockGun=true
+    local ok=f.State.ToggleGunCameraLock()
+    check(not ok and f.Binds==0 and f.State.GetGunCameraLockSnapshot().AcquisitionFailures==1,
+        "gun-muzzle obstruction prevents initial lock rather than binding and instantly pausing")
+    f.BlockGun=false
+    check(f.State.ToggleGunCameraLock() and f.Binds==1,
+        "camera lock can acquire normally after the gun muzzle is unobstructed")
+end
+
+do
+    local f=fixture()
+    f.TargetTorso.Transparency=1
+    f.State.Config.GunCameraLockPredictionMs=0
+    check(f.State.ToggleGunCameraLock() and f.State.GunCameraLock.Target==f.Target,
+        "an invisible upper torso is skipped in favor of the visible lower torso")
+    f.Step()
+    check(f.Camera.CFrame.Target==f.TargetLower.Position,
+        "camera follows the visible lower torso instead of aiming at an invisible part")
+end
+
+do
+    local f=fixture()
+    f.BlockTorso=true
+    f.State.Config.GunCameraLockPredictionMs=0
+    check(f.State.ToggleGunCameraLock(),"lock acquires a lower torso exposed beyond upper-body cover")
+    f.Step()
+    check(f.Camera.CFrame.Target==f.TargetLower.Position and f.State.GunCameraLock.CoverPauses==0,
+        "partially exposed murderer remains trackable without turning through upper-body cover")
+end
+
+do
+    local f=fixture()
     f.State.Config.GunCameraLockFOV=30
     check(f.State.ToggleGunCameraLock() and f.State.GunCameraLock.Target==f.Target,
         "FOV permits the eligible murderer nearest screen center")
@@ -160,6 +199,8 @@ do
     f.Step()
     check(f.State.GunCameraLock.Active and f.State.GunCameraLock.Frames==0,
         "cover pauses tracking rather than rotating through walls")
+    check(f.State.GetGunCameraLockSnapshot().CoverPauses==1,
+        "the support snapshot counts pauses due to covered body paths")
     f.Clear=true;f.Step()
     check(f.State.GunCameraLock.Frames==1,"lock resumes tracking the same target after cover clears")
     f.BlockGun=true;f.Step()
@@ -217,6 +258,8 @@ do
     f.BlockLead=true;f.Step()
     check(f.Camera.CFrame.Target==f.TargetTorso.Position,
         "when predicted aim passes through cover, camera falls back to the visible torso")
+    check(f.State.GetGunCameraLockSnapshot().PredictionFallbacks==1,
+        "prediction fallback is counted without exposing a player identity")
     f.BlockLead=false;f.State.Config.GunCameraLockPredictionMs=0;f.Step()
     check(f.Camera.CFrame.Target==f.TargetTorso.Position,
         "zero prediction disables leading without stopping the lock")
@@ -224,6 +267,32 @@ do
     root.AssemblyLinearVelocity=vec(250,0,0);f.Step()
     check(math.abs(f.Camera.CFrame.Target.X-(f.TargetTorso.Position.X+3))<1e-6,
         "prediction shift is capped to three studs under sudden target acceleration")
+    root.AssemblyLinearVelocity=vec(math.huge,0,0)
+    f.Step()
+    check(f.Camera.CFrame.Target==f.TargetTorso.Position
+        and f.State.GunCameraLock.Active and f.State.GunCameraLock.Errors==0,
+        "nonfinite replicated velocity does not break the camera or cancel an active lock")
+    root.AssemblyLinearVelocity=vec(600,0,0)
+    f.Step()
+    check(f.Camera.CFrame.Target==f.TargetTorso.Position
+        and f.State.GunCameraLock.Errors==0,
+        "implausible target motion uses the visible torso rather than a bad extrapolation")
+end
+do
+    local f=fixture()
+    f.State.Config.GunCameraLockFOV=200
+    f.State.Config.GunCameraLockSpeed=29
+    f.State.Config.GunCameraLockPredictionMs=90
+    f.State.Config.TriggerbotFOV=120
+    f.State.Config.Triggerbot=true
+    f.State.Triggerbot={GunRejection={}}
+    check(f.State.ResetGunCameraTuning() and f.State.Config.GunCameraLockFOV==0
+        and f.State.Config.GunCameraLockSpeed==18
+        and f.State.Config.GunCameraLockPredictionMs==65
+        and f.State.Config.TriggerbotFOV==0,
+        "one-click aim tuning restores the known defaults")
+    check(f.State.Config.Triggerbot and f.State.Triggerbot.GunRejection==nil,
+        "reset does not toggle combat features and clears stale trigger FOV rejects")
 end
 
 print(passed.." gun camera-lock assertions passed")

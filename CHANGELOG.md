@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.87 — 2026-12-03
+
+- Make semicolon camera lock **fail closed at acquisition** if the gun's muzzle or camera is obstructed; never begin a lock that will instantly pause for a blocked gun path.
+- Handle partially exposed or streamed character rigs by falling back from a transparent or covered upper torso to a queryable, visible lower torso or head. Keep the original protected-player, role and visibility checks.
+- Guard camera prediction against nonfinite or implausible replicated velocity; retain bounded movement lead and wall-checked fallback without overriding the native camera or player inputs.
+- Fix the duplicate camera-prediction slider. Add an explicit **Reset camera and trigger tuning** control that restores original values without enabling or disabling features, clears old triggerbot FOV rejection cache and refreshes visible sliders.
+- Expose bounded aggregate camera-lock counters for covered frames, rejected acquisitions and prediction fallbacks in sanitized support reports and the menu status card. No player names or positions are added.
+- Add regression cases for blocked muzzle at activation, partial body exposure, nonfinite motion, reset behavior and uniqueness of the menu settings. Preserve existing attack submission, gun cooldowns, and the access-key gate.
+
 ## 1.0.0-rc.86 — 2026-12-03
 
 - Add optional **semicolon (;) camera lock** for gun-equipped Sheriff/Hero players in Classic rounds, independently of the triggerbot. Acquires the nearest visible eligible murderer to the screen center; pressing the key again releases immediately. Saved/rebindable through Combat keys, with an in-menu toggle and status.
