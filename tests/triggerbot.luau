@@ -190,6 +190,12 @@ do
     check(f.Bot.BeforePause=="No clear on-screen shot" and f.Bot.LastAimCheck.Message=="No clear on-screen shot","pause preserves last rejection")
     f=fixture(); f.State.SetTriggerbot(true); f.ThrowError=true; f.Step()
     check(not f.State.Config.Triggerbot and f.Bot.Shots==0 and f.Bot.Status:find("injected failure",1,true),"callback failure stops trigger")
+    f=fixture(); f.State.SetTriggerbot(true); f.Send=nil; f.Step(.01); f.Step(.004)
+    check(f.Attempts==1 and f.Bot.NilGunChecks==1 and f.Bot.SkippedGunChecks==1,
+        "a nil gun helper return does not cause expensive per-frame target rescans")
+    f.Send=true; f.Step(.03)
+    check(f.Attempts==2 and f.Bot.Shots==1,
+        "a temporarily unavailable firing helper retries promptly when it becomes ready")
 end
 do
     local f=fixture(); f.State.SetTriggerbot(true)

@@ -30,13 +30,14 @@ do
     report=State.GetSupportSnapshot()
     check(report.Settings.KillAll==true and report.KillAll==nil,"support reports Kill all activity without leaking its target queue")
     State.Triggerbot={Status="PrivatePlayer injected internal error",AimChecks=27,KnifeChecks=10,
-        SkippedGunChecks=180,SkippedKnifeChecks=42,Shots=3,Stabs=2,
+        SkippedGunChecks=180,SkippedKnifeChecks=42,NilGunChecks=5,Shots=3,Stabs=2,
         LastAimCheck={Sent=false,Message="PrivatePlayer"}}
     State.Config.Triggerbot=true
     report=State.GetSupportSnapshot()
     check(report.Triggerbot and report.Triggerbot.GunChecks==27 and report.Triggerbot.KnifeChecks==10
         and report.Triggerbot.GunChecksAvoided==180 and report.Triggerbot.KnifeChecksAvoided==42
         and report.Triggerbot.GunRequests==3 and report.Triggerbot.KnifeStabRequests==2
+        and report.Triggerbot.GunNoDecisionChecks==5
         and report.Triggerbot.GunEnabled and not report.Triggerbot.KnifeEnabled,
         "support report provides bounded triggerbot diagnostics for rejected and sent checks")
     check(report.Triggerbot.Status==nil and report.Triggerbot.LastAimCheck==nil,

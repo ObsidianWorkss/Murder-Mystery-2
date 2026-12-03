@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.85 — 2026-12-03
+
+- Improve Sheriff/Hero gun-trigger selection with **camera-center priority**, independent of the PC mouse pointer. Automatic screen-only gun fire keeps requiring eligible live opponents, body exposure, verified geometry, on-screen lead and server-side confirmation. Manual aim continues to use the mouse normally.
+- Add **Gun trigger FOV (pixels)** under Sheriff → Gun Aim. A value of 0 preserves full-screen automatic acquisition; 10–600 pixels limits the current sampled hitbox and predicted arrival point to a circle around the screen center. Save and reload the selection with other settings; changing the slider clears the previous rejected-scan cache.
+- Distinguish targets outside the configured trigger radius from true offscreen and occluded targets in gun-scan feedback. Add bounded negative caching for nil firing-helper returns, avoiding unnecessary high-FPS rescans while keeping immediate first-shot eligibility and existing 1.5-second gun cooldown.
+- Expose aggregate **GunNoDecisionChecks** in the sanitized support snapshot. Extend source-backed regression tests for FOV geometry, prediction rejection classifications, full-screen compatibility, nonfinite radii and nil-helper pacing.
+- Consult public open-source MM2 script feature lists for FOV and input-mode parity; no external code is executed or vendored. These changes are client-side requests, not guaranteed server hits.
+
 ## 1.0.0-rc.84 — 2026-12-03
 
 - Add a new randomly generated owner recovery access key to the existing SHA-256 allowlist. Only the normalized key hash is stored; neither the plaintext key nor user account details are included in the repository or release ZIP.

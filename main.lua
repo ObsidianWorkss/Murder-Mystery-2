@@ -17738,7 +17738,7 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
-        Triggerbot = false, KnifeTriggerbot = false, AutoJuke = true, AutoTrickshot = true,
+        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, AutoJuke = true, AutoTrickshot = true,
         KillAuraTargetMode = "All eligible",
         AdaptiveJukeLearning = true, SelfLearningJukes = true, SelfLearningAim = true,
         BehaviorRecording = true, BehaviorSpectate = true, TacticalOverview = false,
@@ -17915,13 +17915,16 @@ if State.Config.StyleSpeedPreset~="Adaptive" and State.Config.StyleSpeedPreset~=
 -- Old caps stopped aiming past 300 studs / 3.5 s of knife flight; maps reach ~700 studs corner to corner.
 if State.Config.MaxLead == 1.5 or State.Config.MaxLead == 3.5 then State.Config.MaxLead = 8 end
 if State.Config.MaxRange == 300 then State.Config.MaxRange = 1000 end
+if type(State.Config.TriggerbotFOV)~="number" or State.Config.TriggerbotFOV~=State.Config.TriggerbotFOV
+    or math.abs(State.Config.TriggerbotFOV)==math.huge then State.Config.TriggerbotFOV=0 end
+State.Config.TriggerbotFOV=math.clamp(State.Config.TriggerbotFOV,0,600)
 env.MM2Assist = State
 -- One copy at a time, even across executor environments: the newest start claims this marker, and an older
 -- copy that sees a newer claim unloads itself (main heartbeat). Two copies used to undo each other's toggles.
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.84"
+State.Version = "1.0.0-rc.85"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18005,6 +18008,7 @@ function State.GetSupportSnapshot()
         GunChecks = bot.AimChecks or 0, KnifeChecks = bot.KnifeChecks or 0,
         GunChecksAvoided = bot.SkippedGunChecks or 0,
         KnifeChecksAvoided = bot.SkippedKnifeChecks or 0,
+        GunNoDecisionChecks = bot.NilGunChecks or 0,
         GunRequests = bot.Shots or 0, KnifeStabRequests = bot.Stabs or 0,
     } or nil
     return {Version=State.Version,Build=State.Build,Channel=State.ReleaseChannel,Running=State.Running,
@@ -21906,9 +21910,28 @@ function State.IsAimPointOnScreen(position,char)
     if not (visible==true and point.Z>0 and point.X>=0 and point.Y>=0 and point.X<size.X and point.Y<size.Y) then return false end
     return not char or clearPath(camera.CFrame.Position,position,char)
 end
+function State.TriggerbotScreenPolicy(camera)
+    local radius=State.Config.TriggerbotFOV
+    radius=type(radius)=="number" and radius==radius and math.abs(radius)<math.huge
+        and math.clamp(radius,0,600) or 0
+    local view=camera and camera.ViewportSize
+    if not view or type(view.X)~="number" or type(view.Y)~="number"
+        or view.X<=0 or view.Y<=0 then return nil,nil,radius end
+    return view.X*.5,view.Y*.5,radius
+end
+function State.TriggerbotInFOV(screen,centreX,centreY,radius)
+    if radius==0 or not centreX or not centreY then return true end
+    if not screen then return false end
+    local dx,dy=screen.X-centreX,screen.Y-centreY
+    return dx*dx+dy*dy<=radius*radius
+end
 local function visibleBodySamples(char, kind, origin, camera, cursor, profileOverride, allowOffscreen, onScreenOnly)
     if not camera and kind ~= "Gun" then return nil, {} end
-    local minimum, body = nil, {}
+    local minimum, body, outsideFOV = nil, {}, 0
+    local focusX,focusY,focusRadius
+    if kind=="Gun" and onScreenOnly then
+        focusX,focusY,focusRadius=State.TriggerbotScreenPolicy(camera)
+    end
     local names = hitPartNames[kind]
     if kind == "Gun" then
         local root = char:FindFirstChild("HumanoidRootPart")
@@ -21937,7 +21960,10 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
                 if worldDistance <= State.Config.MaxRange then
                     local screen, visible = Vector3.zero, false
                     if camera then screen, visible = camera:WorldToViewportPoint(sample) end
-                    if (visible or kind == "Gun" or allowOffscreen) and (not onScreenOnly or visible) then
+                    if visible and onScreenOnly and kind=="Gun"
+                        and not State.TriggerbotInFOV(screen,focusX,focusY,focusRadius) then
+                        outsideFOV+=1
+                    elseif (visible or kind == "Gun" or allowOffscreen) and (not onScreenOnly or visible) then
                         local cursorScore
                         if cursor then
                             cursorScore = visible and (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
@@ -21952,7 +21978,7 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
             body[name] = info
         end
     end
-    return minimum, body
+    return minimum, body, outsideFOV
 end
 local function sampleRayHitsBody(origin, point, params)
     local direction = point - origin
@@ -22066,6 +22092,10 @@ end
 local function exposedSolution(char, root, kind, origin, item, camera, bodySamples, onScreenOnly, trace)
     if not camera and kind ~= "Gun" then return nil end
     if not bodySamples then local _, body = visibleBodySamples(char, kind, origin, camera,nil,nil,nil,onScreenOnly); bodySamples = body end
+    local focusX,focusY,focusRadius
+    if kind=="Gun" and onScreenOnly then
+        focusX,focusY,focusRadius=State.TriggerbotScreenPolicy(camera)
+    end
     local names = hitPartNames[kind]
     if kind == "Gun" and bodySamples.HumanoidRootPart then names = table.clone(names); table.insert(names, 1, "HumanoidRootPart") end
     if kind == "Gun" then
@@ -22128,12 +22158,19 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                             -- Translate the ray back into the current body geometry
                             -- rather than accepting an empty corner of a mesh's box.
                             local leadVisible=point and (not onScreenOnly or State.IsAimPointOnScreen(point))
+                            local leadOutsideFOV=false
+                            if leadVisible and focusRadius and focusRadius>0 and focusX and camera then
+                                local projected,visible=camera:WorldToViewportPoint(point)
+                                leadOutsideFOV=visible and not State.TriggerbotInFOV(projected,focusX,focusY,focusRadius)
+                                leadVisible=visible and not leadOutsideFOV
+                            end
                             local leadClear=leadVisible and clearPath(origin,point,char)
                             local pathClear=leadClear and (kind~="Gun" or not State.GunPathClear
                                 or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
                             local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery)
                             if trace then
                                 if not point then trace.NoPrediction+=1
+                                elseif leadOutsideFOV then trace.PredictedOutsideFOV+=1
                                 elseif not leadVisible then trace.PredictedOffscreen+=1
                                 elseif not leadClear then trace.PredictedCover+=1
                                 elseif not pathClear then trace.CrossfireBlocked+=1
@@ -22201,9 +22238,10 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
 end
 function State.ClassifyGunScan(trace)
     if not trace or trace.Eligible==0 then return "NoEligible" end
-    if trace.OnScreen==0 then return "NoScreenSamples" end
+    if trace.OnScreen==0 then return (trace.OutsideFOV or 0)>0 and "OutsideTriggerFOV" or "NoScreenSamples" end
     if trace.Found then return "TargetFound" end
     if trace.TimingRejected>0 and trace.TimingPassed==0 then return "TimingUncertain" end
+    if (trace.PredictedOutsideFOV or 0)>0 and trace.NominalHit==0 then return "OutsideTriggerFOV" end
     if trace.CrossfireBlocked>0 and trace.NominalHit==0 then return "PlayerInPath" end
     if trace.PredictedOffscreen>0 and trace.NominalHit==0 then return "PredictedOffscreen" end
     if trace.CoverBlocked+trace.CameraBlocked+trace.PredictedCover>0
@@ -22316,11 +22354,13 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     local started = os.clock()
     local camera = workspace.CurrentCamera
     -- GetMouseLocation and WorldToViewportPoint both ignore the GUI inset; subtracting it shifted the cursor up.
-    local cursor = UIS:GetMouseLocation()
-    if camera and touchInput() then cursor = camera.ViewportSize / 2 end
+    local focusX,focusY
+    if kind=="Gun" and onScreenOnly then focusX,focusY=State.TriggerbotScreenPolicy(camera) end
+    local cursor=focusX and Vector2.new(focusX,focusY) or UIS:GetMouseLocation()
+    if camera and not focusX and touchInput() then cursor = camera.ViewportSize / 2 end
     local trace=kind=="Gun" and onScreenOnly and {Eligible=0,OnScreen=0,Found=false,
-        NoBodyParts=0,Samples=0,VisibleSamples=0,CoverBlocked=0,CameraBlocked=0,
-        NoPrediction=0,PredictedOffscreen=0,PredictedCover=0,CrossfireBlocked=0,
+        NoBodyParts=0,Samples=0,VisibleSamples=0,OutsideFOV=0,CoverBlocked=0,CameraBlocked=0,
+        NoPrediction=0,PredictedOffscreen=0,PredictedOutsideFOV=0,PredictedCover=0,CrossfireBlocked=0,
         NominalHit=0,NominalMiss=0,TimingRejected=0,TimingPassed=0} or nil
     local candidates = {}
     local eligible=0
@@ -22330,8 +22370,9 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
             eligible+=1
             local char = other.Character
             local root = char:FindFirstChild("HumanoidRootPart")
-            local lower, body = visibleBodySamples(char, kind, origin, camera, cursor, nil,
+            local lower, body, outsideFOV = visibleBodySamples(char, kind, origin, camera, cursor, nil,
                 strict or (kind == "Knife" and State.Config.KnifeAllDirections),onScreenOnly)
+            if trace then trace.OutsideFOV+=outsideFOV end
             if lower then
                 local bias = State.TargetContinuityBias(kind,other,char,preferred,strict,started)
                 table.insert(candidates, {Player = other, Character = char, Root = root, Order = order,
@@ -23492,6 +23533,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not targetFrame or typeof(targetFrame)~="CFrame" or not finite(targetFrame.Position) then
         local scan=onScreenOnly and State.LastGunScan
         return skip(scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
+            or scan and scan.Failure=="OutsideTriggerFOV" and "Shot skipped: opponent outside gun trigger FOV"
             or scan and scan.OnScreen==0 and "Shot skipped: no eligible opponent visible on screen"
             or scan and scan.Failure=="TimingUncertain" and "Shot skipped: target timing rays did not agree"
             or scan and scan.Failure=="PredictedOffscreen" and "Shot skipped: predicted shot point left the screen"
@@ -29530,7 +29572,7 @@ local installTriggerbot=function(C)
     local State,player,UIS,world=C.State,C.Player,C.UIS,C.World
     local clock=C.Clock or os.clock
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
-        SkippedGunChecks=0,SkippedKnifeChecks=0,LastShot=-math.huge}
+        SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge}
     State.Triggerbot=bot
     State.Config.KnifeTriggerbot=false -- knife automation remains opt-in each launch
     -- Gun triggerbot honors the saved or previous-session setting on reload.
@@ -29681,7 +29723,11 @@ local installTriggerbot=function(C)
                 bot.LastShot=now
                 reset("Assisted shot sent; outcome is server-controlled")
             else
-                if sent==false then bot.GunRejection=reject(item,now) end
+                -- The firing helper can return nil when the attachment,
+                -- remote or weapon is temporarily unavailable. Without a
+                -- negative cache that scans the full roster at frame rate.
+                bot.GunRejection=reject(item,now)
+                if sent==nil then bot.NilGunChecks+=1 end
                 local lastSkip=State.LastGunSkip
                 local reason=lastSkip and lastSkip.At and now-lastSkip.At<.25 and lastSkip.Message
                 reset(sent==false and (reason or State.LastGunFeedback and State.LastGunFeedback.Message)
@@ -30906,7 +30952,15 @@ local createMobileUI = function(C)
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
-    option(combat,"Gun triggerbot","Triggerbot","Fast assisted shots at visible on-screen opponents for your mode. Cursor contact is not required. Requires Aim assist and Gun aim.")
+    option(combat,"Gun triggerbot","Triggerbot","Center-prioritized, predicted shots at visible opponents. Set a gun trigger FOV for tighter acquisition. Requires Aim assist and Gun aim.")
+    mobile.Sliders.TriggerbotFOV=combat:Slider({Title="Gun trigger FOV (pixels)",
+        Desc="0: anywhere visible. 80-250: near screen center. Auto shots prioritize the center, not the mouse pointer.",
+        Step=10,Value={Min=0,Max=600,Default=State.Config.TriggerbotFOV},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.TriggerbotFOV=math.clamp(value,0,600)
+            if State.Triggerbot then State.Triggerbot.GunRejection=nil end
+        end})
     mobile.TriggerbotStatus=combat:Paragraph({Title="Triggerbot status",Desc="Off"})
     option(knife,"Knife triggerbot","KnifeTriggerbot","Fast assisted stabs at clear on-screen opponents within 6.5 studs. Cursor contact is not required.")
     mobile.KnifeTriggerbotStatus=knife:Paragraph({Title="Triggerbot status",Desc="Off"})

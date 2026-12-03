@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.84-7499ff" alt="Version 1.0.0-rc.84">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.85-7499ff" alt="Version 1.0.0-rc.85">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.84.** Added a new owner recovery access-key hash, without publishing the plaintext key or invalidating existing access keys. Use the access key provided privately when the startup dialog appears. The existing **System health** dashboard, startup recovery, and travel controls are unchanged: **Right Shift** opens the menu, **F5** saves A/B, **9** switches TP/Fling, and **0** arms or stops the selected travel mode. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.85.** The gun triggerbot now prioritizes opponents near the **center of the viewport** instead of wherever the PC mouse happens to be. A new **Gun trigger FOV (pixels)** slider in Sheriff → Gun Aim chooses an optional acquisition radius (0 = full visible screen, 80–250 = tight center cone). Both current exposed body samples and predicted lead positions must pass the selected radius, as well as the existing cover, body-ray and bystander checks. FOV rejections are diagnosed separately, and temporary missing firing-helper results are cached for a bounded retry instead of re-running the expensive target scan on every frame. Existing gun cooldowns, server-controlled outcomes, saved access keys, System Health and **Right Shift / F5 / 9 / 0** controls remain unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

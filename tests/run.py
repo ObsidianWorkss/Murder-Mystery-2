@@ -38,6 +38,10 @@ sections = {
 }
 for name, (start, end) in sections.items():
     code = source[source.index(start):source.index(end, source.index(start))]
+    if name == "VISIBLE":
+        policy_start = source.index("function State.TriggerbotScreenPolicy(camera)")
+        policy_end = source.index("local function visibleBodySamples(", policy_start)
+        code = source[policy_start:policy_end] + code
     if name == "GUN":
         code = code[:code.rindex("\ndo\n")]
     template = template.replace("-- INSERT_" + name, code)

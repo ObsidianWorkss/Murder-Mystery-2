@@ -68,13 +68,17 @@ do
     -- INSERT_GUN_SCAN_CLASSIFIER
     local function scan(fields)
         local t={Eligible=1,OnScreen=1,Found=false,TimingRejected=0,TimingPassed=0,
-            CrossfireBlocked=0,NominalHit=0,PredictedOffscreen=0,CoverBlocked=0,
+            CrossfireBlocked=0,NominalHit=0,OutsideFOV=0,PredictedOffscreen=0,PredictedOutsideFOV=0,CoverBlocked=0,
             CameraBlocked=0,PredictedCover=0,NominalMiss=0,NoPrediction=0}
         for k,v in pairs(fields) do t[k]=v end
         return State.ClassifyGunScan(t)
     end
     check(scan({Eligible=0})=="NoEligible","gun scan identifies no known murderer")
     check(scan({OnScreen=0})=="NoScreenSamples","gun scan identifies no visible body points")
+    check(scan({OnScreen=0,OutsideFOV=3})=="OutsideTriggerFOV",
+        "gun scan distinguishes visible body samples outside the selected trigger radius")
+    check(scan({PredictedOutsideFOV=2})=="OutsideTriggerFOV",
+        "gun scan reports a predicted lead point exiting the trigger radius")
     check(scan({Found=true})=="TargetFound","gun scan identifies its validated aim solution")
     check(scan({TimingRejected=3})=="TimingUncertain","timing rejection is not reported as a wall")
     check(scan({CrossfireBlocked=2})=="PlayerInPath","crossing avatar is distinguished from target timing")
@@ -278,7 +282,7 @@ do
 end
 
 do
-    local State={Config={MaxRange=1000}}
+    local State={Config={MaxRange=1000,TriggerbotFOV=0}}
     local player={}
     local hitPartNames={Gun={"Torso"},Knife={"Torso"}}
     local hitOffsets={vec(0),vec(1)}
@@ -290,7 +294,7 @@ do
         if name=="Torso" then return part end
         if name=="HumanoidRootPart" then return root end
     end}
-    local camera={WorldToViewportPoint=function(_,v) return {X=v.X,Y=0,Z=1},v.X==10 end}
+    local camera={ViewportSize={X=800,Y=600},WorldToViewportPoint=function(_,v) return {X=v.X,Y=0,Z=1},v.X==10 end}
     -- INSERT_RELIABLE_GUN_HELPER
     -- INSERT_VISIBLE
     local _,normal=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=false},true)
@@ -298,6 +302,29 @@ do
     check(#normal.Torso.Samples==2,"manual sampling keeps its existing offscreen option")
     check(#screen.Torso.Samples==1 and screen.Torso.Samples[1].Visible,
         "screen-only policy filters samples before target prediction even with all-direction selection")
+    local centreX,centreY,radius=State.TriggerbotScreenPolicy(camera)
+    check(centreX==400 and centreY==300 and radius==0,
+        "automatic gun target scoring uses the camera center instead of the mouse pointer")
+    State.Config.TriggerbotFOV=50
+    local _,outside,rejected=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=false},true,true)
+    check(#outside.Torso.Samples==0 and rejected>0,
+        "tight gun trigger FOV refuses visible body samples far outside the selected cone")
+    check(State.TriggerbotInFOV({X=430,Y=340},centreX,centreY,50)
+        and not State.TriggerbotInFOV({X=451,Y=300},centreX,centreY,50),
+        "FOV circle includes its boundary and rejects the nearest outside pixel")
+    State.Config.TriggerbotFOV=0
+    check(State.TriggerbotInFOV({X=0,Y=0},centreX,centreY,0),
+        "zero FOV retains automatic full-screen acquisition")
+    State.Config.TriggerbotFOV=math.huge
+    local _,_,safeRadius=State.TriggerbotScreenPolicy(camera)
+    check(safeRadius==0,"nonfinite saved trigger radius falls back safely to full screen")
+    State.Config.TriggerbotFOV=99999
+    local _,_,clampedRadius=State.TriggerbotScreenPolicy(camera)
+    check(clampedRadius==600,"oversized trigger radii remain within the supported pixel range")
+    State.Config.TriggerbotFOV=-10
+    local _,_,minimumRadius=State.TriggerbotScreenPolicy(camera)
+    check(minimumRadius==0,"negative trigger radii cannot exclude visible opponents")
+    State.Config.TriggerbotFOV=0
     local _,missing=visibleBodySamples(char,"Gun",vec(0),nil,nil,{Core=false},true,true)
     check(#missing.Torso.Samples==0,"screen-only selection cannot acquire without a camera")
     local _,realBody=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=true},true)
