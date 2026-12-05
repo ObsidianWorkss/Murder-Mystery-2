@@ -17879,6 +17879,7 @@ local installSettings=function(C)
         -- Resetting must also disarm the session-only controller; otherwise it
         -- would reapply its range and auto-arm the aura after defaults reset.
         if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+        if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
         local ui=State.MobileUI
         for key,default in pairs(State.DefaultConfig) do
             if not keep[key] and State.Config[key]~=default then
@@ -25398,6 +25399,7 @@ do
         if needsApply and os.clock() - mage.LastAttempt >= 3 then State.SetMageAnimations(true) end
     end
     function State.StopPose(keepEnabled)
+        if State.FakeLagWalk and State.FakeLagWalk.Enabled then State.FakeLagWalk.Stop() end
         pose.Token += 1
         pose.Playing = false
         if pose.Track then pcall(function() pose.Track:Stop(0.15); pose.Track:Destroy() end); pose.Track = nil end
@@ -26024,6 +26026,7 @@ function State.Destroy()
     end
     if State.StopKillAura then State.StopKillAura("Unloaded") end
     if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+    if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
     if State.SetInvisibility and not State.SetInvisibility(false) then
         warn("Unload stopped: character restoration is incomplete; retry Restore character")
         return false
@@ -28228,6 +28231,9 @@ local installEmergencyStop = function(C)
         run("pickup",function() if State.StopGunPickup then local ok,message=State.StopGunPickup(); if ok==false then error(message) end end end)
         run("map vote",function() if State.StopMapVoteRepeat then local ok,message=State.StopMapVoteRepeat("Emergency stop"); if ok==false then error(message) end end end)
         run("queued attacks",C.CancelWeaponActions)
+        run("fake lag walk",function()
+            if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+        end)
         -- Stop the auto-rearming controller before stopping the aura. Without
         -- this, its next heartbeat could restart attacks after Emergency Stop.
         run("reach controller",function()
@@ -30626,6 +30632,83 @@ installGunCameraLock({State=State,Player=player,Players=Players,
 end
 
 do
+-- Fake lag walk: play the character's actual walk cycle while standing still.
+-- Only animation playback changes; no root anchoring, CFrame writes or network throttling.
+local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil}
+State.FakeLagWalk=fakeWalk
+local loadedAnimation,deathConnection
+local function cleanupWalk()
+    if deathConnection then deathConnection:Disconnect(); deathConnection=nil end
+    if fakeWalk.Track then
+        pcall(function() fakeWalk.Track:Stop(0.12); fakeWalk.Track:Destroy() end)
+        fakeWalk.Track=nil
+    end
+    if loadedAnimation then loadedAnimation:Destroy(); loadedAnimation=nil end
+    fakeWalk.AnimationId=nil
+end
+function fakeWalk.SetEnabled(enabled)
+    enabled=enabled==true
+    if enabled==fakeWalk.Enabled then return true end
+    if not enabled then
+        fakeWalk.Enabled=false
+        cleanupWalk()
+        fakeWalk.Status="Off"
+        return true
+    end
+    if not State.Running then return false,"Hub is unloaded" end
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local animator=hum and hum:FindFirstChildOfClass("Animator")
+    if not hum or hum.Health<=0 or not animator then return false,"Character Animator unavailable" end
+    if hum.RigType~=Enum.HumanoidRigType.R15 then return false,"Walking in place needs an R15 character" end
+
+    -- Reuse the user's current walk style, including their chosen animation pack.
+    local animate=char:FindFirstChild("Animate")
+    local walk=animate and animate:FindFirstChild("walk")
+    local assetId
+    if walk then
+        for _,item in ipairs(walk:GetChildren()) do
+            if item:IsA("Animation") and item.AnimationId:match("%d+") then
+                assetId=item.AnimationId
+                break
+            end
+        end
+    end
+    assetId=assetId or "rbxassetid://707897309" -- Roblox R15 Mage walk fallback
+    local animation=Instance.new("Animation")
+    animation.Name="MM2FakeLagWalk"
+    animation.AnimationId=assetId
+    local ok,track=pcall(animator.LoadAnimation,animator,animation)
+    if not ok or not track then
+        animation:Destroy()
+        return false,"Walk animation could not load: "..tostring(track)
+    end
+    local played,reason=pcall(function()
+        track.Looped=true
+        track.Priority=Enum.AnimationPriority.Movement
+        track:Play(0.12,1,0.9)
+    end)
+    if not played or not track.IsPlaying then
+        pcall(function() track:Stop(0); track:Destroy() end)
+        animation:Destroy()
+        return false,"Walk animation could not start: "..tostring(reason)
+    end
+    if State.Pose and State.Pose.Playing then State.StopPose() end
+    fakeWalk.Track=track
+    loadedAnimation=animation
+    fakeWalk.AnimationId=assetId
+    fakeWalk.Enabled=true
+    fakeWalk.Status="Walking in place"
+    deathConnection=hum.Died:Connect(function() fakeWalk.SetEnabled(false) end)
+    return true
+end
+function fakeWalk.Stop()
+    return fakeWalk.SetEnabled(false)
+end
+connect(player.CharacterRemoving,function() fakeWalk.Stop() end)
+end
+
+do
 -- Built-in murderer reach controller. F9/F10 are handled by the normal keybind
 -- dispatcher below, so the same hub toast confirms each user action.
 local reach = {Enabled=false,Dynamic=true,Radius=8,MinRadius=5.5,MaxRadius=8,
@@ -30806,6 +30889,10 @@ local installKeybinds=function(C)
             local ok,message=State.ReachControl.SetEnabled(not State.ReachControl.Enabled)
             if not ok then return nil,tostring(message),true end
             return State.ReachControl.Enabled, "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") end},
+        {Id="FakeLagWalk",Title="Fake lag walk",Default="F2",Group="Movement",Run=function()
+            local ok,message=State.FakeLagWalk.SetEnabled(not State.FakeLagWalk.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.FakeLagWalk.Enabled, "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") end},
         {Id="ESP",Title="Player ESP",Default="V",Run=function() flip("ESP"); C.UpdateVisuals(); return cfg.ESP end},
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
@@ -30944,11 +31031,11 @@ local installKeybinds=function(C)
                 local ok,on,message,refused=pcall(action.Run)
                 local text=not ok and (action.Title.." failed: "..tostring(on))
                     or message or (action.Title..(on and " on" or " off"))
-                local reachAction=action.Id=="DynamicReach" or action.Id=="ReachToggle"
-                local tone=(not ok or refused) and "warn" or (reachAction and (on and "on" or "off"))
+                local notifiedAction=action.Id=="DynamicReach" or action.Id=="ReachToggle" or action.Id=="FakeLagWalk"
+                local tone=(not ok or refused) and "warn" or (notifiedAction and (on and "on" or "off"))
                     or (message and "info") or (on and "on" or "off")
                 if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end
-                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone,reachAction) end
+                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone,notifiedAction) end
                 return text
             end
         end
@@ -31392,6 +31479,9 @@ local createMobileUI = function(C)
         if mobile.DynamicReachToggle and mobile.DynamicReachToggle.Value~=State.ReachControl.Dynamic then
             mobile.DynamicReachToggle:Set(State.ReachControl.Dynamic,false)
         end
+        if mobile.FakeLagWalkToggle and mobile.FakeLagWalkToggle.Value~=State.FakeLagWalk.Enabled then
+            mobile.FakeLagWalkToggle:Set(State.FakeLagWalk.Enabled,false)
+        end
         syncing = false
     end
     mobile.Refresh = refresh
@@ -31828,6 +31918,16 @@ local createMobileUI = function(C)
             end})
         mobile.AnimationStatus=animations:Paragraph({Title="Status",Desc=State.Mage and State.Mage.Status or "Default animations"})
     end
+    mobile.FakeLagWalkToggle=animations:Toggle({Title="Fake lag walk (F2)",
+        Desc="Loop your current walking animation while standing still. Does not freeze or move your character.",
+        Value=State.FakeLagWalk.Enabled,Callback=function(enabled)
+            if syncing or not State.Running then return end
+            suppressInput()
+            local ok,message=State.FakeLagWalk.SetEnabled(enabled)
+            refresh()
+            mobile.Toast(ok and "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") or tostring(message),
+                ok and (State.FakeLagWalk.Enabled and "on" or "off") or "warn",true)
+        end})
     local poses=animations
     poses:Paragraph({Title="Single poses",Desc="One looping animation in place of a pack."})
     poses:Button({Title = "Floating pose", Callback = function() State.SetPose(616006778); refresh() end})
@@ -31835,7 +31935,9 @@ local createMobileUI = function(C)
     local poseId = tostring(State.Config.PoseAssetId)
     poses:Input({Title = "Custom R15 animation ID", Value = poseId, Placeholder = "Animation asset ID", Callback = function(text) poseId = text end})
     poses:Button({Title = "Play custom pose", Callback = function() State.SetPose(poseId); refresh() end})
-    animations:Button({Title = "Restore default animations", Callback = function() State.StopPose(); State.RestoreMage(); refresh() end})
+    animations:Button({Title = "Restore default animations", Callback = function()
+        State.FakeLagWalk.Stop(); State.StopPose(); State.RestoreMage(); refresh()
+    end})
     local help=home
     mobile.ControlsCard=help:Paragraph({Title="Controls",Desc="PC  Right Shift menu  ·  Click fire or stab  ·  E or right-click throw  ·  End stop\nMobile  MM2 button  ·  Fire  ·  Throw  ·  Stop  ·  Up and Down while flying"})
     mobile.HealthHome=home:Paragraph({Title="System health",Desc="Initializing"})

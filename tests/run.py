@@ -50,6 +50,15 @@ end = source.index("do\n-- Saved settings:", start)
 template = template.replace("-- INSERT_PENDING_ACCOUNTING", source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness = Path(directory) / "combat.luau"
+    walk_test = (root / "tests" / "fake_lag_walk.luau").read_text(encoding="utf-8")
+    start = source.index("do\n-- Fake lag walk:")
+    end = source.index("\ndo\n-- Built-in murderer reach controller.", start)
+    walk_test = walk_test.replace("-- INSERT_FAKE_LAG_WALK", source[start:end])
+    if "-- INSERT_" in walk_test:
+        raise RuntimeError("Unexpanded fake-lag-walk marker")
+    harness.write_text(walk_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     reach_test = (root / "tests" / "reach_control.luau").read_text(encoding="utf-8")
     begin = source.index("do\n-- Built-in murderer reach controller.")
     finish = source.index("\ndo\n-- PC keybinds only act", begin)

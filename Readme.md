@@ -47,6 +47,8 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder
 
 Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up. The main hub itself supplies **F9** dynamic reach on/off and **F10** hitbox reach on/off with the same native ON/OFF toast as its other hotkeys. The controller only operates with the murderer's knife and an eligible nearby target; its dynamic radius is 5.5–8 studs. It starts OFF until F10 is pressed. **H** remains unchanged, and the main hub menu is on **Right Shift**. Repair Camera is still available from the menu but no longer occupies F10 by default.
 
+The main hub also includes **F2** fake lag walk: it loops your character's current R15 walking animation without changing movement speed, physics or network conditions. You can toggle it from **Animations** in the menu, and it switches off on death, respawn, emergency stop or unload. It starts OFF and shows the usual ON/OFF toast. Whether another player sees it depends on animation replication and asset permissions.
+
 To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. To turn the hub's reach controller off, use F10 or `getgenv().MM2Assist.ReachControl.SetEnabled(false)`.
 
 ### If the menu does not appear

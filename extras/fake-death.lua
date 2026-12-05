@@ -94,6 +94,10 @@ local function standUp()
 end
 
 local function fakeDeath()
+	local hub = env.MM2Assist
+	if hub and hub.FakeLagWalk and hub.FakeLagWalk.Stop then
+		hub.FakeLagWalk.Stop()
+	end
 	local character = player.Character
 	local hum = character and character:FindFirstChildOfClass("Humanoid")
 	local root = character and character:FindFirstChild("HumanoidRootPart")

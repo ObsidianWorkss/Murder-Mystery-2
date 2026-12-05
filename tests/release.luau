@@ -367,6 +367,8 @@ do
     State.ReachControl={Enabled=false,Dynamic=true}
     function State.ReachControl.SetEnabled(enabled) State.ReachControl.Enabled=enabled; return true end
     function State.ReachControl.SetDynamic(enabled) State.ReachControl.Dynamic=enabled; return true end
+    State.FakeLagWalk={Enabled=false}
+    function State.FakeLagWalk.SetEnabled(enabled) State.FakeLagWalk.Enabled=enabled; return true end
     function State.SetMagicBullet(enabled) cfg.MagicBullet=enabled end
     local cameraLockEnabled=false
     function State.ToggleGunCameraLock()
@@ -405,6 +407,11 @@ do
         "F9 disables adaptive reach and forces the hub's native OFF toast")
     check(press("F10")=="Hitbox reach OFF" and not State.ReachControl.Enabled and tones[#tones]=="off",
         "F10 toggles the reach back off without touching H")
+    check(cfg.Keybinds.FakeLagWalk=="F2" and press("F2")=="Fake lag walk ON"
+        and State.FakeLagWalk.Enabled and tones[#tones]=="on" and forced[#forced]==true,
+        "F2 starts fake lag walk and forces the hub's native ON toast")
+    check(press("F2")=="Fake lag walk OFF" and not State.FakeLagWalk.Enabled and tones[#tones]=="off",
+        "F2 stops fake lag walk and shows the native OFF toast")
     check(cfg.Keybinds.GunCameraLock=="Semicolon" and press("Semicolon"):find("Tracking murderer",1,true)
         and cameraLockEnabled,"semicolon key toggles the new camera-only tracking mode")
     check(press("Semicolon")=="Camera lock off" and not cameraLockEnabled,
