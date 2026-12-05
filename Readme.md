@@ -37,6 +37,18 @@ loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder
 
 The loader follows `main`, so re-run it to receive updates. [`loader.lua`](loader.lua) adds clearer download, compilation and startup errors. For a fixed offline copy, use `main.lua` from a [versioned release](https://github.com/ObsidianWorkss/Murder-Mystery-2/releases).
 
+### Combined PC loader (optional)
+
+Use this single command to load MM2 Universal and the owner's separate keyboard extras without altering the standard `main.lua` loader:
+
+```lua
+loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder-Mystery-2/refs/heads/main/combined.lua"))()
+```
+
+Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up, **F9** dynamic reach on/off, and **F10** reach controller on/off. The reach controller only operates with the murderer's knife and an eligible nearby target; its dynamic radius is 5.5–8 studs. **H** is not bound by the extras. The original hub remains available on **Right Shift**.
+
+To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. The combined loader is optional and changes no existing hub defaults for users who run `main.lua`.
+
 ### If the menu does not appear
 
 Use the full [`loader.lua`](loader.lua) rather than a partial script or an old 11 KB combined hub. The console should say `MM2 Universal ... ready` after the menu initializes. `MM2: waiting for access key` means the key dialog must be completed first; a closed dialog does not load the features. If it says `ready` but the menu is hidden, use **Right Shift** or call `getgenv().MM2Assist.ShowMenu()` explicitly. Inspect `getgenv().MM2Assist.GetStartupDiagnostics()` to distinguish an initialized UI, a destroyed menu, and a superseded script instance. Console messages from other hubs do not prove that MM2 Universal loaded or failed.
