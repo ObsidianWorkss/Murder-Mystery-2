@@ -49,6 +49,8 @@ Once the normal access-key prompt completes, the combined loader installs **F3**
 
 The main hub also includes **F2** fake lag walk: it plays your character's normal R15 **run** animation in place rather than the slower walk asset, matching the normal arm motion and playback rate. You can toggle it under **Animations**, where a **0.5x–2x speed multiplier** adjusts animation playback without changing actual movement speed, physics or network conditions. It switches off on death, respawn, emergency stop or unload, and starts OFF with the usual ON/OFF toast. Whether another player sees it depends on animation replication and asset permissions.
 
+**F1** toggles **Sheriff shot dodge** in **Murderer → Sheriff Dodge**. When you are the **Murderer in Classic mode**, it anticipates danger from a living Sheriff/Hero with an **equipped gun**, within 48 studs, facing your character across a clear line of sight. It then asks the existing collision-tested **Auto Juke** controller for an evasive move. It pauses for menus, lost focus, conflicting movement, or cooldowns, and stops on Emergency Stop, unload, or settings reset. This **does not detect a bullet being fired** or guarantee evasion: character facing is an imperfect proxy for the opponent's actual camera aim.
+
 To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. To turn the hub's reach controller off, use F10 or `getgenv().MM2Assist.ReachControl.SetEnabled(false)`.
 
 ### If the menu does not appear

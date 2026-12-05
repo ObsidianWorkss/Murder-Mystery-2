@@ -50,6 +50,15 @@ end = source.index("do\n-- Saved settings:", start)
 template = template.replace("-- INSERT_PENDING_ACCOUNTING", source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness = Path(directory) / "combat.luau"
+    sheriff_test = (root / "tests" / "sheriff_shot_dodge.luau").read_text(encoding="utf-8")
+    start = source.index("local installSheriffShotDodge=function(C)")
+    end = source.index("\nlocal params=RaycastParams.new()", start)
+    sheriff_test = sheriff_test.replace("-- INSERT_SHERIFF_DODGE", source[start:end])
+    if "-- INSERT_" in sheriff_test:
+        raise RuntimeError("Unexpanded Sheriff dodge source marker")
+    harness.write_text(sheriff_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     walk_test = (root / "tests" / "fake_lag_walk.luau").read_text(encoding="utf-8")
     start = source.index("do\n-- Fake lag walk:")
     end = source.index("\ndo\n-- Built-in murderer reach controller.", start)

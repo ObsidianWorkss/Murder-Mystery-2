@@ -17880,6 +17880,7 @@ local installSettings=function(C)
         -- would reapply its range and auto-arm the aura after defaults reset.
         if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
         if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+        if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
         local ui=State.MobileUI
         for key,default in pairs(State.DefaultConfig) do
             if not keep[key] and State.Config[key]~=default then
@@ -26027,6 +26028,7 @@ function State.Destroy()
     if State.StopKillAura then State.StopKillAura("Unloaded") end
     if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
     if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+    if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
     if State.SetInvisibility and not State.SetInvisibility(false) then
         warn("Unload stopped: character restoration is incomplete; retry Restore character")
         return false
@@ -28233,6 +28235,9 @@ local installEmergencyStop = function(C)
         run("queued attacks",C.CancelWeaponActions)
         run("fake lag walk",function()
             if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+        end)
+        run("sheriff shot dodge",function()
+            if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
         end)
         -- Stop the auto-rearming controller before stopping the aura. Without
         -- this, its next heartbeat could restart attacks after Emergency Stop.
@@ -30632,6 +30637,150 @@ installGunCameraLock({State=State,Player=player,Players=Players,
 end
 
 do
+-- Optional Murderer-only sheriff dodge. Reuses the existing floor/wall-checked
+-- Juke controller; does not fabricate gunshot events or alter player physics.
+local installSheriffShotDodge=function(C)
+    local State,player,Players=C.State,C.Player,C.Players
+    local dodge={Enabled=false,Status="Off",Checks=0,Attempts=0,LastAt=-math.huge,
+        Cooldown=2.2,MaxRange=48}
+    State.SheriffShotDodge=dodge
+    local focused=true
+    local elapsed=0
+    function dodge.IsThreat(distance,alignment,gunEquipped,clear)
+        return gunEquipped==true and clear==true and distance>=3
+            and distance<=dodge.MaxRange and alignment>=0.60
+    end
+    function dodge.SetEnabled(enabled)
+        if not State.Running then return false,"Hub is unloaded" end
+        dodge.Enabled=enabled==true
+        if not dodge.Enabled then
+            local style=State.StyleMoves
+            if style and style.Active and style.Active.SheriffDodge and State.StopStyleMove then
+                State.StopStyleMove("Sheriff dodge off")
+            end
+            dodge.Status="Off"
+        else
+            dodge.Status="Armed: waiting for a Sheriff aiming at you"
+        end
+        return true
+    end
+    function dodge.Stop()
+        if not dodge.Enabled then return true end
+        return dodge.SetEnabled(false)
+    end
+    function dodge.Step()
+        if not dodge.Enabled or not State.Running then return end
+        dodge.Checks+=1
+        local ownChar=player.Character
+        local hum=ownChar and ownChar:FindFirstChildOfClass("Humanoid")
+        local ownRoot=ownChar and ownChar:FindFirstChild("HumanoidRootPart")
+        if C.Role(player)~="Murderer" or not State.GameContext.InRound(player)
+            or State.GameContext.Mode()~="Classic" then
+            dodge.Status="Waiting for a Classic Murderer round"
+            return
+        end
+        if not hum or hum.Health<=0 or hum.Sit or hum.PlatformStand or not ownRoot then
+            dodge.Status="Waiting for a movable character"
+            return
+        end
+        if not focused or C.InputBlocked() then
+            dodge.Status="Paused: menu, chat or window focus"
+            return
+        end
+        if C.MovementBlocked() then
+            dodge.Status="Paused: another movement feature is active"
+            return
+        end
+        local now=C.Clock()
+        if now-dodge.LastAt<dodge.Cooldown then
+            dodge.Status="Dodge cooling down"
+            return
+        end
+        local bestRoot,bestDist=nil,math.huge
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=player and (C.Role(other)=="Sheriff" or C.Role(other)=="Hero")
+                and not State.IsPlayerExcluded(other) then
+                local char=other.Character
+                local gun=char and char:FindFirstChild("Gun")
+                local theirHum=char and char:FindFirstChildOfClass("Humanoid")
+                local root=char and char:FindFirstChild("HumanoidRootPart")
+                if gun and gun:IsA("Tool") and theirHum and theirHum.Health>0 and root then
+                    local separation=ownRoot.Position-root.Position
+                    local horizontal=Vector3.new(separation.X,0,separation.Z)
+                    local facing=root.CFrame.LookVector
+                    local flatFacing=Vector3.new(facing.X,0,facing.Z)
+                    local distance=horizontal.Magnitude
+                    if distance>=3 and distance<=dodge.MaxRange and flatFacing.Magnitude>0.1 then
+                        local alignment=flatFacing.Unit:Dot(horizontal.Unit)
+                        if alignment>=0.60 and distance<bestDist
+                            and C.ClearShotLine(char,root,ownChar,ownRoot)
+                            and dodge.IsThreat(distance,alignment,true,true) then
+                            bestRoot,bestDist=root,distance
+                        end
+                    end
+                end
+            end
+        end
+        if not bestRoot then
+            dodge.Status="No equipped Sheriff gun aimed toward you"
+            return
+        end
+        dodge.LastAt=now
+        local accepted,reason=State.StartJuke(true,bestRoot)
+        if accepted then
+            dodge.Attempts+=1
+            local style=State.StyleMoves
+            if style and style.Active and style.Active.Kind=="Juke" then
+                style.Active.SheriffDodge=true
+            end
+            dodge.Status=("Anticipatory juke (%.0f studs from gun)"):format(bestDist)
+        else
+            dodge.Status="Juke unavailable: "..tostring(reason)
+        end
+    end
+    C.Connect(C.Heartbeat,function(dt)
+        if not dodge.Enabled then return end
+        elapsed+=type(dt)=="number" and dt or 0.2
+        if elapsed<0.15 then return end
+        elapsed=0
+        local ok,reason=pcall(dodge.Step)
+        if not ok then dodge.SetEnabled(false); dodge.Status="Dodge stopped: "..tostring(reason):sub(1,120) end
+    end)
+    C.Connect(C.FocusLost,function() focused=false end)
+    C.Connect(C.FocusGained,function() focused=true end)
+    return dodge
+end
+local params=RaycastParams.new()
+params.FilterType=Enum.RaycastFilterType.Exclude
+installSheriffShotDodge({State=State,Player=player,Players=Players,
+    Clock=os.clock,Heartbeat=RunService.Heartbeat,Connect=connect,
+    FocusLost=UIS.WindowFocusReleased,FocusGained=UIS.WindowFocused,Role=roleFor,
+    InputBlocked=function()
+        return GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil
+            or (State.MobileUI and (State.MobileUI.MenuOpen
+                or os.clock()<(State.MobileUI.InputUntil or 0))) or false
+    end,
+    MovementBlocked=function()
+        return State.Config.Fly or State.Config.Noclip
+            or State.StyleMoves and State.StyleMoves.Active~=nil
+            or State.KnifeDodge and (State.KnifeDodge.Direction or State.KnifeDodge.TeleportBusy)
+            or State.Invis and (State.Invis.Active or State.Invis.Busy)
+            or State.ExperimentalInvis and (State.ExperimentalInvis.Active or State.ExperimentalInvis.Busy)
+            or State.Fling and State.Fling.Active
+            or State.FlingQueue and State.FlingQueue.Active
+            or State.SpotShuttle and State.SpotShuttle.Flight~=nil
+            or false
+    end,
+    ClearShotLine=function(shooterChar,shooterRoot,ownChar,ownRoot)
+        params.FilterDescendantsInstances={shooterChar}
+        local origin=shooterRoot.Position+Vector3.new(0,1.25,0)
+        local target=ownRoot.Position+Vector3.new(0,1.25,0)
+        local hit=workspace:Raycast(origin,target-origin,params)
+        return not hit or hit.Instance:IsDescendantOf(ownChar)
+    end})
+end
+
+do
 -- Fake lag walk: play the character's actual walk cycle while standing still.
 -- Only animation playback changes; no root anchoring, CFrame writes or network throttling.
 local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil,SpeedMultiplier=1,NormalSpeed=1.175}
@@ -30922,6 +31071,11 @@ local installKeybinds=function(C)
             local ok,message=State.FakeLagWalk.SetEnabled(not State.FakeLagWalk.Enabled)
             if not ok then return nil,tostring(message),true end
             return State.FakeLagWalk.Enabled, "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") end},
+        {Id="SheriffShotDodge",Title="Sheriff shot dodge",Default="F1",Group="Combat",Run=function()
+            local ok,message=State.SheriffShotDodge.SetEnabled(not State.SheriffShotDodge.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.SheriffShotDodge.Enabled,
+                "Sheriff shot dodge "..(State.SheriffShotDodge.Enabled and "ON" or "OFF") end},
         {Id="ESP",Title="Player ESP",Default="V",Run=function() flip("ESP"); C.UpdateVisuals(); return cfg.ESP end},
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
@@ -31060,7 +31214,8 @@ local installKeybinds=function(C)
                 local ok,on,message,refused=pcall(action.Run)
                 local text=not ok and (action.Title.." failed: "..tostring(on))
                     or message or (action.Title..(on and " on" or " off"))
-                local notifiedAction=action.Id=="DynamicReach" or action.Id=="ReachToggle" or action.Id=="FakeLagWalk"
+                local notifiedAction=action.Id=="DynamicReach" or action.Id=="ReachToggle"
+                    or action.Id=="FakeLagWalk" or action.Id=="SheriffShotDodge"
                 local tone=(not ok or refused) and "warn" or (notifiedAction and (on and "on" or "off"))
                     or (message and "info") or (on and "on" or "off")
                 if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end
@@ -31441,6 +31596,7 @@ local createMobileUI = function(C)
     local murdererPage=tab("Murderer","sword")
     local knife=page("KnifeAim",murdererPage,"Knife Aim","sword",true)
     local automation=page("KillAura",murdererPage,"Kill Aura","zap")
+    local sheriffDefense=page("SheriffDefense",murdererPage,"Sheriff Dodge","shield")
     local sheriffPage=tab("Sheriff","crosshair")
     local combat=page("GunAim",sheriffPage,"Gun Aim","crosshair",true)
     local innocentPage=tab("Innocent","shield")
@@ -31510,6 +31666,10 @@ local createMobileUI = function(C)
         end
         if mobile.FakeLagWalkToggle and mobile.FakeLagWalkToggle.Value~=State.FakeLagWalk.Enabled then
             mobile.FakeLagWalkToggle:Set(State.FakeLagWalk.Enabled,false)
+        end
+        if mobile.SheriffShotDodgeToggle
+            and mobile.SheriffShotDodgeToggle.Value~=State.SheriffShotDodge.Enabled then
+            mobile.SheriffShotDodgeToggle:Set(State.SheriffShotDodge.Enabled,false)
         end
         syncing = false
     end
@@ -31811,6 +31971,18 @@ local createMobileUI = function(C)
     option(hud,"Gun aim marker","AimMarker","Marks where your shot will land.")
     option(displayOptions,"Stable body colors","StableBodyESP","Box fill for hard-to-see bodies.")
     option(dodgeTab, "Dodge incoming knives", "AutoKnifeDodge", "Moves aside from incoming thrown knives.")
+    mobile.SheriffShotDodgeToggle=sheriffDefense:Toggle({Title="Sheriff shot dodge (F1)",
+        Desc="Murderer only: anticipate a nearby equipped Sheriff's aim and run a safe juke. Cannot predict actual shots.",
+        Value=State.SheriffShotDodge.Enabled,Callback=function(enabled)
+            if syncing or not State.Running then return end
+            suppressInput()
+            local ok,message=State.SheriffShotDodge.SetEnabled(enabled)
+            refresh()
+            mobile.Toast(ok and "Sheriff shot dodge "..(State.SheriffShotDodge.Enabled and "ON" or "OFF")
+                or tostring(message),ok and (State.SheriffShotDodge.Enabled and "on" or "off") or "warn",true)
+        end})
+    mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Sheriff dodge status",
+        Desc=State.SheriffShotDodge.Status})
     option(dodgeTab,"Auto juke","AutoJuke",
         "Checks walls, corridors, floor edges, nearby players and five escape routes before moving. Does not boost walk speed.")
     option(dodgeTab,"Learn opponent feints","AdaptiveJukeLearning",
@@ -33128,6 +33300,11 @@ local createMobileUI = function(C)
         if mobile.KnifeDodgeStatus then
             local d=State.KnifeDodge
             updateDescription(mobile.KnifeDodgeStatus,"KnifeDodge",d.Status..("\nTeleports sent: %d · jumps: %d · sidesteps: %d"):format(d.Teleports,d.Jumps,d.Sidesteps))
+        end
+        if mobile.SheriffShotDodgeStatus then
+            local d=State.SheriffShotDodge
+            updateDescription(mobile.SheriffShotDodgeStatus,"SheriffShotDodge",
+                d.Status..("\nAnticipatory jukes: "..d.Attempts)
         end
         if mobile.StreamerStatus and State.Streamer then updateDescription(mobile.StreamerStatus,"Streamer",State.Streamer.Status) end
         if State.Movement and mobile.MovementStatus then updateDescription(mobile.MovementStatus,"Movement",State.Movement.Status) end

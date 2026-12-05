@@ -369,6 +369,8 @@ do
     function State.ReachControl.SetDynamic(enabled) State.ReachControl.Dynamic=enabled; return true end
     State.FakeLagWalk={Enabled=false}
     function State.FakeLagWalk.SetEnabled(enabled) State.FakeLagWalk.Enabled=enabled; return true end
+    State.SheriffShotDodge={Enabled=false}
+    function State.SheriffShotDodge.SetEnabled(enabled) State.SheriffShotDodge.Enabled=enabled; return true end
     function State.SetMagicBullet(enabled) cfg.MagicBullet=enabled end
     local cameraLockEnabled=false
     function State.ToggleGunCameraLock()
@@ -412,6 +414,11 @@ do
         "F2 starts fake lag walk and forces the hub's native ON toast")
     check(press("F2")=="Fake lag walk OFF" and not State.FakeLagWalk.Enabled and tones[#tones]=="off",
         "F2 stops fake lag walk and shows the native OFF toast")
+    check(cfg.Keybinds.SheriffShotDodge=="F1" and press("F1")=="Sheriff shot dodge ON"
+        and State.SheriffShotDodge.Enabled and tones[#tones]=="on" and forced[#forced]==true,
+        "F1 enables the optional Sheriff dodge and shows the native ON toast")
+    check(press("F1")=="Sheriff shot dodge OFF" and not State.SheriffShotDodge.Enabled
+        and tones[#tones]=="off","F1 turns Sheriff dodge off with the native OFF toast")
     check(cfg.Keybinds.GunCameraLock=="Semicolon" and press("Semicolon"):find("Tracking murderer",1,true)
         and cameraLockEnabled,"semicolon key toggles the new camera-only tracking mode")
     check(press("Semicolon")=="Camera lock off" and not cameraLockEnabled,
