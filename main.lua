@@ -17829,6 +17829,15 @@ local installSettings=function(C)
         for key,value in pairs(State.Config) do
             if not unsaved[key] and saveable(value) then data[key]=value end
         end
+        -- Reach control adjusts the live aura range temporarily. Persist the
+        -- settings from before it was armed, not a transient 5.5-8 stud radius.
+        local reach=State.ReachControl
+        if reach and reach.GetPersistedConfig then
+            local restored=reach.GetPersistedConfig()
+            if restored then
+                for key,value in pairs(restored) do data[key]=value end
+            end
+        end
         return C.Http:JSONEncode({Version=1,Config=data})
     end
     local lastSaved
@@ -17867,6 +17876,9 @@ local installSettings=function(C)
     local keep={ExcludedPlayers=true,Ping=true,ESPStyleVersion=true,AuraReachVersion=true,Keybinds=true,FlingDownward=true,
         FlingSpinContact=true,FlingAdaptivePursuit=true,AnimationPack=true,MageAnimations=true,PoseEnabled=true,MenuTheme=true}
     function State.ResetSettings()
+        -- Resetting must also disarm the session-only controller; otherwise it
+        -- would reapply its range and auto-arm the aura after defaults reset.
+        if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
         local ui=State.MobileUI
         for key,default in pairs(State.DefaultConfig) do
             if not keep[key] and State.Config[key]~=default then
@@ -28216,6 +28228,11 @@ local installEmergencyStop = function(C)
         run("pickup",function() if State.StopGunPickup then local ok,message=State.StopGunPickup(); if ok==false then error(message) end end end)
         run("map vote",function() if State.StopMapVoteRepeat then local ok,message=State.StopMapVoteRepeat("Emergency stop"); if ok==false then error(message) end end end)
         run("queued attacks",C.CancelWeaponActions)
+        -- Stop the auto-rearming controller before stopping the aura. Without
+        -- this, its next heartbeat could restart attacks after Emergency Stop.
+        run("reach controller",function()
+            if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+        end)
         run("kill aura",function() if State.StopKillAura then
             local ok,message=State.StopKillAura("Emergency stop")
             if ok==false then error(message or "Aura cleanup failed") end
@@ -30627,8 +30644,9 @@ function reach.SetEnabled(enabled)
     enabled=enabled==true
     if enabled==reach.Enabled then return true end
     if enabled then
-        previous={Range=State.Config.KillAuraRange,Extended=State.Config.AuraExtendedReach,
-            ReachRange=State.Config.AuraReachRange,Mode=State.Config.KillAuraTargetMode}
+        previous={KillAuraRange=State.Config.KillAuraRange,AuraExtendedReach=State.Config.AuraExtendedReach,
+            AuraReachRange=State.Config.AuraReachRange,KillAuraTargetMode=State.Config.KillAuraTargetMode,
+            KillAura=false}
         local ok,reason=State.SetKillAuraRange(reach.MaxRadius)
         if ok==false then previous=nil; return false,reason end
         State.SetKillAuraTargetMode("All eligible")
@@ -30639,10 +30657,10 @@ function reach.SetEnabled(enabled)
         reach.Enabled=false
         stopAura()
         if previous then
-            State.SetKillAuraRange(previous.Range)
-            State.SetAuraReachRange(previous.ReachRange)
-            State.SetAuraExtendedReach(previous.Extended)
-            State.SetKillAuraTargetMode(previous.Mode)
+            State.SetKillAuraRange(previous.KillAuraRange)
+            State.SetAuraReachRange(previous.AuraReachRange)
+            State.SetAuraExtendedReach(previous.AuraExtendedReach)
+            State.SetKillAuraTargetMode(previous.KillAuraTargetMode)
             previous=nil
         end
         reach.Nearby=0
@@ -30662,6 +30680,9 @@ end
 function reach.Stop()
     if reach.Enabled then reach.SetEnabled(false) end
 end
+function reach.GetPersistedConfig()
+    return reach.Enabled and previous or nil
+end
 connect(RunService.Heartbeat,function(dt)
     if not reach.Enabled or not State.Running then return end
     elapsed+=dt
@@ -30673,6 +30694,7 @@ connect(RunService.Heartbeat,function(dt)
     local bag=player:FindFirstChildOfClass("Backpack")
     local knife=(char and char:FindFirstChild("Knife")) or (bag and bag:FindFirstChild("Knife"))
     if not root or not hum or hum.Health<=0 or hum.PlatformStand or not knife
+        or roleFor(player)~="Murderer"
         or not State.CanUseCombatWeapon("Knife") then
         stopAura()
         reach.Nearby=0
