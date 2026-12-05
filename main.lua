@@ -30634,7 +30634,7 @@ end
 do
 -- Fake lag walk: play the character's actual walk cycle while standing still.
 -- Only animation playback changes; no root anchoring, CFrame writes or network throttling.
-local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil}
+local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil,SpeedMultiplier=1,NormalSpeed=1.175}
 State.FakeLagWalk=fakeWalk
 local loadedAnimation,deathConnection
 local function cleanupWalk()
@@ -30662,19 +30662,39 @@ function fakeWalk.SetEnabled(enabled)
     if not hum or hum.Health<=0 or not animator then return false,"Character Animator unavailable" end
     if hum.RigType~=Enum.HumanoidRigType.R15 then return false,"Walking in place needs an R15 character" end
 
-    -- Reuse the user's current walk style, including their chosen animation pack.
+    -- Roblox's modern Animate blends WalkAnim and RunAnim. At normal walking
+    -- speed the RunAnim track carries almost all the weight, so using WalkAnim
+    -- alone produces noticeably different arm swings and foot timing.
     local animate=char:FindFirstChild("Animate")
+    local run=animate and animate:FindFirstChild("run")
     local walk=animate and animate:FindFirstChild("walk")
+    local folders={}
+    if run then table.insert(folders,run) end
+    if walk then table.insert(folders,walk) end
     local assetId
-    if walk then
-        for _,item in ipairs(walk:GetChildren()) do
+    for _,folder in ipairs(folders) do
+        for _,item in ipairs(folder:GetChildren()) do
             if item:IsA("Animation") and item.AnimationId:match("%d+") then
                 assetId=item.AnimationId
                 break
             end
         end
+        if assetId then break end
     end
-    assetId=assetId or "rbxassetid://707897309" -- Roblox R15 Mage walk fallback
+    assetId=assetId or "rbxassetid://707861613" -- Roblox R15 Mage run fallback
+    -- Match the live animation's playback rate when available. The fallback
+    -- matches the stock R15 Animate rate at walking speed, scaled by WalkSpeed.
+    local naturalSpeed=math.clamp(hum.WalkSpeed/16*1.175,0.5,3)
+    local tracked,playing=pcall(animator.GetPlayingAnimationTracks,animator)
+    if tracked and type(playing)=="table" then
+        for _,playingTrack in ipairs(playing) do
+            if playingTrack.Animation and playingTrack.Animation.AnimationId==assetId
+                and playingTrack.WeightCurrent>0.5 and playingTrack.Speed>0 then
+                naturalSpeed=playingTrack.Speed
+                break
+            end
+        end
+    end
     local animation=Instance.new("Animation")
     animation.Name="MM2FakeLagWalk"
     animation.AnimationId=assetId
@@ -30686,7 +30706,7 @@ function fakeWalk.SetEnabled(enabled)
     local played,reason=pcall(function()
         track.Looped=true
         track.Priority=Enum.AnimationPriority.Movement
-        track:Play(0.12,1,0.9)
+        track:Play(0.12,1,naturalSpeed*fakeWalk.SpeedMultiplier)
     end)
     if not played or not track.IsPlaying then
         pcall(function() track:Stop(0); track:Destroy() end)
@@ -30697,6 +30717,7 @@ function fakeWalk.SetEnabled(enabled)
     fakeWalk.Track=track
     loadedAnimation=animation
     fakeWalk.AnimationId=assetId
+    fakeWalk.NormalSpeed=naturalSpeed
     fakeWalk.Enabled=true
     fakeWalk.Status="Walking in place"
     deathConnection=hum.Died:Connect(function() fakeWalk.SetEnabled(false) end)
@@ -30704,6 +30725,14 @@ function fakeWalk.SetEnabled(enabled)
 end
 function fakeWalk.Stop()
     return fakeWalk.SetEnabled(false)
+end
+function fakeWalk.SetSpeedMultiplier(multiplier)
+    if type(multiplier)~="number" or multiplier~=multiplier then return false,"Invalid speed" end
+    fakeWalk.SpeedMultiplier=math.clamp(multiplier,0.5,2)
+    if fakeWalk.Track and fakeWalk.Track.IsPlaying then
+        fakeWalk.Track:AdjustSpeed(fakeWalk.NormalSpeed*fakeWalk.SpeedMultiplier)
+    end
+    return true
 end
 connect(player.CharacterRemoving,function() fakeWalk.Stop() end)
 end
@@ -31919,7 +31948,7 @@ local createMobileUI = function(C)
         mobile.AnimationStatus=animations:Paragraph({Title="Status",Desc=State.Mage and State.Mage.Status or "Default animations"})
     end
     mobile.FakeLagWalkToggle=animations:Toggle({Title="Fake lag walk (F2)",
-        Desc="Loop your current walking animation while standing still. Does not freeze or move your character.",
+        Desc="Play your character's normal running cycle in place, with matching arms and pace.",
         Value=State.FakeLagWalk.Enabled,Callback=function(enabled)
             if syncing or not State.Running then return end
             suppressInput()
@@ -31927,6 +31956,12 @@ local createMobileUI = function(C)
             refresh()
             mobile.Toast(ok and "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") or tostring(message),
                 ok and (State.FakeLagWalk.Enabled and "on" or "off") or "warn",true)
+        end})
+    animations:Slider({Title="Fake lag walk speed",
+        Desc="Animation playback only. 1x matches your normal movement; it never changes actual walk speed.",
+        Step=0.05,Value={Min=0.5,Max=2,Default=State.FakeLagWalk.SpeedMultiplier},Callback=function(value)
+            if syncing or not State.Running then return end
+            State.FakeLagWalk.SetSpeedMultiplier(value)
         end})
     local poses=animations
     poses:Paragraph({Title="Single poses",Desc="One looping animation in place of a pack."})

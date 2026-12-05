@@ -10,13 +10,26 @@ local walkAnimation = { AnimationId = "rbxassetid://707897309" }
 function walkAnimation:IsA(class)
 	return class == "Animation"
 end
+local runAnimation = { AnimationId = "rbxassetid://86891955109302" }
+function runAnimation:IsA(class)
+	return class == "Animation"
+end
 local walkFolder = {
 	GetChildren = function()
 		return { walkAnimation }
 	end,
 }
+local runFolder = {
+	GetChildren = function()
+		return { runAnimation }
+	end,
+}
+local noRun = false
 local animate = {
 	FindFirstChild = function(_, name)
+		if name == "run" and not noRun then
+			return runFolder
+		end
 		if name == "walk" then
 			return walkFolder
 		end
@@ -26,6 +39,13 @@ local animate = {
 local trackCount, tracks = 0, {}
 local failLoad = false
 local animator = {}
+local sampledRate = 1.1727
+function animator:GetPlayingAnimationTracks()
+	return {
+		{ Animation = runAnimation, WeightCurrent = 1, Speed = sampledRate },
+		{ Animation = walkAnimation, WeightCurrent = 0.0001, Speed = sampledRate },
+	}
+end
 function animator:LoadAnimation(animation)
 	if failLoad then
 		error("load rejected")
@@ -40,6 +60,9 @@ function animator:LoadAnimation(animation)
 	end
 	function track:Stop()
 		self.IsPlaying = false
+	end
+	function track:AdjustSpeed(speed)
+		self.Speed = speed
 	end
 	function track:Destroy()
 		self.Destroyed = true
@@ -60,7 +83,7 @@ local died = {
 }
 local rig = "R15"
 local healthy = true
-local hum = { Died = died }
+local hum = { Died = died, WalkSpeed = 16 }
 setmetatable(hum, {
 	__index = function(_, key)
 		if key == "RigType" then
@@ -123,9 +146,18 @@ check(
 	"animation plays, loops and overrides default idle"
 )
 check(
-	fakeWalk.AnimationId == "rbxassetid://707897309" and fakeWalk.Track.Speed == 0.9,
-	"the current walk asset is used at the expected playback speed"
+	fakeWalk.AnimationId == "rbxassetid://86891955109302" and math.abs(fakeWalk.Track.Speed - sampledRate) < 0.001,
+	"the natural run asset and measured live playback rate are used"
 )
+check(
+	fakeWalk.SetSpeedMultiplier(1.5) and math.abs(fakeWalk.Track.Speed - sampledRate * 1.5) < 0.001,
+	"speed adjustment changes animation playback without moving the character"
+)
+check(
+	fakeWalk.SetSpeedMultiplier(1) and math.abs(fakeWalk.Track.Speed - sampledRate) < 0.001,
+	"speed adjustment can return to normal 1x speed"
+)
+check(not fakeWalk.SetSpeedMultiplier(0 / 0), "invalid speed multipliers are rejected")
 check(fakeWalk.SetEnabled(true) and trackCount == 1, "repeated ON does not create duplicate animation tracks")
 local first = fakeWalk.Track
 check(
@@ -143,6 +175,13 @@ check(not fakeWalk.Enabled and fakeWalk.Track == nil, "character death automatic
 check(fakeWalk.SetEnabled(true), "effect can restart after death cleanup")
 signals[player.CharacterRemoving]()
 check(not fakeWalk.Enabled and fakeWalk.Track == nil, "character removal automatically stops effect")
+noRun = true
+check(
+	fakeWalk.SetEnabled(true) and fakeWalk.AnimationId == walkAnimation.AnimationId,
+	"walk animation is used only when the character has no run slot"
+)
+fakeWalk.Stop()
+noRun = false
 rig = "R6"
 local ok, reason = fakeWalk.SetEnabled(true)
 check(not ok and reason:find("R15") ~= nil and not fakeWalk.Enabled, "non-R15 rigs are rejected")
