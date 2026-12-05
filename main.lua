@@ -33304,7 +33304,7 @@ local createMobileUI = function(C)
         if mobile.SheriffShotDodgeStatus then
             local d=State.SheriffShotDodge
             updateDescription(mobile.SheriffShotDodgeStatus,"SheriffShotDodge",
-                d.Status..("\nAnticipatory jukes: "..d.Attempts)
+                d.Status.."\nAnticipatory jukes: "..d.Attempts)
         end
         if mobile.StreamerStatus and State.Streamer then updateDescription(mobile.StreamerStatus,"Streamer",State.Streamer.Status) end
         if State.Movement and mobile.MovementStatus then updateDescription(mobile.MovementStatus,"Movement",State.Movement.Status) end
