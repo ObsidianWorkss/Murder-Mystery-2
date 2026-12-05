@@ -45,9 +45,9 @@ Use this single command to load MM2 Universal and the owner's separate keyboard 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder-Mystery-2/refs/heads/main/combined.lua"))()
 ```
 
-Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up, **F9** dynamic reach on/off, and **F10** reach controller on/off. The reach controller only operates with the murderer's knife and an eligible nearby target; its dynamic radius is 5.5–8 studs. **H** is not bound by the extras. The original hub remains available on **Right Shift**.
+Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up. The main hub itself supplies **F9** dynamic reach on/off and **F10** hitbox reach on/off with the same native ON/OFF toast as its other hotkeys. The controller only operates with the murderer's knife and an eligible nearby target; its dynamic radius is 5.5–8 studs. It starts OFF until F10 is pressed. **H** remains unchanged, and the main hub menu is on **Right Shift**. Repair Camera is still available from the menu but no longer occupies F10 by default.
 
-To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. The combined loader is optional and changes no existing hub defaults for users who run `main.lua`.
+To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. To turn the hub's reach controller off, use F10 or `getgenv().MM2Assist.ReachControl.SetEnabled(false)`.
 
 ### If the menu does not appear
 

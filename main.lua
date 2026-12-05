@@ -47,14 +47,14 @@
 -- Depth and XZ samples cover high/low viewing angles; walls still block shots.
 -- Optional R15 poses use the existing Animator; no head deletion or avatar resizing.
 -- Mage locomotion is ON by default: idle, walk, run, jump, fall, climb, and swim.
--- ANIMS / F9 toggles Mage; original animation IDs are restored on OFF or unload.
+-- ANIMS controls Mage; original animation IDs are restored on OFF or unload.
 -- Mage retries late character setup and reapplies if the game replaces/resets Animate.
 -- Attacking exits the pose and restores normal body/weapon geometry before firing or stabbing.
 -- Coin/gun touch pickup is experimental; only real CoinCollected events are counted.
 -- Floating/bend poses do not remove the head. Other-client visibility is not independently verified.
 -- Knife candidates are ranked cheaply first; expensive prediction is evaluated only where it can change the selection.
 -- Re-running replaces the previous instance; Insert hides/shows the panel without toggling native shift lock.
--- Fix camera / F10 clears stale native input and mouse lock; saved sensitivity and zoom are preserved.
+-- Fix camera clears stale native input and mouse lock; saved sensitivity and zoom are preserved.
 -- The camera guard clears unselected mouse locks and preserves actual shift lock, first person, and camera rotation.
 local createLibrary = function(__MM2UIParent)
 --[[
@@ -25142,7 +25142,7 @@ local cameraRepair = Instance.new("TextButton")
 cameraRepair.Size = UDim2.fromOffset(146, 20)
 cameraRepair.Position = UDim2.fromOffset(14, 650)
 cameraRepair.BackgroundTransparency = 1
-cameraRepair.Text = "Fix camera (F10)"
+cameraRepair.Text = "Fix camera"
 cameraRepair.Font = Enum.Font.Gotham
 cameraRepair.TextSize = 11
 cameraRepair.TextColor3 = Color3.fromRGB(170, 215, 255)
@@ -26011,6 +26011,7 @@ function State.Destroy()
         return false
     end
     if State.StopKillAura then State.StopKillAura("Unloaded") end
+    if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
     if State.SetInvisibility and not State.SetInvisibility(false) then
         warn("Unload stopped: character restoration is incomplete; retry Restore character")
         return false
@@ -30608,13 +30609,142 @@ installGunCameraLock({State=State,Player=player,Players=Players,
 end
 
 do
+-- Built-in murderer reach controller. F9/F10 are handled by the normal keybind
+-- dispatcher below, so the same hub toast confirms each user action.
+local reach = {Enabled=false,Dynamic=true,Radius=8,MinRadius=5.5,MaxRadius=8,
+    Nearby=0,Status="Off",RangeUpdates=0}
+State.ReachControl=reach
+local previous
+local elapsed,rangeAt,attemptAt=0,-math.huge,-math.huge
+local rayParams=RaycastParams.new()
+rayParams.FilterType=Enum.RaycastFilterType.Exclude
+
+local function stopAura()
+    if State.Config.KillAura then State.SetKillAura(false) end
+end
+function reach.SetEnabled(enabled)
+    if not State.Running then return false,"Hub is unloaded" end
+    enabled=enabled==true
+    if enabled==reach.Enabled then return true end
+    if enabled then
+        previous={Range=State.Config.KillAuraRange,Extended=State.Config.AuraExtendedReach,
+            ReachRange=State.Config.AuraReachRange,Mode=State.Config.KillAuraTargetMode}
+        local ok,reason=State.SetKillAuraRange(reach.MaxRadius)
+        if ok==false then previous=nil; return false,reason end
+        State.SetKillAuraTargetMode("All eligible")
+        reach.Enabled=true
+        reach.Radius=reach.MaxRadius
+        reach.Status="Armed; waiting for murderer knife"
+    else
+        reach.Enabled=false
+        stopAura()
+        if previous then
+            State.SetKillAuraRange(previous.Range)
+            State.SetAuraReachRange(previous.ReachRange)
+            State.SetAuraExtendedReach(previous.Extended)
+            State.SetKillAuraTargetMode(previous.Mode)
+            previous=nil
+        end
+        reach.Nearby=0
+        reach.Status="Off"
+    end
+    return true
+end
+function reach.SetDynamic(enabled)
+    if not State.Running then return false,"Hub is unloaded" end
+    reach.Dynamic=enabled==true
+    if reach.Enabled and not reach.Dynamic then
+        State.SetKillAuraRange(reach.MaxRadius)
+        reach.Radius=reach.MaxRadius
+    end
+    return true
+end
+function reach.Stop()
+    if reach.Enabled then reach.SetEnabled(false) end
+end
+connect(RunService.Heartbeat,function(dt)
+    if not reach.Enabled or not State.Running then return end
+    elapsed+=dt
+    if elapsed<0.2 then return end
+    elapsed=0
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local root=char and char:FindFirstChild("HumanoidRootPart")
+    local bag=player:FindFirstChildOfClass("Backpack")
+    local knife=(char and char:FindFirstChild("Knife")) or (bag and bag:FindFirstChild("Knife"))
+    if not root or not hum or hum.Health<=0 or hum.PlatformStand or not knife
+        or not State.CanUseCombatWeapon("Knife") then
+        stopAura()
+        reach.Nearby=0
+        reach.Status="Waiting for murderer knife"
+        return
+    end
+    rayParams.FilterDescendantsInstances={char}
+    local speed=0
+    local crowded=0
+    local targets={}
+    local nearest=math.huge
+    local velocity=root.AssemblyLinearVelocity*Vector3.new(1,0,1)
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other~=player and not State.IsPlayerExcluded(other) and State.IsCombatTarget("Knife",other) then
+            local target=other.Character
+            local targetHum=target and target:FindFirstChildOfClass("Humanoid")
+            local targetRoot=target and target:FindFirstChild("HumanoidRootPart")
+            if targetRoot and targetHum and targetHum.Health>0 then
+                local offset=targetRoot.Position-root.Position
+                local dist=offset.Magnitude
+                if dist<14 then crowded+=1 end
+                if dist<nearest then
+                    nearest=dist
+                    local targetVelocity=targetRoot.AssemblyLinearVelocity*Vector3.new(1,0,1)
+                    speed=velocity.Magnitude+targetVelocity.Magnitude
+                end
+                table.insert(targets,{Char=target,Offset=offset,Distance=dist})
+            end
+        end
+    end
+    local radius=reach.MaxRadius
+    if reach.Dynamic then
+        radius=5.5+math.clamp(speed/30,0,1)*2
+        if crowded>1 then radius-=0.5 end
+        radius=math.clamp(radius,reach.MinRadius,reach.MaxRadius)
+    end
+    local now=os.clock()
+    if now-rangeAt>=0.8 then
+        local blended=reach.Radius+(radius-reach.Radius)*0.5
+        local rounded=math.clamp(math.floor(blended*2+0.5)/2,reach.MinRadius,reach.MaxRadius)
+        if math.abs(rounded-reach.Radius)>=0.5 then
+            local ok=State.SetKillAuraRange(rounded)
+            if ok~=false then reach.Radius=rounded; reach.RangeUpdates+=1 end
+        end
+        rangeAt=now
+    end
+    local visible=false
+    for _,entry in ipairs(targets) do
+        if entry.Distance<=reach.Radius then
+            local hit=workspace:Raycast(root.Position,entry.Offset,rayParams)
+            if not hit or hit.Instance:IsDescendantOf(entry.Char) then visible=true; break end
+        end
+    end
+    reach.Nearby=#targets
+    reach.Status=visible and "Eligible target in range" or "Armed; no nearby target"
+    if visible and not State.Config.KillAura and now-attemptAt>=0.6 then
+        attemptAt=now
+        State.SetKillAura(true)
+    elseif not visible then
+        stopAura()
+    end
+end)
+end
+
+do
 -- PC keybinds only act outside menus and text input; gameplay keys stay reserved.
 local installKeybinds=function(C)
     local State,UIS=C.State,C.UIS
     local cfg=State.Config
     local reserved={}
     for _,name in ipairs({"W","A","S","D","Space","LeftShift","RightShift","LeftControl","E","Slash","Tab","Escape",
-        "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F9","F11","F12","Unknown",
+        "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F11","F12","Unknown",
         "Zero","KeypadZero","F5","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","KeypadNine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
     local function flip(key) cfg[key]=not cfg[key]; return cfg[key] end
     -- A key and its menu toggle share one path (State.MobileUI.SetOption), so both behave the same.
@@ -30646,6 +30776,14 @@ local installKeybinds=function(C)
             local ok,message=State.SetKillAura(not cfg.KillAura)
             if ok==false then return nil,tostring(message),true end
             return cfg.KillAura end},
+        {Id="DynamicReach",Title="Dynamic reach",Default="F9",Group="Combat",Run=function()
+            local ok,message=State.ReachControl.SetDynamic(not State.ReachControl.Dynamic)
+            if not ok then return nil,tostring(message),true end
+            return State.ReachControl.Dynamic, "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") end},
+        {Id="ReachToggle",Title="Hitbox reach",Default="F10",Group="Combat",Run=function()
+            local ok,message=State.ReachControl.SetEnabled(not State.ReachControl.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.ReachControl.Enabled, "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") end},
         {Id="ESP",Title="Player ESP",Default="V",Run=function() flip("ESP"); C.UpdateVisuals(); return cfg.ESP end},
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
@@ -30663,7 +30801,7 @@ local installKeybinds=function(C)
             return nil,ok and "Roles sent" or tostring(message),not ok end},
         {Id="TeleportMap",Title="Teleport to map",Default="None",Run=function() local ok,message=State.TeleportToArea("Map"); return nil,ok and "Teleported to map" or tostring(message),not ok end},
         {Id="TeleportLobby",Title="Teleport to lobby",Default="None",Run=function() local ok,message=State.TeleportToArea("Lobby"); return nil,ok and "Teleported to lobby" or tostring(message),not ok end},
-        {Id="RepairCamera",Title="Repair camera",Default="F10",Run=function() local ok,message=State.FixCamera(); return nil,ok and "Camera repaired" or tostring(message),not ok end},
+        {Id="RepairCamera",Title="Repair camera",Default="None",Run=function() local ok,message=State.FixCamera(); return nil,ok and "Camera repaired" or tostring(message),not ok end},
         {Id="QuickJuke",Title="Quick juke",Default="B",Group="Movement",Run=function()
             local ok,message=State.StartJuke(); return nil,message,not ok end},
         {Id="TrickshotSpin",Title="360 trickshot spin",Default="Y",Group="Combat",Run=function()
@@ -30732,6 +30870,11 @@ local installKeybinds=function(C)
     for _,action in ipairs(actions) do byId[action.Id]=action end
     -- Saved binds survive reloads; anything missing, reserved or duplicated falls back cleanly.
     local saved=type(cfg.Keybinds)=="table" and cfg.Keybinds or {}
+    -- F10 used to repair the camera. Migrate that legacy default so the new reach
+    -- toggle receives F10 without competing with an old saved binding.
+    if saved.RepairCamera=="F10" and saved.ReachToggle==nil then
+        saved.RepairCamera="None"
+    end
     cfg.Keybinds={}
     local taken={}
     for _,action in ipairs(actions) do
@@ -30779,9 +30922,11 @@ local installKeybinds=function(C)
                 local ok,on,message,refused=pcall(action.Run)
                 local text=not ok and (action.Title.." failed: "..tostring(on))
                     or message or (action.Title..(on and " on" or " off"))
-                local tone=(not ok or refused) and "warn" or (message and "info") or (on and "on" or "off")
+                local reachAction=action.Id=="DynamicReach" or action.Id=="ReachToggle"
+                local tone=(not ok or refused) and "warn" or (reachAction and (on and "on" or "off"))
+                    or (message and "info") or (on and "on" or "off")
                 if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end
-                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone) end
+                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone,reachAction) end
                 return text
             end
         end
@@ -31219,6 +31364,12 @@ local createMobileUI = function(C)
         for key, toggle in pairs(toggles) do
             if toggle.Value ~= State.Config[key] then toggle:Set(State.Config[key], false) end
         end
+        if mobile.ReachEnabledToggle and mobile.ReachEnabledToggle.Value~=State.ReachControl.Enabled then
+            mobile.ReachEnabledToggle:Set(State.ReachControl.Enabled,false)
+        end
+        if mobile.DynamicReachToggle and mobile.DynamicReachToggle.Value~=State.ReachControl.Dynamic then
+            mobile.DynamicReachToggle:Set(State.ReachControl.Dynamic,false)
+        end
         syncing = false
     end
     mobile.Refresh = refresh
@@ -31391,6 +31542,26 @@ local createMobileUI = function(C)
     option(knife, "Clicked stab assist", "StabAssist", "Clicks stab the nearest player in reach.")
     if State.SetKillAura then
         option(automation,"Kill aura","KillAura","Swings at eligible opponents while you have a knife role (Murderer, Zombie or Freezer). Server decides damage.")
+        mobile.ReachEnabledToggle=automation:Toggle({Title="Hitbox reach (F10)",
+            Desc="Arm the nearby knife aura (5.5-8 studs); only acts when an eligible target is close.",
+            Value=State.ReachControl.Enabled,Callback=function(enabled)
+                if syncing or not State.Running then return end
+                suppressInput()
+                local ok,message=State.ReachControl.SetEnabled(enabled)
+                refresh()
+                mobile.Toast(ok and "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") or tostring(message),
+                    ok and (State.ReachControl.Enabled and "on" or "off") or "warn",true)
+            end})
+        mobile.DynamicReachToggle=automation:Toggle({Title="Dynamic reach (F9)",
+            Desc="Adjust the nearby reach between 5.5 and 8 studs based on movement and crowding.",
+            Value=State.ReachControl.Dynamic,Callback=function(enabled)
+                if syncing or not State.Running then return end
+                suppressInput()
+                local ok,message=State.ReachControl.SetDynamic(enabled)
+                refresh()
+                mobile.Toast(ok and "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") or tostring(message),
+                    ok and (State.ReachControl.Dynamic and "on" or "off") or "warn",true)
+            end})
         mobile.FeaturePickers.KillAuraTargetMode={Value=State.Config.KillAuraTargetMode,Widget=automation:Dropdown({
             Title="Aura targets",Desc="All eligible or only Players > Specific player. Never falls back to others.",
             Values={"All eligible","Selected player only"},Value=State.Config.KillAuraTargetMode,

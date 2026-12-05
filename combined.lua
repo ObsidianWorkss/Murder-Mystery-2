@@ -37,9 +37,9 @@ function extras.Stop()
 	if env.FakeDeadF3 and type(env.FakeDeadF3.Stop) == "function" then
 		env.FakeDeadF3.Stop()
 	end
-	if env.MM2CombinedReach and type(env.MM2CombinedReach.Stop) == "function" then
-		env.MM2CombinedReach.Stop()
-	end
+        if hub.ReachControl and type(hub.ReachControl.Stop) == "function" then
+            hub.ReachControl.Stop()
+        end
 	if env.MM2CombinedExtras == extras then
 		env.MM2CombinedExtras = nil
 	end
@@ -53,6 +53,5 @@ local function optionalFeature(path)
 end
 
 optionalFeature("extras/fake-death.lua")
-optionalFeature("extras/reach.lua")
-print("[MM2 combined] Ready | F3 fake death | F9 dynamic reach | F10 hitbox toggle | H unchanged")
+print("[MM2 combined] Ready | F3 fake death | F9/F10 reach in main hub | H unchanged")
 return hub

@@ -358,12 +358,15 @@ do
     local Enum={UserInputType={Keyboard="Keyboard",MouseButton1="MouseButton1"}}
     local focused,mode=nil,"PC"
     local UIS={InputBegan="InputBegan",GetFocusedTextBox=function() return focused end}
-    local toasts,tones,refreshed,synced={},{},0,0
+    local toasts,tones,forced,refreshed,synced={},{},{},0,0
     local cfg={Aim=true,MagicBullet=true,KillAura=false,ESP=true,XRay=false,Fly=false,Noclip=false,SpeedBoost=false,
         JumpBoost=false,InfiniteJump=false,Invisibility=false,MageAnimations=true,
-        Keybinds={Fly="Q",Noclip="W",InfiniteJump="Q",ESP="H"}}
+        Keybinds={Fly="Q",Noclip="W",InfiniteJump="Q",ESP="H",RepairCamera="F10"}}
     local State={Running=true,Config=cfg,MobileUI={MenuOpen=false,Refresh=function() refreshed+=1 end,
-        Toast=function(text,tone) table.insert(toasts,text); table.insert(tones,tone) end}}
+        Toast=function(text,tone,force) table.insert(toasts,text); table.insert(tones,tone); table.insert(forced,force) end}}
+    State.ReachControl={Enabled=false,Dynamic=true}
+    function State.ReachControl.SetEnabled(enabled) State.ReachControl.Enabled=enabled; return true end
+    function State.ReachControl.SetDynamic(enabled) State.ReachControl.Dynamic=enabled; return true end
     function State.SetMagicBullet(enabled) cfg.MagicBullet=enabled end
     local cameraLockEnabled=false
     function State.ToggleGunCameraLock()
@@ -394,6 +397,14 @@ do
     check(cfg.Keybinds.Noclip=="None","a saved reserved key is dropped")
     check(cfg.Keybinds.InfiniteJump=="None" and cfg.Keybinds.XRay=="X","a saved duplicate key stays with the earlier action")
     check(cfg.Keybinds.Aim=="F6" and cfg.Keybinds.KillAura=="K" and cfg.Keybinds.RevealRoles=="None","missing keybinds use their defaults")
+    check(cfg.Keybinds.DynamicReach=="F9" and cfg.Keybinds.ReachToggle=="F10" and cfg.Keybinds.RepairCamera=="None",
+        "F9 and F10 belong to the integrated reach controls; legacy F10 camera binding is migrated")
+    check(press("F10")=="Hitbox reach ON" and State.ReachControl.Enabled and tones[#tones]=="on" and forced[#forced]==true,
+        "F10 enables reach and forces the hub's native ON toast")
+    check(press("F9")=="Dynamic reach OFF" and not State.ReachControl.Dynamic and tones[#tones]=="off" and forced[#forced]==true,
+        "F9 disables adaptive reach and forces the hub's native OFF toast")
+    check(press("F10")=="Hitbox reach OFF" and not State.ReachControl.Enabled and tones[#tones]=="off",
+        "F10 toggles the reach back off without touching H")
     check(cfg.Keybinds.GunCameraLock=="Semicolon" and press("Semicolon"):find("Tracking murderer",1,true)
         and cameraLockEnabled,"semicolon key toggles the new camera-only tracking mode")
     check(press("Semicolon")=="Camera lock off" and not cameraLockEnabled,
@@ -447,7 +458,9 @@ do
     State.SetInvisibility=setInvisibility
     State.SetKeybind("RevealRoles","R")
     check(press("R")=="Available during a round" and tones[#tones]=="warn","a refused reveal shows why as a warning")
-    check(press("F10"):find("Repair camera failed",1,true)==1 and tones[#tones]=="warn","an action error is reported instead of breaking input")
+    State.SetKeybind("RepairCamera","C")
+    check(press("C"):find("Repair camera failed",1,true)==1 and tones[#tones]=="warn",
+        "a rebound camera action error is reported instead of breaking input")
     check(cfg.Keybinds.Menu=="RightShift" and cfg.Keybinds.Stop=="End","menu and stop keys default to Right Shift and End")
     ok,message=State.SetKeybind("Menu","Backspace")
     check(not ok and message=="Open / close menu needs a key" and cfg.Keybinds.Menu=="RightShift","the menu key can never be cleared")
