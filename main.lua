@@ -24789,6 +24789,7 @@ local function removeVisual(p)
     if visual then
         visual.Highlight:Destroy()
         visual.Label:Destroy()
+        if visual.HiddenRootBox then visual.HiddenRootBox:Destroy() end
         for _, box in pairs(visual.HiddenBoxes or {}) do box:Destroy() end
         State.Visuals[p] = nil
     end
@@ -24822,7 +24823,43 @@ local function updateHiddenBoxes(visual, char, color)
             elseif box then box:Destroy(); visual.HiddenBoxes[part]=nil end
         end
     end
-    visual.Hidden=total>0 and hidden>=math.max(1,total*.5)
+    -- Ghost/Invisibility can hide every body mesh. Roblox Highlight cannot
+    -- reliably render a fully transparent rig, and body-part adornments alone
+    -- may vanish as the perk replaces or streams out meshes. Keep a single
+    -- independent root silhouette so the player remains findable by ESP.
+    local bodyCount,bodyHidden=0,0
+    for _,part in ipairs(char:GetChildren()) do
+        if part:IsA("BasePart") and part.Name~="HumanoidRootPart" then
+            bodyCount+=1
+            if hiddenBodyPart(part) then bodyHidden+=1 end
+        end
+    end
+    local root=char:FindFirstChild("HumanoidRootPart")
+    local invisible=bodyCount>0 and bodyHidden>=math.max(1,math.ceil(bodyCount*.75))
+        or bodyCount==0 and root~=nil
+    visual.Hidden=invisible
+    if invisible and root then
+        local box=visual.HiddenRootBox
+        if not box or not box.Parent then
+            if box then box:Destroy() end
+            box=Instance.new("BoxHandleAdornment")
+            box.Name="MM2InvisibleRootOutline"
+            box.AlwaysOnTop=true
+            box.ZIndex=4
+            box.Transparency=0.55
+            box.Parent=visualFolder
+            visual.HiddenRootBox=box
+        end
+        local hum=char:FindFirstChildOfClass("Humanoid")
+        local height=hum and math.clamp(hum.HipHeight*2+2.7,4.5,7) or 5.2
+        box.Adornee=root
+        box.Size=Vector3.new(3.1,height,2.6)
+        box.Color3=color
+        box.Visible=true
+    elseif visual.HiddenRootBox then
+        visual.HiddenRootBox:Destroy()
+        visual.HiddenRootBox=nil
+    end
 end
 
 -- The same round geometry is used by visuals, attacks, HUD and map tools.

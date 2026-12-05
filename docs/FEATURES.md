@@ -21,6 +21,8 @@ The same context feeds role ESP, gun ESP visibility, threat warnings, aim and tr
 
 Event ESP labels keep the actual role, including in clean and companion views. Living rigs with a head or torso can remain visible during incomplete root replication; stale combat death flags do not hide a healthy rig. Combat still requires its root, current eligibility and the normal readiness checks. Weapon synchronization, player ESP, threats, gun ESP and pickup update independently so an error in one does not prevent the others from refreshing.
 
+When the MM2 Ghost/Invisibility perk makes a living player's body fully transparent, ordinary Roblox Highlights may vanish. **Player ESP** now adds an always-on-top colored root outline for that temporarily invisible rig while retaining the name label and role color. It removes the extra outline when visibility returns, when ESP is disabled, during Streamer Mode or after the character disappears. This is a visual fallback for replicated character parts, not a way to locate characters the game has stopped replicating.
+
 The Home session line includes the mode. Support diagnostics expose aggregate map/row readiness and your role, `Visuals` counts for eligible rigs and attached visuals, and `Updates` health/error counters for each guarded feature. Rule guidance handles event opponents/threats; the Classic-trained Sheriff actor is not run for event modes. Existing Murderer/Sheriff controls remain the knife/gun settings pages.
 
 Role-based fling groups map Murderer/Sheriff to Zombie/Survivor or Freezer/Runner, and Opponent selects the opposite group. The role-reveal preview uses bounded event team lists while preserving protected/local-player exclusions and its manual send button/cooldown. No chat is sent automatically.
