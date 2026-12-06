@@ -231,6 +231,7 @@ do
     check(f.Aura.Contacts==1 and not f.Record.Charging,
         "nearby opponents still use ordinary stab assistance")
     f=fixture();f.State.Config.KnifeAim=true;f.State.Config.AuraRangedThrows=true
+    f.State.Config.AuraInvisibleStabFirst=false
     f.State.Config.InvisibleKnife=true;f.State.Invis={Active=true,Busy=false}
     f.State.SetKillAuraRange(50);f.Target.Character=f.Character(20);f.Enable();f.Step()
     check(f.ThrowTarget==f.Target and f.Aura.Status:find("invisible",1,true),
@@ -239,6 +240,47 @@ do
     check(f.State.StopKillAura("Stopped") and not f.Record.Charging
         and f.Record.AuraThrow==nil and not f.ReleaseGuard(),
         "stopping invisible aura cancels its outstanding knife charge immediately")
+    f=fixture();f.State.Config.AuraRangedThrows=true
+    f.State.Config.AuraInvisibleStabFirst=true;f.State.Config.InvisibleKnife=true
+    f.State.Config.AuraExtendedReach=true;f.State.Invis={Active=true,Busy=false}
+    f.State.SetKillAuraRange(40);f.Target.Character=f.Character(20);f.Enable();f.Step()
+    check(f.Aura.Attempts==1 and f.Aura.Contacts==1
+        and f.State.Stats.StabRequests==1 and f.State.Stats.StabContactReports==1
+        and not f.Record.Charging,
+        "invisible extended-reach aura prefers one stab contact request to a ranged knife throw")
+    check(f.Aura.Status:find("Invisible stab request",1,true)
+        and f.Aura.Status:find("damage unconfirmed",1,true),
+        "invisible stab status never equates a sent contact with a server-confirmed kill")
+    f=fixture();f.State.Config.AuraRangedThrows=true
+    f.State.Config.AuraInvisibleStabFirst=true;f.State.Config.InvisibleKnife=true
+    f.State.Config.AuraExtendedReach=false;f.State.Config.KnifeAim=true
+    f.State.Invis={Active=true,Busy=false};f.State.SetKillAuraRange(40)
+    f.State.SetAuraExtendedReach(false)
+    f.Target.Character=f.Character(20);f.Enable();f.Step()
+    check(f.ThrowTarget==f.Target and f.Aura.Contacts==0,
+        "without Extended reach, invisible distant aura retains charged throw path")
+    f=fixture();f.State.Config.AuraRangedThrows=true
+    f.State.Config.AuraInvisibleStabFirst=true;f.State.Config.KnifeAim=true
+    f.State.Invis={Active=false,Busy=false};f.State.SetKillAuraRange(40)
+    f.Target.Character=f.Character(20);f.Enable();f.Step()
+    check(f.ThrowTarget==f.Target and f.Aura.Contacts==0,
+        "visible distant aura still uses normal ranged knife throws")
+    f=fixture();f.State.Config.AuraRangedThrows=true
+    f.State.Config.AuraInvisibleStabFirst=false
+    f.State.Config.KnifeTargetSideShot=true
+    f.State.Config.KnifeAim=true;f.State.Config.InvisibleKnife=true
+    f.State.Invis={Active=true,Busy=false};f.State.SetKillAuraRange(50)
+    f.Target.Character=f.Character(20);f.BlockAll=true;f.Enable();f.Step()
+    check(f.ThrowTarget==f.Target and f.Aura.Attempts==1 and f.Aura.Contacts==0,
+        "invisible experimental knife may acquire a blocked native-body ray for a separate swept throw check")
+    check(f.Aura.Status:find("unconfirmed",1,true),
+        "invisible experimental throw is still not a confirmed hit")
+    f=fixture();f.State.Config.AuraRangedThrows=true
+    f.State.Config.KnifeTargetSideShot=false;f.State.Config.KnifeAim=true
+    f.State.Invis={Active=true,Busy=false};f.State.SetKillAuraRange(50)
+    f.Target.Character=f.Character(20);f.BlockAll=true;f.Enable();f.Step()
+    check(f.Aura.Attempts==0 and f.ThrowTarget==nil,
+        "without the knife-origin experiment, blocked root-to-target geometry is not bypassed")
 end
 
 do

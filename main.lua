@@ -17755,6 +17755,7 @@ local State = {
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
+        SheriffPScreenOnly = true,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -23637,6 +23638,9 @@ local function targetSideScanMessage(scan)
     end
     if scan.Eligible==0 then return "No eligible gun target in this round" end
     if scan.WithTorso==0 then return "Eligible targets have no available torso" end
+    if scan.SheriffScreenOnly and scan.ScreenRejected==scan.WithTorso then
+        return "No murderer visibly on screen for Sheriff P-mode"
+    end
     if scan.OnScreenOnly and scan.ScreenRejected==scan.WithTorso then
         return "Eligible opponents are outside the trigger screen/FOV"
     end
@@ -23652,6 +23656,12 @@ local function targetSideTriggerEligible(torso, onScreenOnly)
     if not visible or point.Z<=0 then return false end
     local x,y,radius=State.TriggerbotScreenPolicy(camera)
     return State.TriggerbotInFOV(point,x,y,radius)
+end
+local function targetSideSheriffVisible(char,torso)
+    if not char or not torso then return false end
+    if State.IsAimPointOnScreen(torso.Position,char) then return true end
+    local head=char:FindFirstChild("Head")
+    return head~=nil and State.IsAimPointOnScreen(head.Position,char) or false
 end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
@@ -23701,11 +23711,13 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local snapshot=State.CreateGunPathSnapshot and State.CreateGunPathSnapshot()
     local sampledRootFrame=root.CFrame
     local sampledAt=os.clock()
+    local sheriffScreenOnly=State.Config.TargetSideShot
+        and State.Config.SheriffPScreenOnly==true and not onScreenOnly
     local alternateFrame,alternateTarget,alternateName,alternateSolution
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
-            ScreenRejected=0,CandidatesTried=0,
+            ScreenRejected=0,CandidatesTried=0,SheriffScreenOnly=sheriffScreenOnly,
             RequestedStuds=targetSideStudLimit(State.Config.TargetSideStuds)}
         local bestScore
         for _,other in ipairs(Players:GetPlayers()) do
@@ -23717,7 +23729,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                 local torso=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
                     or char:FindFirstChild("LowerTorso"))
                 if torso then scan.WithTorso+=1 end
-                local onScreen=targetSideTriggerEligible(torso,onScreenOnly)
+                local onScreen=(not sheriffScreenOnly or targetSideSheriffVisible(char,torso))
+                    and targetSideTriggerEligible(torso,onScreenOnly)
                 if torso and not onScreen then scan.ScreenRejected+=1 end
                 local candidates=torso and onScreen and targetSideGunFrames(
                     muzzleFrame,torso.Position,char,scan.RequestedStuds) or {}
@@ -23757,6 +23770,41 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local function selectAim()
         if alternateFrame then return alternateTarget,alternateName,alternateSolution end
+        -- Manual P-mode should never fall through to cursor-based aim.
+        -- Try an actual clear muzzle ray against each eligible opponent.
+        if State.Config.TargetSideShot and not onScreenOnly then
+            local nearest,nearestRange
+            for _,other in ipairs(Players:GetPlayers()) do
+                if other~=player and (not strict or other==preferred)
+                    and alive(other) and not State.IsPlayerExcluded(other)
+                    and State.IsCombatTarget("Gun",other) then
+                    local char=other.Character
+                    local torso=char and (char:FindFirstChild("UpperTorso")
+                        or char:FindFirstChild("Torso") or char:FindFirstChild("LowerTorso"))
+                    if not sheriffScreenOnly or targetSideSheriffVisible(char,torso) then
+                        State.GunPathSnapshot=snapshot
+                        local ok,solution=pcall(chooseTarget,"Gun",muzzleFrame.Position,
+                            record.Item,other,true,false)
+                        State.GunPathSnapshot=nil
+                        if ok and solution and solution.Player==other then
+                            local distance=(solution.Position-muzzleFrame.Position).Magnitude
+                            if not nearestRange or distance<nearestRange then
+                                nearest,nearestRange=solution,distance
+                            end
+                        end
+                    end
+                end
+            end
+            if nearest then
+                local scan=State.LastTargetSideScan
+                if scan then
+                    scan.FallbackMuzzle=true
+                    scan.Status="No alternate origin; selected real-muzzle shot. Server hit unconfirmed"
+                end
+                return CFrame.new(nearest.Position),nearest.Player.Name,nearest
+            end
+            return nil,nil,nil
+        end
         State.GunPathSnapshot=snapshot
         local ok,frame,name,found=pcall(aimPoint,record,preferred,strict,originFrame.Position,onScreenOnly)
         State.GunPathSnapshot=nil
@@ -23803,6 +23851,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             or scan and scan.Failure=="NoBodyIntersection" and "Shot skipped: predicted ray missed visible body"
             or State.Config.ConservativeGun and "Shot skipped: visible target did not pass cover and timing checks"
             or "Shot skipped: no clear finite target")
+    end
+    if sheriffScreenOnly and solution and not (
+        State.IsAimPointOnScreen(solution.BodyPoint,solution.Character)
+        or State.IsAimPointOnScreen(targetFrame.Position,solution.Character)) then
+        return skip("Sheriff P-mode skipped: predicted target no longer visibly on screen")
     end
     -- Automatic on-screen shots still require a clear body path, but need not
     -- satisfy every speculative timing hypothesis before sending a valid request.
@@ -24245,8 +24298,9 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
             local char=other.Character
             local torso=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
                 or char:FindFirstChild("LowerTorso"))
-            if torso and (strict or State.Config.KnifeAllDirections
-                or State.IsAimPointOnScreen(torso.Position)) then
+            -- This opt-in experiment searches any camera angle; each route
+            -- still has to pass ray, width, origin, and excluded-player checks.
+            if torso then
                 scan.Eligible+=1
                 local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
                     maxStuds,invis and invis.Active==true)
@@ -27844,6 +27898,9 @@ local installKillAura=function(C)
     State.Config.KillAura=false
     if State.Config.AuraEquipKnife==nil then State.Config.AuraEquipKnife=true end
     if State.Config.AuraRangedThrows==nil then State.Config.AuraRangedThrows=true end
+    -- Adaptive by default: ordinary stabs at close range, charged knife throws
+    -- at distance. Forced invisible reach reports are an optional experiment.
+    if State.Config.AuraInvisibleStabFirst==nil then State.Config.AuraInvisibleStabFirst=false end
     local function range(value)
         local n=tonumber(value)
         return n and n==n and n>=1 and n<=1000 and n or nil
@@ -28279,6 +28336,16 @@ local installKillAura=function(C)
                         local distance=(targetRoot.Position-root.Position).Magnitude
                         if distance==distance and distance<=radius and better(p,distance,best,bestDistance) then
                             local part=State.GetAuraContactPart(p,root.Position)
+                            if not part and State.Config.AuraRangedThrows
+                                and State.Config.KnifeTargetSideShot then
+                                -- The native handle may be parked far from the
+                                -- locally visible body during invisibility.
+                                -- Selection may defer to the swept trajectory
+                                -- checks in the experimental knife throw.
+                                part=targetChar:FindFirstChild("UpperTorso")
+                                    or targetChar:FindFirstChild("Torso")
+                                    or targetChar:FindFirstChild("LowerTorso")
+                            end
                             if part then best,bestChar,bestPart,bestDistance=p,targetChar,part,distance end
                         end
                     end
@@ -28294,7 +28361,17 @@ local installKillAura=function(C)
             end
             aura.NextScanAt=nil
             if best.Character~=bestChar or State.IsPlayerExcluded(best) or not C.IsAlive(best) then return end
-            local ranged=bestDistance>6.5 and State.Config.AuraRangedThrows
+            -- Invisible-seat attacks are only local attempts until the server
+            -- acknowledges damage. Let the user test the native stab path
+            -- before throwing, but require explicit extended reach beyond
+            -- native melee distance and retain every path/contact guard.
+            local invisible=State.Invis and State.Invis.Active==true
+            local directPath=C.ClearPath(root.Position,bestPart.Position,bestChar)
+            local invisibleStab=invisible and directPath and State.Config.InvisibleKnife
+                and State.Config.AuraInvisibleStabFirst
+                and (bestDistance<=6.5 or State.Config.AuraExtendedReach)
+            local ranged=State.Config.AuraRangedThrows
+                and ((bestDistance>6.5 or not directPath) and not invisibleStab)
             local accepted,why,contact
             if ranged then
                 if not State.Config.KnifeAim then
@@ -28317,6 +28394,9 @@ local installKillAura=function(C)
                 aura.Status=("Aimed knife throw charging at %s (%.1f studs); server hit unconfirmed")
                     :format(best.Name,bestDistance)
                     ..(State.Invis and State.Invis.Active and " | invisible: server validation unknown" or "")
+            elseif invisibleStab and accepted then
+                aura.Status=("Invisible stab request toward %s (%.1f studs); server damage unconfirmed")
+                    :format(best.Name,bestDistance)
             end
 
         end)
@@ -32354,6 +32434,8 @@ local createMobileUI = function(C)
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
         "P: manual clicks anywhere acquire the nearest eligible murderer regardless of cursor position. Clear local target-side geometry is required. The slider controls max origin offset; server hits are unverified.")
+    option(combat, "Sheriff P: visibly on screen only", "SheriffPScreenOnly",
+        "ON: manual P-mode selects murderers visibly exposed in the camera frame, even when clicking elsewhere. OFF: restores any-angle targeting. Automatic trigger settings remain separate.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
         Desc="3-1000 studs. Default 10. The actual offset may be shorter if geometry blocks your choice; server acceptance is not guaranteed.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.TargetSideStuds},
@@ -32437,8 +32519,8 @@ local createMobileUI = function(C)
     option(knife,"Knife triggerbot","KnifeTriggerbot","Fast assisted stabs at clear on-screen opponents within 6.5 studs. Cursor contact is not required.")
     mobile.KnifeTriggerbotStatus=knife:Paragraph({Title="Triggerbot status",Desc="Off"})
     option(knife, "Knife throw prediction", "KnifeAim", "Leads throws to where players will be.")
-    option(knife, "Knife magic throw (experimental)", "KnifeTargetSideShot",
-        "Separate from Sheriff P-mode. Attempts a clear source near the opponent. Swept wall checks stop blocked throws instead of sending them at cover. Server acceptance is unverified.")
+    option(knife, "Knife magic throw (any angle, experimental)", "KnifeTargetSideShot",
+        "Separate from Sheriff P-mode. Searches targets regardless of screen angle, but requires a locally clear swept knife path. A blocked throw is cancelled. Server acceptance is unverified.")
     mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
         Desc="3 to 1000 studs; default 10. The actual offset may be shorter to avoid walls. A blocked shot is cancelled.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.KnifeTargetSideStuds},
@@ -32530,6 +32612,8 @@ local createMobileUI = function(C)
     if State.SetKillAura then
         local auraOptions=automation
         option(auraOptions,"Equip knife for aura","AuraEquipKnife","Equips your knife while aura runs.")
+        option(auraOptions,"Try extended stabs while invisible","AuraInvisibleStabFirst",
+            "OFF by default: use close stabs and ranged throws. ON: try an invisible stab first when the native body path is clear; distant attempts require Extended reach. Sent contacts do not prove server damage.")
         option(auraOptions,"Throw knife at ranged targets","AuraRangedThrows",
             "Beyond 6.5 studs, use a charged aimed knife throw instead of a distant stab-contact request. Requires Knife throw prediction and clear geometry. Server hits are unverified.")
         mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range",Desc="Active radius in studs. Distant contact attempts can be rejected by the server.",Step=1,

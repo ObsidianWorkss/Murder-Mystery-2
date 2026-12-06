@@ -47,9 +47,11 @@ State.IsCombatTarget=function() return true end
 State.IsPlayerExcluded=function() return false end
 State.ExcludedPlayerInShotPath=function() return false end
 local cameraLosArgs={}
+local cameraLosBlocked=false
 State.IsAimPointOnScreen=function(_,char)
     table.insert(cameraLosArgs,char or false)
-    return screenVisible and screenPoint.X>=0 and screenPoint.X<640 and screenPoint.Y>=0 and screenPoint.Y<480
+    return screenVisible and (not char or not cameraLosBlocked)
+        and screenPoint.X>=0 and screenPoint.X<640 and screenPoint.Y>=0 and screenPoint.Y<480
 end
 State.TriggerbotScreenPolicy=function() return 320,240,100 end
 State.TriggerbotInFOV=function(point,cx,cy,radius)
@@ -168,4 +170,41 @@ record.LastGun=-math.huge
 ok=sendGun(record,nil,false,false)
 check(ok and #shots==8 and State.LastRequest.Target==other.Name,
     "manual P-mode chooses nearer valid murderer even if cursor favors an offscreen farther target")
+workspace.Raycast=function() return {Instance="solid wall"} end
+local cameraChecks=#cameraLosArgs
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==9 and shots[9].Origin.Position.Magnitude<.001,
+    "manual P-mode uses real muzzle if alternate origins are blocked but a normal ray is valid")
+check(State.LastRequest.Target==other.Name and State.LastTargetSideScan.OpenOrigin==0,
+    "off-angle real-muzzle fallback chooses nearest eligible opponent rather than cursor position")
+check(State.LastTargetSideScan.FallbackMuzzle and State.LastTargetSideScan.Status:find("real-muzzle",1,true),
+    "experimental feedback distinguishes original-muzzle fallback from an alternate-source shot")
+check(#cameraLosArgs==cameraChecks,
+    "manual P-mode never consults camera line of sight for its selected opponent")
+workspace.Raycast=function() return nil end
+screenVisible=true
+State.Config.SheriffPScreenOnly=true
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==10 and State.LastRequest.Target==other.Name,
+    "Sheriff screen-only P-mode still chooses the nearer visible murderer without cursor proximity")
+screenVisible=false
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok==false and #shots==10 and State.LastTargetSideScan.ScreenRejected>=1,
+    "Sheriff screen-only P-mode refuses opponents outside the camera frame")
+screenVisible=true
+cameraLosBlocked=true
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok==false and #shots==10 and State.LastTargetSideScan.Status:find("visibly on screen",1,true),
+    "Sheriff screen-only P-mode refuses a camera-obscured player even if their ESP marker is on screen")
+cameraLosBlocked=false
+State.Config.SheriffPScreenOnly=false
+screenVisible=false
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==11 and State.LastRequest.Target==other.Name,
+    "disabling Sheriff screen-only restriction restores any-angle P-mode manually")
 print(passed.." target-side gun sending assertions passed")
