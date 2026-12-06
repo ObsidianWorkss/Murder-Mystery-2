@@ -683,7 +683,8 @@ do
     end
     local function defaults()
         return {Aim=true,Fly=false,WalkSpeed=24,Ping=0.04,MenuTheme="Midnight",Keybinds=false,ExcludedPlayers={},AnimationPack="Mage",
-            KillAllMode="Burst",TargetPriority="Nearest",PerformancePreset="Balanced",MapVoteRepeat=false,AutoKnifeDodge=true,KnifeDodgeMode="Side teleport"}
+            KillAllMode="Burst",TargetPriority="Nearest",PerformancePreset="Balanced",MapVoteRepeat=false,AutoKnifeDodge=true,KnifeDodgeMode="Side teleport",
+            SheriffShotDodge=false,SheriffDodgeRange=100,FakeLagWalk=false,FakeLagWalkSpeed=1,TargetSideShot=false,KnifeTargetSideShot=false}
     end
     local function start(overrides)
         local State={Config=defaults()}
@@ -703,6 +704,9 @@ do
     first.Config.KillAllMode,first.Config.TargetPriority,first.Config.PerformancePreset="Aimed throws","Sheriff first","Low effects"
     first.Config.MapVoteRepeat=true
     first.Config.AutoKnifeDodge=false
+    first.Config.SheriffShotDodge,first.Config.SheriffDodgeRange=true,160
+    first.Config.FakeLagWalk,first.Config.FakeLagWalkSpeed=true,1.5
+    first.Config.TargetSideShot,first.Config.KnifeTargetSideShot=true,true
     first.Config.KnifeDodgeMode="Jump / sidestep"
     first.Config.ExcludedPlayers["123"]={UserId=123,Name="friend",DisplayName="friend"}
     first.SaveSettings()
@@ -715,12 +719,17 @@ do
     check(second.Config.ExcludedPlayers["123"] and second.Config.ExcludedPlayers["123"].Name=="friend","protected players load")
     check(second.Config.Ping==0.04,"ping is measured each session, never loaded")
     check(second.Config.MapVoteRepeat==false,"map vote respawns never resume from saved settings")
-    check(second.Config.AutoKnifeDodge,"auto dodge starts enabled instead of persisting a session off setting")
+    check(second.Config.AutoKnifeDodge==false,"saved auto knife-dodge OFF preference survives a rejoin")
+    check(second.Config.SheriffShotDodge and second.Config.SheriffDodgeRange==160
+        and second.Config.FakeLagWalk and second.Config.FakeLagWalkSpeed==1.5,
+        "Sheriff dodge and fake-lag walking feature settings survive rejoin")
+    check(second.Config.TargetSideShot and second.Config.KnifeTargetSideShot,
+        "both experimental targeting toggles retain their saved enabled states")
     check(second.Config.KnifeDodgeMode=="Jump / sidestep","selected dodge mode persists separately from session on/off")
     files[path]=Http:JSONEncode({Version=1,Config={MapVoteRepeat=true,AutoRevealGun=true,AutoKnifeDodge=false}})
     local session=start()
     check(not session.Config.MapVoteRepeat and session.Config.AutoRevealGun==nil,"older files cannot arm map vote respawns or restore auto-reveal")
-    check(session.Config.AutoKnifeDodge,"old saved false cannot disable the new default-on dodge session")
+    check(session.Config.AutoKnifeDodge==false,"legacy saved auto knife-dodge OFF is respected")
     check(session.Config.KnifeDodgeMode=="Side teleport","older settings without a dodge mode use the new side teleport default")
     check(second.Config.KillAllMode=="Aimed throws" and second.Config.TargetPriority=="Sheriff first" and second.Config.PerformancePreset=="Low effects",
         "mode, priority and performance preset survive saved-settings reload")

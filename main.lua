@@ -17714,7 +17714,15 @@ do
     end
 end
 local previousMode = {AimMode = env.MM2Assist and env.MM2Assist.AimMode,
-    GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true}
+    GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true,
+    SheriffDodgeEnabled = env.MM2Assist and env.MM2Assist.SheriffShotDodge
+        and env.MM2Assist.SheriffShotDodge.Enabled,
+    SheriffDodgeRange = env.MM2Assist and env.MM2Assist.SheriffShotDodge
+        and env.MM2Assist.SheriffShotDodge.MaxRange,
+    FakeLagWalkEnabled = env.MM2Assist and env.MM2Assist.FakeLagWalk
+        and env.MM2Assist.FakeLagWalk.Enabled,
+    FakeLagWalkSpeed = env.MM2Assist and env.MM2Assist.FakeLagWalk
+        and env.MM2Assist.FakeLagWalk.SpeedMultiplier}
 local previousStats = env.MM2Assist and env.MM2Assist.Stats
 local previousStyle = env.MM2Assist and env.MM2Assist.StyleMoves
 local previousShotLog = env.MM2Assist and env.MM2Assist.ShotLog
@@ -17753,7 +17761,9 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
+        FakeLagWalk = false, FakeLagWalkSpeed = 1,
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
+        SheriffShotDodge = false, SheriffDodgeRange = 100,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
@@ -17831,7 +17841,7 @@ local installSettings=function(C)
     local folder,path="MM2Universal","MM2Universal/settings.json"
     local canRead=type(C.ReadFile)=="function" and type(C.IsFile)=="function"
     local canWrite=type(C.WriteFile)=="function" and type(C.MakeFolder)=="function" and type(C.IsFolder)=="function"
-    local unsaved={Ping=true,MapVoteRepeat=true,AutoKnifeDodge=true,StreamerMode=true} -- measured/session-only actions
+    local unsaved={Ping=true,MapVoteRepeat=true,StreamerMode=true} -- measured/session-only actions
     local function copy(value)
         if type(value)~="table" then return value end
         local out={}
@@ -17928,6 +17938,24 @@ if previousConfig then
         if State.Config[key] ~= nil then State.Config[key] = value end
     end
 end
+-- Older builds used unsaved runtime-only controls. Preserve their actual
+-- state on a same-server upgrade without overriding newer saved preferences.
+if previousConfig and previousConfig.SheriffShotDodge==nil
+    and previousMode.SheriffDodgeEnabled~=nil then
+    State.Config.SheriffShotDodge=previousMode.SheriffDodgeEnabled==true
+end
+if previousConfig and previousConfig.SheriffDodgeRange==nil
+    and type(previousMode.SheriffDodgeRange)=="number" then
+    State.Config.SheriffDodgeRange=previousMode.SheriffDodgeRange
+end
+if previousConfig and previousConfig.FakeLagWalk==nil
+    and previousMode.FakeLagWalkEnabled~=nil then
+    State.Config.FakeLagWalk=previousMode.FakeLagWalkEnabled==true
+end
+if previousConfig and previousConfig.FakeLagWalkSpeed==nil
+    and type(previousMode.FakeLagWalkSpeed)=="number" then
+    State.Config.FakeLagWalkSpeed=previousMode.FakeLagWalkSpeed
+end
 -- Previous Destroy() deliberately stops its triggerbot, mutating previousConfig.
 if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end
 if previousMode.AimMode == "CameraAndCursorLock" then State.Config.Aim = true end
@@ -17942,8 +17970,9 @@ end
 if previousConfig and previousConfig.MagicBullet == nil then State.Config.Aim = true end
 State.Config.Invisibility = false
 State.Config.ExperimentalInvisibility = false
-State.Config.TargetSideShot = false -- Always require explicit opt-in after a reload.
-State.Config.KnifeTargetSideShot = false -- Knife-origin experiments are independently opt-in.
+-- Restore experimental targeting preferences; safety checks still apply.
+State.Config.TargetSideShot = State.Config.TargetSideShot==true
+State.Config.KnifeTargetSideShot = State.Config.KnifeTargetSideShot==true
 if type(State.Config.TargetSideStuds)~="number" or State.Config.TargetSideStuds~=State.Config.TargetSideStuds
     or math.abs(State.Config.TargetSideStuds)==math.huge then State.Config.TargetSideStuds=10 end
 State.Config.TargetSideStuds=math.clamp(math.floor(State.Config.TargetSideStuds+.5),3,1000)
@@ -17951,7 +17980,15 @@ if type(State.Config.KnifeTargetSideStuds)~="number" or State.Config.KnifeTarget
     or math.abs(State.Config.KnifeTargetSideStuds)==math.huge then State.Config.KnifeTargetSideStuds=10 end
 State.Config.KnifeTargetSideStuds=math.clamp(math.floor(State.Config.KnifeTargetSideStuds+.5),3,1000)
 State.Config.MapVoteRepeat = false
-State.Config.AutoKnifeDodge = true -- Starts on each load; off/emergency stop still work for this session.
+State.Config.AutoKnifeDodge = State.Config.AutoKnifeDodge~=false
+State.Config.SheriffShotDodge = State.Config.SheriffShotDodge==true
+if type(State.Config.SheriffDodgeRange)~="number" or State.Config.SheriffDodgeRange~=State.Config.SheriffDodgeRange
+    or math.abs(State.Config.SheriffDodgeRange)==math.huge then State.Config.SheriffDodgeRange=100 end
+State.Config.SheriffDodgeRange=math.clamp(math.floor(State.Config.SheriffDodgeRange+.5),12,250)
+State.Config.FakeLagWalk = State.Config.FakeLagWalk==true
+if type(State.Config.FakeLagWalkSpeed)~="number" or State.Config.FakeLagWalkSpeed~=State.Config.FakeLagWalkSpeed
+    or math.abs(State.Config.FakeLagWalkSpeed)==math.huge then State.Config.FakeLagWalkSpeed=1 end
+State.Config.FakeLagWalkSpeed=math.clamp(State.Config.FakeLagWalkSpeed,.5,2)
 State.Config.StreamerMode = false -- A local companion must authenticate on each script instance.
 if State.Config.MageAnimations then State.Config.PoseEnabled = false end
 -- Replace the earlier guessed default rather than persisting it across reloads.
@@ -17985,7 +18022,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.91"
+State.Version = "1.0.0-rc.92"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -26528,8 +26565,12 @@ function State.Destroy()
     end
     if State.StopKillAura then State.StopKillAura("Unloaded") end
     if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
-    if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
-    if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
+    if State.FakeLagWalk and State.FakeLagWalk.Stop then
+        State.FakeLagWalk.Stop(true) -- Unloading must not erase the saved feature preference.
+    end
+    if State.SheriffShotDodge and State.SheriffShotDodge.Stop then
+        State.SheriffShotDodge.Stop(true) -- Unload is not a change to the user's saved toggle.
+    end
     if State.SetInvisibility and not State.SetInvisibility(false) then
         warn("Unload stopped: character restoration is incomplete; retry Restore character")
         return false
@@ -31319,18 +31360,23 @@ do
 -- Juke controller; does not fabricate gunshot events or alter player physics.
 local installSheriffShotDodge=function(C)
     local State,player,Players=C.State,C.Player,C.Players
-    local dodge={Enabled=false,Status="Off",Checks=0,Attempts=0,LastAt=-math.huge,
-        Cooldown=2.2,MaxRange=48}
+    local savedRange=tonumber(State.Config.SheriffDodgeRange)
+    if not savedRange or savedRange~=savedRange or math.abs(savedRange)==math.huge then savedRange=100 end
+    State.Config.SheriffDodgeRange=math.clamp(savedRange,12,250)
+    local dodge={Enabled=State.Config.SheriffShotDodge==true,
+        Status=State.Config.SheriffShotDodge and "Armed: waiting for a Sheriff aiming at you" or "Off",
+        Checks=0,Attempts=0,LastAt=-math.huge,Cooldown=2.2,MaxRange=State.Config.SheriffDodgeRange}
     State.SheriffShotDodge=dodge
     local focused=true
     local elapsed=0
     function dodge.IsThreat(distance,alignment,gunEquipped,clear)
         return gunEquipped==true and clear==true and distance>=3
-            and distance<=dodge.MaxRange and alignment>=0.60
+            and distance<=dodge.MaxRange and alignment>=0.78
     end
-    function dodge.SetEnabled(enabled)
+    function dodge.SetEnabled(enabled,skipSave)
         if not State.Running then return false,"Hub is unloaded" end
         dodge.Enabled=enabled==true
+        if not skipSave then State.Config.SheriffShotDodge=dodge.Enabled end
         if not dodge.Enabled then
             local style=State.StyleMoves
             if style and style.Active and style.Active.SheriffDodge and State.StopStyleMove then
@@ -31340,11 +31386,22 @@ local installSheriffShotDodge=function(C)
         else
             dodge.Status="Armed: waiting for a Sheriff aiming at you"
         end
+        if not skipSave and State.SaveSettings then State.SaveSettings() end
         return true
     end
-    function dodge.Stop()
+    function dodge.SetRange(value)
+        local n=tonumber(value)
+        if not n or n~=n or math.abs(n)==math.huge or n<12 or n>250 then
+            return false,"Sheriff dodge range must be 12 to 250 studs"
+        end
+        dodge.MaxRange=math.floor(n+.5)
+        State.Config.SheriffDodgeRange=dodge.MaxRange
+        if State.SaveSettings then State.SaveSettings() end
+        return true
+    end
+    function dodge.Stop(skipSave)
         if not dodge.Enabled then return true end
-        return dodge.SetEnabled(false)
+        return dodge.SetEnabled(false,skipSave)
     end
     function dodge.Step()
         if not dodge.Enabled or not State.Running then return end
@@ -31385,12 +31442,16 @@ local installSheriffShotDodge=function(C)
                 if gun and gun:IsA("Tool") and theirHum and theirHum.Health>0 and root then
                     local separation=ownRoot.Position-root.Position
                     local horizontal=Vector3.new(separation.X,0,separation.Z)
-                    local facing=root.CFrame.LookVector
+                    -- The actual gun muzzle can point away from the
+                    -- character's root during first person or shift lock.
+                    local muzzle=root:FindFirstChild("GunRaycastAttachment")
+                    local facing=(muzzle and muzzle:IsA("Attachment")
+                        and muzzle.WorldCFrame.LookVector) or root.CFrame.LookVector
                     local flatFacing=Vector3.new(facing.X,0,facing.Z)
                     local distance=horizontal.Magnitude
                     if distance>=3 and distance<=dodge.MaxRange and flatFacing.Magnitude>0.1 then
                         local alignment=flatFacing.Unit:Dot(horizontal.Unit)
-                        if alignment>=0.60 and distance<bestDist
+                        if alignment>=0.78 and distance<bestDist
                             and C.ClearShotLine(char,root,ownChar,ownRoot)
                             and dodge.IsThreat(distance,alignment,true,true) then
                             bestRoot,bestDist=root,distance
@@ -31461,7 +31522,8 @@ end
 do
 -- Fake lag walk: play the character's actual walk cycle while standing still.
 -- Only animation playback changes; no root anchoring, CFrame writes or network throttling.
-local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil,SpeedMultiplier=1,NormalSpeed=1.175}
+local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil,
+    SpeedMultiplier=State.Config.FakeLagWalkSpeed or 1,NormalSpeed=1.175}
 State.FakeLagWalk=fakeWalk
 local loadedAnimation,deathConnection
 local function cleanupWalk()
@@ -31473,13 +31535,23 @@ local function cleanupWalk()
     if loadedAnimation then loadedAnimation:Destroy(); loadedAnimation=nil end
     fakeWalk.AnimationId=nil
 end
-function fakeWalk.SetEnabled(enabled)
+function fakeWalk.SetEnabled(enabled,skipSave)
     enabled=enabled==true
-    if enabled==fakeWalk.Enabled then return true end
+    if enabled==fakeWalk.Enabled then
+        if not skipSave and State.Config.FakeLagWalk~=enabled then
+            State.Config.FakeLagWalk=enabled
+            if State.SaveSettings then State.SaveSettings() end
+        end
+        return true
+    end
     if not enabled then
         fakeWalk.Enabled=false
         cleanupWalk()
         fakeWalk.Status="Off"
+        if not skipSave then
+            State.Config.FakeLagWalk=false
+            if State.SaveSettings then State.SaveSettings() end
+        end
         return true
     end
     if not State.Running then return false,"Hub is unloaded" end
@@ -31547,21 +31619,37 @@ function fakeWalk.SetEnabled(enabled)
     fakeWalk.NormalSpeed=naturalSpeed
     fakeWalk.Enabled=true
     fakeWalk.Status="Walking in place"
-    deathConnection=hum.Died:Connect(function() fakeWalk.SetEnabled(false) end)
+    deathConnection=hum.Died:Connect(function() fakeWalk.SetEnabled(false,true) end)
+    if not skipSave then
+        State.Config.FakeLagWalk=true
+        if State.SaveSettings then State.SaveSettings() end
+    end
     return true
 end
-function fakeWalk.Stop()
-    return fakeWalk.SetEnabled(false)
+function fakeWalk.Stop(skipSave)
+    return fakeWalk.SetEnabled(false,skipSave)
 end
 function fakeWalk.SetSpeedMultiplier(multiplier)
     if type(multiplier)~="number" or multiplier~=multiplier then return false,"Invalid speed" end
     fakeWalk.SpeedMultiplier=math.clamp(multiplier,0.5,2)
+    State.Config.FakeLagWalkSpeed=fakeWalk.SpeedMultiplier
+    if State.SaveSettings then State.SaveSettings() end
     if fakeWalk.Track and fakeWalk.Track.IsPlaying then
         fakeWalk.Track:AdjustSpeed(fakeWalk.NormalSpeed*fakeWalk.SpeedMultiplier)
     end
     return true
 end
-connect(player.CharacterRemoving,function() fakeWalk.Stop() end)
+connect(player.CharacterRemoving,function() fakeWalk.Stop(true) end)
+local function restoreFakeWalk()
+    if State.Running and State.Config.FakeLagWalk and not fakeWalk.Enabled then
+        local ok,message=fakeWalk.SetEnabled(true,true)
+        if not ok then fakeWalk.Status="Waiting to restore saved walk: "..tostring(message) end
+    end
+end
+if State.Config.FakeLagWalk then task.defer(restoreFakeWalk) end
+connect(player.CharacterAdded,function()
+    task.delay(1,restoreFakeWalk)
+end)
 end
 
 do
@@ -31904,6 +31992,7 @@ local installKeybinds=function(C)
                     or action.Id=="FakeLagWalk" or action.Id=="SheriffShotDodge"
                 local tone=(not ok or refused) and "warn" or (notifiedAction and (on and "on" or "off"))
                     or (message and "info") or (on and "on" or "off")
+                if ok and not refused and State.SaveSettings then State.SaveSettings() end
                 if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end
                 if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone,notifiedAction) end
                 return text
@@ -32370,6 +32459,7 @@ local createMobileUI = function(C)
         elseif key == "MapVoteRepeat" then accepted,reason=State.SetMapVoteRepeat(enabled)
         elseif key == "Triggerbot" then accepted,reason=State.SetTriggerbot(enabled)
         elseif key == "KnifeTriggerbot" then accepted,reason=State.SetKnifeTriggerbot(enabled)
+        elseif key == "SheriffShotDodge" then accepted,reason=State.SheriffShotDodge.SetEnabled(enabled)
         elseif key == "KillAura" then accepted,reason=State.SetKillAura(enabled)
         elseif key == "UnlimitedCombatRange" and State.CancelKillAuraContacts then
             State.CancelKillAuraContacts("Combat target range updated")
@@ -32390,7 +32480,12 @@ local createMobileUI = function(C)
         C.UpdateVisuals()
         refresh()
         if mobile.UpdatePhoneControls then mobile.UpdatePhoneControls() end
-        return State.Config[key], accepted == false and reason or nil
+        local saveFailure
+        if accepted~=false and State.SaveSettings then
+            local saved,saveReason=State.SaveSettings()
+            if not saved then saveFailure=saveReason end
+        end
+        return State.Config[key], accepted == false and reason or saveFailure
     end
     mobile.SetOption = setOption
     local function option(tab, title, key, desc)
@@ -32703,15 +32798,34 @@ local createMobileUI = function(C)
     option(hud,"Gun aim marker","AimMarker","Marks where your shot will land.")
     option(displayOptions,"Stable body colors","StableBodyESP","Box fill for hard-to-see bodies.")
     option(dodgeTab, "Dodge incoming knives", "AutoKnifeDodge", "Moves aside from incoming thrown knives.")
-    mobile.SheriffShotDodgeToggle=sheriffDefense:Toggle({Title="Sheriff shot dodge (F1)",
-        Desc="Murderer only: anticipate a nearby equipped Sheriff's aim and run a safe juke. Cannot predict actual shots.",
-        Value=State.SheriffShotDodge.Enabled,Callback=function(enabled)
-            if syncing or not State.Running then return end
+    dodgeTab:Button({Title="Fake death (F3)",
+        Desc="Toggle the existing R15 ragdoll from the combined launcher. Temporary pose; never restored as active on rejoin.",
+        Callback=function()
             suppressInput()
-            local ok,message=State.SheriffShotDodge.SetEnabled(enabled)
-            refresh()
-            mobile.Toast(ok and "Sheriff shot dodge "..(State.SheriffShotDodge.Enabled and "ON" or "OFF")
-                or tostring(message),ok and (State.SheriffShotDodge.Enabled and "on" or "off") or "warn",true)
+            local controller=env.FakeDeadF3
+            if not controller or type(controller.Toggle)~="function" then
+                if mobile.Toast then mobile.Toast("Fake death needs the combined.lua launcher","warn") end
+                return
+            end
+            local ok,err=pcall(controller.Toggle)
+            if mobile.Toast then
+                mobile.Toast(not ok and tostring(err)
+                    or (controller.IsActive and controller.IsActive() and "Fake death ON" or "Fake death OFF"),
+                    ok and "info" or "warn",true)
+            end
+        end})
+    mobile.FakeDeathStatus=dodgeTab:Paragraph({Title="Fake death status",
+        Desc="Available with the combined.lua launcher. F3 also toggles the pose."})
+    mobile.SheriffShotDodgeToggle=option(sheriffDefense,"Sheriff shot dodge (F1)","SheriffShotDodge",
+        "Murderer only: anticipates a nearby equipped Sheriff's aimed muzzle and uses the safe juke controller. Automatically saves your choice.")
+    mobile.Sliders.SheriffDodgeRange=sheriffDefense:Slider({
+        Title="Sheriff dodge reaction range",
+        Desc="12-250 studs. A larger radius checks distant Sheriff/Hero muzzle aim; juke requires clear sight and a movable character.",
+        Step=1,Value={Min=12,Max=250,Default=State.Config.SheriffDodgeRange},
+        Callback=function(value)
+            if syncing or not State.Running then return end
+            local ok,message=State.SheriffShotDodge.SetRange(value)
+            if not ok and mobile.Toast then mobile.Toast(message,"warn") end
         end})
     mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Sheriff dodge status",
         Desc=State.SheriffShotDodge.Status})
@@ -32915,6 +33029,15 @@ local createMobileUI = function(C)
     mobile.StreamerStatus=hud:Paragraph({Title="Streamer status",Desc="Off · Windows companion required. Use F4 to toggle, even with the menu open."})
     if State.Settings then
         mobile.SettingsStatus=settings:Paragraph({Title="Saved settings",Desc=State.Settings.Status})
+        settings:Button({Title="Save all settings now",
+            Desc="Immediately save toggles, numeric settings, keybinds and Sheriff dodge preferences.",
+            Callback=function()
+                suppressInput()
+                local ok,message=State.SaveSettings()
+                if mobile.Toast then mobile.Toast(ok and "All settings saved" or tostring(message),
+                    ok and "info" or "warn",true) end
+                if mobile.Refresh then mobile.Refresh() end
+            end})
         settings:Button({Title="Reset settings",Desc="Defaults for every setting. Protected players stay.",Callback=function()
             suppressInput()
             local ok,message=State.ResetSettings()
@@ -34070,6 +34193,13 @@ local createMobileUI = function(C)
             updateDescription(mobile.SheriffShotDodgeStatus,"SheriffShotDodge",
                 d.Status.."\nAnticipatory jukes: "..d.Attempts)
         end
+        if mobile.FakeDeathStatus then
+            local fake=env.FakeDeadF3
+            local status=fake and type(fake.IsActive)=="function"
+                and (fake.IsActive() and "Active, press F3 or select Fake death again" or "Ready, press F3 or select Fake death")
+                or "Combined launcher is required for fake death"
+            updateDescription(mobile.FakeDeathStatus,"FakeDeath",status)
+        end
         if mobile.StreamerStatus and State.Streamer then updateDescription(mobile.StreamerStatus,"Streamer",State.Streamer.Status) end
         if State.Movement and mobile.MovementStatus then updateDescription(mobile.MovementStatus,"Movement",State.Movement.Status) end
         if State.AntiFling and mobile.AntiFlingStatus then updateDescription(mobile.AntiFlingStatus,"AntiFling",State.AntiFling.Status) end
@@ -34530,5 +34660,8 @@ installStreamerMode({State=State,Send=send,Enter=function() State.Streamer.Surfa
 end
 
 State.Startup.Phase="Ready"
+-- Persist migrated runtime-only feature preferences immediately on a
+-- successful reload; the heartbeat keeps subsequent slider changes in sync.
+if State.SaveSettings then State.SaveSettings() end
 print("MM2 Universal " .. State.Version .. " ready. Right Shift opens the menu; if it is hidden, call getgenv().MM2Assist.ShowMenu().")
 return State

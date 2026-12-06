@@ -36,6 +36,14 @@ local hum = { Health = 100, Sit = false, PlatformStand = false }
 local sheriffHum = { Health = 100 }
 local ownRoot = { Position = vec(20, 0, 0) }
 local sheriffRoot = { Position = vec(0, 0, 0), CFrame = { LookVector = vec(1, 0, 0) } }
+local useMuzzle = false
+local muzzle = {
+    WorldCFrame = {LookVector=vec(1,0,0)},
+    IsA=function(_,kind) return kind=="Attachment" end,
+}
+function sheriffRoot:FindFirstChild(name)
+    return useMuzzle and name=="GunRaycastAttachment" and muzzle or nil
+end
 local armed = true
 local ownChar = {}
 function ownChar:FindFirstChildOfClass(class)
@@ -67,7 +75,10 @@ local ownRole, enemyRole, gameMode = "Innocent", "Sheriff", "Classic"
 local inRound, blocked, protected, menu, otherMove = true, false, false, false, false
 local now = 10
 local calls = 0
-local State = { Running = true, StyleMoves = {}, GameContext = {} }
+local saves=0
+local State = { Running = true, StyleMoves = {}, GameContext = {},
+    Config={SheriffShotDodge=false,SheriffDodgeRange=48}}
+State.SaveSettings=function() saves+=1;return true end
 State.GameContext.InRound = function()
 	return inRound
 end
@@ -127,6 +138,9 @@ check(not dodge.Enabled and dodge.Status == "Off", "starts off")
 tick()
 check(calls == 0, "disabled control does not intervene")
 check(dodge.SetEnabled(true) and dodge.Enabled, "can be armed separately from Auto Juke")
+check(State.Config.SheriffShotDodge==true and saves==1,
+    "F1 and menu controller changes immediately persist the enabled toggle")
+check(dodge.MaxRange==48,"saved Sheriff dodge reaction radius is restored at startup")
 tick()
 check(calls == 0, "does not act when local player is not Murderer")
 ownRole = "Murderer"
@@ -186,10 +200,34 @@ check(calls == 1, "cooldown prevents repeated emergency jukes")
 now += 2.3
 tick()
 check(calls == 2, "can repeat after cooldown if Sheriff still aims")
+check(dodge.SetRange(120) and dodge.MaxRange==120
+    and State.Config.SheriffDodgeRange==120 and saves>=2,
+    "user-tuned Sheriff dodge reaction radius is saved immediately")
+check(not dodge.SetRange(251) and dodge.MaxRange==120,
+    "invalid distant reaction ranges are refused rather than creating an unbounded scan")
+State.StyleMoves.Active = nil
+sheriffRoot.CFrame.LookVector=vec(-1,0,0)
+useMuzzle=true
+muzzle.WorldCFrame.LookVector=vec(1,0,0)
+ownRoot.Position=vec(70,0,0)
+now+=2.3
+tick()
+check(calls==3 and dodge.Attempts==3,
+    "aimed gun attachment triggers a dodge when Sheriff root faces away in first person")
+State.StyleMoves.Active=nil
+useMuzzle=false
+sheriffRoot.CFrame.LookVector=vec(1,0,0)
+ownRoot.Position=vec(20,0,0)
+check(dodge.Stop(true) and not dodge.Enabled and State.Config.SheriffShotDodge==true,
+    "reload cleanup disarms the old controller without clearing saved Sheriff dodge")
+check(dodge.SetEnabled(true) and State.Config.SheriffShotDodge,
+    "new instance can restore the persisted enabled state")
 check(
 	dodge.Stop() and not dodge.Enabled and not State.StyleMoves.Active and dodge.Status == "Off",
 	"OFF stops only a dodge this controller owns"
 )
+check(State.Config.SheriffShotDodge==false,
+    "intentional Sheriff dodge OFF is persisted for the next game")
 State.StyleMoves.Active = { Kind = "Juke", SheriffDodge = false }
 check(
 	dodge.SetEnabled(true) and dodge.Stop() and State.StyleMoves.Active ~= nil,

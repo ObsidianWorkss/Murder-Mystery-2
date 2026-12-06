@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.91-7499ff" alt="Version 1.0.0-rc.91">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.92-7499ff" alt="Version 1.0.0-rc.92">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.91.** Enable **Unlimited combat target range** in the combat settings to extend gun, knife and Kill Aura target selection beyond the former 1,000-stud cap, up to a finite, engine-safe 14,000-stud geometry bound. It does not bypass the game's server-side damage checks or guarantee accuracy. Nearby Kill Aura targets use stabs; distant targets use predicted knife throws, with experimental alternate origins available separately. The optional **Expanded hitbox** Sheriff trigger mode is still under **Sheriff → Gun Aim → Gun trigger mode** and keeps its 0–48 pixel on-screen acquisition margin. The existing combined loader, movement extras, settings and earlier release features remain available. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.92.** Sheriff Shot Dodge now has a regular saved menu toggle and configurable 12–250-stud reaction radius, using the equipped gun's muzzle orientation when available. Fake Lag Walk, auto knife-dodge choices and experimental targeting preferences now persist across reloads. A direct **Fake death (F3)** button is included in the Dodge menu when using the combined loader, and **Settings → Save all settings now** writes changes immediately. The existing unlimited combat target range, adaptive Kill Aura, Sheriff gun targeting, protected-player checks and bundled extras are retained. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

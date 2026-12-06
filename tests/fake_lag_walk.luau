@@ -110,8 +110,15 @@ function char:FindFirstChild(name)
 		return animate
 	end
 end
-local player = { Character = char, CharacterRemoving = {} }
-local State = { Running = true, Pose = { Playing = false } }
+local player = { Character = char, CharacterRemoving = {}, CharacterAdded = {} }
+local saves=0
+local State = { Running = true, Pose = { Playing = false },
+    Config={FakeLagWalk=false,FakeLagWalkSpeed=1} }
+State.SaveSettings=function() saves+=1; return true end
+local task={
+    defer=function(callback) callback() end,
+    delay=function(_,callback) callback() end,
+}
 local signals = {}
 local connect = function(signal, callback)
 	signals[signal] = callback
@@ -138,6 +145,7 @@ local Instance = {
 local fakeWalk = State.FakeLagWalk
 check(fakeWalk.Enabled == false and fakeWalk.Status == "Off", "effect starts off")
 check(fakeWalk.SetEnabled(true) and fakeWalk.Enabled, "effect can start with valid R15 Animator")
+check(State.Config.FakeLagWalk and saves==1,"enabling the effect saves its preference")
 check(
 	fakeWalk.Track
 		and fakeWalk.Track.IsPlaying
@@ -150,9 +158,10 @@ check(
 	"the natural run asset and measured live playback rate are used"
 )
 check(
-	fakeWalk.SetSpeedMultiplier(1.5) and math.abs(fakeWalk.Track.Speed - sampledRate * 1.5) < 0.001,
-	"speed adjustment changes animation playback without moving the character"
+    fakeWalk.SetSpeedMultiplier(1.5) and math.abs(fakeWalk.Track.Speed - sampledRate * 1.5) < 0.001,
+    "speed adjustment changes animation playback without moving the character"
 )
+check(State.Config.FakeLagWalkSpeed==1.5,"playback speed is saved separately from the effect")
 check(
 	fakeWalk.SetSpeedMultiplier(1) and math.abs(fakeWalk.Track.Speed - sampledRate) < 0.001,
 	"speed adjustment can return to normal 1x speed"
@@ -172,9 +181,14 @@ check(fakeWalk.SetEnabled(true) and deathCallback ~= nil, "restart installs a ch
 local diedHandler = deathCallback
 diedHandler()
 check(not fakeWalk.Enabled and fakeWalk.Track == nil, "character death automatically stops effect")
+check(State.Config.FakeLagWalk,"character death does not erase saved effect preference")
+signals[player.CharacterAdded]()
+check(fakeWalk.Enabled,"saved effect automatically resumes on an eligible respawn")
+fakeWalk.SetEnabled(false)
 check(fakeWalk.SetEnabled(true), "effect can restart after death cleanup")
 signals[player.CharacterRemoving]()
 check(not fakeWalk.Enabled and fakeWalk.Track == nil, "character removal automatically stops effect")
+check(State.Config.FakeLagWalk,"character removal preserves saved effect preference")
 noRun = true
 check(
 	fakeWalk.SetEnabled(true) and fakeWalk.AnimationId == walkAnimation.AnimationId,

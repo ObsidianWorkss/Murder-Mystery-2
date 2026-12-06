@@ -96,7 +96,7 @@ end
 local function fakeDeath()
 	local hub = env.MM2Assist
 	if hub and hub.FakeLagWalk and hub.FakeLagWalk.Stop then
-		hub.FakeLagWalk.Stop()
+        hub.FakeLagWalk.Stop(true) -- The temporary ragdoll must not erase saved fake-walk preference.
 	end
 	local character = player.Character
 	local hum = character and character:FindFirstChildOfClass("Humanoid")
