@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.90-7499ff" alt="Version 1.0.0-rc.90">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.91-7499ff" alt="Version 1.0.0-rc.91">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.90.** A new optional **Expanded hitbox** mode is available under **Sheriff → Gun Aim → Gun trigger mode**. It adds a tunable **0–48 pixel** margin around the real projected torso/head silhouette so a near-miss center crosshair can acquire a clear opponent; the default margin is 16 pixels. This is **client-side aim acquisition, not a server hitbox modification**. It still rejects foreground cover, bystanders directly under the crosshair, invisible or oversized parts, blocked camera/muzzle paths, and unverified shots. To use it, enable **Aim assist**, **Gun aim**, and **Gun triggerbot**, then select **Expanded hitbox** and set **Sheriff hitbox margin (pixels)**. Your rc.89 Kill Aura fixes, rc.88 trigger modes, combined loader, F1–F3 and F9/F10 extras are preserved. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.91.** Enable **Unlimited combat target range** in the combat settings to extend gun, knife and Kill Aura target selection beyond the former 1,000-stud cap, up to a finite, engine-safe 14,000-stud geometry bound. It does not bypass the game's server-side damage checks or guarantee accuracy. Nearby Kill Aura targets use stabs; distant targets use predicted knife throws, with experimental alternate origins available separately. The optional **Expanded hitbox** Sheriff trigger mode is still under **Sheriff → Gun Aim → Gun trigger mode** and keeps its 0–48 pixel on-screen acquisition margin. The existing combined loader, movement extras, settings and earlier release features remain available. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

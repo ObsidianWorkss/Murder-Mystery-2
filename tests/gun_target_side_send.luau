@@ -1,6 +1,7 @@
 -- Source-extracted sendGun tests: fake remote only, no real weapon or server request.
 local passed=0
 local function check(ok,message) assert(ok,message);passed+=1 end
+local COMBAT_QUERY_LIMIT=14000
 local State,player,Players,weapon
 local ready,alive,chooseTarget,aimPoint,clearPath,trimPendingGun
 local RaycastParams={new=function() return {} end}
@@ -207,4 +208,20 @@ record.LastGun=-math.huge
 ok=sendGun(record,nil,false,false)
 check(ok and #shots==11 and State.LastRequest.Target==other.Name,
     "disabling Sheriff screen-only restriction restores any-angle P-mode manually")
+State.Config.UnlimitedCombatRange=true
+Players.GetPlayers=function() return {player,other} end
+torso.Position=Vector3.new(7000,0,0)
+targetRoot.Position=torso.Position
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==12 and State.LastTargetSideScan.RequestedStuds==COMBAT_QUERY_LIMIT
+    and State.LastTargetSideScan.OpenOrigin>0,
+    "unlimited gun experiment tests local candidate origins for a 7000-stud opponent")
+check((shots[12].Origin.Position-torso.Position).Magnitude<=100+.01,
+    "unlimited mode tries short stable origins before large experimental displacement")
+State.Config.UnlimitedCombatRange=false
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and State.LastTargetSideScan.OpenOrigin==0,
+    "old capped mode still rejects target-side geometry beyond its ordinary range")
 print(passed.." target-side gun sending assertions passed")

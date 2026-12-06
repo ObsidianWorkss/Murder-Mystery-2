@@ -12,7 +12,8 @@ local tagged=game:GetService("Workspace").Terrain
 local CollectionService={GetTagged=function(_,tag)
     return tag=="WeaponPassthrough" and {tagged} or {}
 end}
-local State={ServerBlockers={}}
+local State={ServerBlockers={},Config={UnlimitedCombatRange=false}}
+local COMBAT_QUERY_LIMIT=14000
 local player={Character={}}
 local clearPath=function()
     return mode~="center"
@@ -96,5 +97,12 @@ allowed=knifeProjectilePathClear(from,from,victim)
 check(not allowed,"zero-length projectile is rejected")
 allowed=knifeProjectilePathClear(from,from+Vector3.new(1300,0,0),victim)
 check(not allowed,"excessive trajectory length is rejected")
+State.Config.UnlimitedCombatRange=true
+allowed,reason=knifeProjectilePathClear(from,from+Vector3.new(7000,0,0),victim)
+check(allowed,"unlimited mode allows a long swept trajectory when the world path is clear")
+allowed,reason=knifeProjectilePathClear(from,from+Vector3.new(14001,0,0),victim)
+check(not allowed and reason=="Unsafe distance",
+    "unlimited knife travel still respects the finite engine-safe cast length")
+State.Config.UnlimitedCombatRange=false
 check(sphereCount>0 and reverseCount>0,"swept and reverse collision checks both executed")
 print(passed.." wall-safe knife geometry assertions passed")

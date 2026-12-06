@@ -17732,6 +17732,9 @@ do
     end
 end
 local previousGunDelay = nil -- old reply-derived half-delay is not a calibration
+-- Unlimited *target selection* has no 1,000-stud gameplay cap. Every physics
+-- query still needs a finite direction within Roblox's 15,000-stud ray limit.
+local COMBAT_QUERY_LIMIT = 14000
 local previousRecord = env.MM2Assist and env.MM2Assist.Invis and env.MM2Assist.Invis.Record
 local repairRequired = (previousRecord and previousRecord.Swapped) or (env.MM2Assist and env.MM2Assist.RepairRequired) or false
 if env.MM2Assist and env.MM2Assist.Invis and env.MM2Assist.Invis.Mode ~= "NativeGhost" and env.MM2Assist.Invis.Mode ~= "LocalSeat" then repairRequired = true end
@@ -17750,7 +17753,7 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
-        MaxRange = 1000, MaxLead = 8, Ping = 0.04,
+        MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
@@ -17982,7 +17985,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.90"
+State.Version = "1.0.0-rc.91"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -22058,7 +22061,8 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
                 local worldOffset = frame:VectorToWorldSpace(size * offset)
                 local sample = frame.Position + worldOffset
                 local worldDistance = (sample - origin).Magnitude
-                if worldDistance <= State.Config.MaxRange then
+                if worldDistance <= (State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT
+                    or State.Config.MaxRange) then
                     local screen, visible = Vector3.zero, false
                     if camera then screen, visible = camera:WorldToViewportPoint(sample) end
                     if visible and onScreenOnly and kind=="Gun"
@@ -23585,12 +23589,17 @@ local function targetSideStudLimit(value)
     if type(value)~="number" or value~=value or math.abs(value)==math.huge then return 10 end
     return math.clamp(math.floor(value+.5),3,1000)
 end
+local function targetSideEffectiveLimit(value)
+    return State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or targetSideStudLimit(value)
+end
 local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,allowDistantSource)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
-    if travel.Magnitude<6 or travel.Magnitude>(allowDistantSource and 5500 or 1500) then return {} end
-    local maxStuds=targetSideStudLimit(maxDistance)
+    local uncapped=State.Config.UnlimitedCombatRange==true
+    if travel.Magnitude<6 or travel.Magnitude>(uncapped and COMBAT_QUERY_LIMIT
+        or (allowDistantSource and 5500 or 1500)) then return {} end
+    local maxStuds=targetSideEffectiveLimit(maxDistance)
     -- Prefer the configured offset, then try a shorter shot or a sideways
     -- origin when the first clear ray fails the local aim calculation.
     -- Never send multiple requests just to probe server acceptance.
@@ -23600,10 +23609,21 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.FilterDescendantsInstances={targetCharacter,player.Character}
     params.IgnoreWater=true
+    -- Avoid placing a source thousands of studs sideways for a nearby
+    -- opponent. Start with short, reliable offsets even in unlimited mode.
+    if uncapped then
+        maxStuds=math.min(maxStuds,math.max(3,math.floor(travel.Magnitude-2)),
+            COMBAT_QUERY_LIMIT-.5)
+    end
     local forward=math.min(maxStuds,math.max(3,math.floor(travel.Magnitude-2)))
     local middle=math.max(3,math.floor(forward*.6+.5))
     local sideMiddle=math.max(3,math.floor(maxStuds*.6+.5))
-    local directions={
+    local directions=uncapped and {
+        {travel.Unit,math.min(10,forward)},{travel.Unit,math.min(100,forward)},
+        {travel.Unit,forward},{side,math.min(10,maxStuds)},{-side,math.min(10,maxStuds)},
+        {side,math.min(100,maxStuds)},{-side,math.min(100,maxStuds)},
+        {side,maxStuds},{-side,maxStuds},
+    } or {
         {travel.Unit,forward},{travel.Unit,middle},{travel.Unit,3},
         {side,maxStuds},{-side,maxStuds},{side,sideMiddle},{-side,sideMiddle},
         {side,3},{-side,3},
@@ -23718,7 +23738,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
             ScreenRejected=0,CandidatesTried=0,SheriffScreenOnly=sheriffScreenOnly,
-            RequestedStuds=targetSideStudLimit(State.Config.TargetSideStuds)}
+            RequestedStuds=targetSideEffectiveLimit(State.Config.TargetSideStuds)}
         local bestScore
         for _,other in ipairs(Players:GetPlayers()) do
             if other~=player and (not strict or other==preferred)
@@ -24246,7 +24266,8 @@ local function knifeProjectilePathClear(origin,point,targetCharacter)
     if typeof(origin)~="Vector3" or typeof(point)~="Vector3"
         or not targetCharacter then return false,"Invalid trajectory" end
     local delta=point-origin
-    if delta.Magnitude<1 or delta.Magnitude>1200 then return false,"Unsafe distance" end
+    local maxFlight=State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or 1200
+    if delta.Magnitude<1 or delta.Magnitude>maxFlight then return false,"Unsafe distance" end
     if not clearPath(origin,point,targetCharacter) then return false,"Ray blocked by cover" end
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
@@ -24285,7 +24306,7 @@ end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
 -- authoritative. This mode only tests locally clear candidate origins.
 local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
-    local maxStuds=targetSideStudLimit(State.Config.KnifeTargetSideStuds)
+    local maxStuds=targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds)
     local invis=State.Invis
     local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
         SolveErrors=0,Selected=false,RequestedStuds=maxStuds,
@@ -27913,6 +27934,7 @@ local installKillAura=function(C)
     State.Config.AuraExtendedReach=State.Config.AuraExtendedReach~=false
     State.Config.AuraReachRange=reach(State.Config.AuraReachRange) or 1000
     function State.GetKillAuraRange()
+        if State.Config.UnlimitedCombatRange then return COMBAT_QUERY_LIMIT end
         return State.Config.AuraExtendedReach and (reach(State.Config.AuraReachRange) or 1000)
             or (range(State.Config.KillAuraRange) or 1000)
     end
@@ -28370,8 +28392,12 @@ local installKillAura=function(C)
             local invisibleStab=invisible and directPath and State.Config.InvisibleKnife
                 and State.Config.AuraInvisibleStabFirst
                 and (bestDistance<=6.5 or State.Config.AuraExtendedReach)
-            local ranged=State.Config.AuraRangedThrows
-                and ((bestDistance>6.5 or not directPath) and not invisibleStab)
+            -- A locally invisible knife can have a displaced native handle.
+            -- Prefer the already available magic-throw path when it is opted
+            -- in, even for a target that appears within melee distance.
+            local ranged=State.Config.AuraRangedThrows and not invisibleStab
+                and (bestDistance>6.5 or not directPath
+                    or (invisible and State.Config.KnifeTargetSideShot))
             local accepted,why,contact
             if ranged then
                 if not State.Config.KnifeAim then
@@ -30261,9 +30287,9 @@ local selectCrosshairGunTarget=function(C)
     if not ray or not ray.Origin or not ray.Direction or ray.Direction.Magnitude<.01 then return nil end
     table.clear(crosshairIgnored)
     if C.Player.Character then table.insert(crosshairIgnored,C.Player.Character) end
-    local range=C.State.Config.MaxRange
+    local range=C.State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or C.State.Config.MaxRange
     if type(range)~="number" or range~=range or math.abs(range)==math.huge then range=1000 end
-    range=math.clamp(range,1,1000)
+    range=math.clamp(range,1,C.State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or 1000)
     for _=1,12 do
         crosshairRayParams.FilterDescendantsInstances=crosshairIgnored
         local result=C.World:Raycast(ray.Origin,ray.Direction*range,crosshairRayParams)
@@ -32345,6 +32371,8 @@ local createMobileUI = function(C)
         elseif key == "Triggerbot" then accepted,reason=State.SetTriggerbot(enabled)
         elseif key == "KnifeTriggerbot" then accepted,reason=State.SetKnifeTriggerbot(enabled)
         elseif key == "KillAura" then accepted,reason=State.SetKillAura(enabled)
+        elseif key == "UnlimitedCombatRange" and State.CancelKillAuraContacts then
+            State.CancelKillAuraContacts("Combat target range updated")
         elseif key == "AuraExtendedReach" then accepted,reason=State.SetAuraExtendedReach(enabled)
         elseif key == "AutoKnifeDodge" then accepted,reason=State.SetAutoKnifeDodge(enabled)
         elseif key == "AutoJuke" then accepted,reason=State.SetAutoStyleMove("Juke",enabled)
@@ -32372,6 +32400,10 @@ local createMobileUI = function(C)
                 if syncing or not State.Running or State.Config[key] == enabled then return end
                 suppressInput()
                 local on, refusal = setOption(key, enabled)
+                if key=="KillAura" and on and not refusal and window.Close then
+                    -- The aura is paused while its own menu is open.
+                    window:Close()
+                end
                 if mobile.Toast then
                     if refusal then mobile.Toast(tostring(refusal), "warn")
                     else mobile.Toast(title .. (on and " on" or " off"), on and "on" or "off") end
@@ -32402,6 +32434,8 @@ local createMobileUI = function(C)
             end
         end})
     option(home,"Aim assist","Aim","Master switch for every aim feature.")
+    option(combat,"Unlimited combat target range","UnlimitedCombatRange",
+        "No 1,000-stud target-selection cap for gun, knife and Kill Aura. Engine-safe geometry stops at 14,000 studs. The server still validates all hits.")
     if State.SpotShuttle then
         spots:Paragraph({Title="PC controls",Desc="F5 saves A then B. 9 changes between TP and Fling mode. 0 arms or stops. Touch A to travel to B in the selected mode."})
         spots:Button({Title="TP mode",Desc="Instant A to B arrival",Callback=function()
@@ -32616,8 +32650,9 @@ local createMobileUI = function(C)
             "OFF by default: use close stabs and ranged throws. ON: try an invisible stab first when the native body path is clear; distant attempts require Extended reach. Sent contacts do not prove server damage.")
         option(auraOptions,"Throw knife at ranged targets","AuraRangedThrows",
             "Beyond 6.5 studs, use a charged aimed knife throw instead of a distant stab-contact request. Requires Knife throw prediction and clear geometry. Server hits are unverified.")
-        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range",Desc="Active radius in studs. Distant contact attempts can be rejected by the server.",Step=1,
-            Value={Min=1,Max=1000,Default=State.GetKillAuraRange()},Callback=function(value)
+        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range (when unlimited OFF)",
+            Desc="Manual 1-1000 stud radius when Unlimited combat target range is OFF. The unlimited mode uses a finite 14,000-stud geometry limit.",
+            Step=1,Value={Min=1,Max=1000,Default=math.clamp(State.Config.AuraReachRange,1,1000)},Callback=function(value)
             if syncing or not State.Running then return end
             local ok,message=State.SetKillAuraRange(value)
             if not ok then State.KillAura.Status=tostring(message) end

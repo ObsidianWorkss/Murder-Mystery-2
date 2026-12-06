@@ -20,6 +20,7 @@ State.IsAimPointOnScreen=function() return false end
 State.ExcludedPlayerInShotPath=function() return false end
 local alive=function() return true end
 local targetSideStudLimit=function(x) return math.clamp(x,3,1000) end
+local targetSideEffectiveLimit=targetSideStudLimit
 local saw1000,sawDistant=false,false
 local function targetSideGunFrames(_,_,_,distance,invisible)
     saw1000=distance==1000

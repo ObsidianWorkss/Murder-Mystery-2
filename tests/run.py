@@ -287,6 +287,16 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("Unexpanded two-spot shuttle test source marker")
     harness.write_text(spot_shuttle, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    geometry = (root / "tests" / "combat_range_geometry.luau").read_text(encoding="utf-8")
+    start = source.index("local function targetSideStudLimit(")
+    end = source.index("local function targetSideGunFrame(", start)
+    geometry = geometry.replace("-- INSERT_COMBAT_ORIGINS", source[start:end])
+    if "-- INSERT_" in geometry:
+        raise RuntimeError("Unexpanded combat-range geometry test marker")
+    harness.write_text(geometry, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     aura = (root / "tests" / "aura.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("AURA", "local installKillAura=function(C)", "local function auraKnifeReady(item)"),

@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.91 — 2026-12-06
+
+- Add **Unlimited combat target range**, enabled by default, to remove the former 1,000-stud *selection* cap for eligible Sheriff shots, knife aim and Kill Aura. All physics queries remain finite and limited to 14,000 studs, below the Roblox 15,000-stud raycast ceiling.
+- Test short, close-to-target alternate origins before large experimental offsets. Keep protected-player filtering, shooter cooldowns, cover checks, predicted-body checks and the single-request-per-shot policy.
+- Extend the optional swept-collision knife-origin test up to the engine-safe range when unlimited mode is enabled. The old 1,200-stud swept-trajectory restriction remains in effect when the option is off.
+- Fix a common invisible-Aura case: the local-seat technique can displace the native knife position by thousands of studs, formerly outside Aura's target-selection radius. Prefer the already available magic-throw route while invisible when separately opted in, rather than relying on distant stab contact reports.
+- Enabling Kill Aura from its own menu closes the menu so menu-input suppression does not silently block it. Retain the current K keybind, weapon-role requirements and cleanup behavior.
+- Add source-extracted geometry and Aura regression cases covering 4,200–14,001-stud distances, finite cast bounds, protected players and remote-free firing tests. **Server hit registration and 100% accuracy are not guaranteed.**
+
 ## 1.0.0-rc.90 — 2026-12-06
 
 - Add **Expanded hitbox** as a fourth, opt-in Sheriff/Hero gun-trigger mode. The crosshair may be up to **0–48 screen pixels** outside the projected visible torso/head bounding rectangle (default **16 px**) and still acquire the eligible target for the existing strict gun-shot validator. This does **not** resize character parts, change collision/query properties, or claim to modify server damage.

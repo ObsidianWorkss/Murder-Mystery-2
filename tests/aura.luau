@@ -1,5 +1,6 @@
 local passed=0
 local function check(ok,message) assert(ok,message); passed+=1; print("PASS: "..message) end
+local COMBAT_QUERY_LIMIT=14000
 local vectorMeta={}
 local function vec(x) return setmetatable({X=x},vectorMeta) end
 vectorMeta.__sub=function(a,b) return vec(a.X-b.X) end
@@ -265,6 +266,26 @@ do
     f.Target.Character=f.Character(20);f.Enable();f.Step()
     check(f.ThrowTarget==f.Target and f.Aura.Contacts==0,
         "visible distant aura still uses normal ranged knife throws")
+    f=fixture();f.State.Config.UnlimitedCombatRange=true
+    f.State.Config.AuraRangedThrows=true;f.State.Config.KnifeAim=true
+    f.Target.Character=f.Character(8000);f.Enable();f.Step()
+    check(f.State.GetKillAuraRange()==COMBAT_QUERY_LIMIT and f.ThrowTarget==f.Target
+        and f.Aura.Attempts==1 and f.Aura.Contacts==0,
+        "unlimited aura selects an eligible 8000-stud target and charges a throw, not a distant stab")
+    check(f.Aura.Status:find("unconfirmed",1,true),
+        "unlimited knife throws still report unverified server damage")
+    f=fixture();f.State.Config.UnlimitedCombatRange=true
+    f.State.Config.AuraRangedThrows=true;f.State.Config.KnifeAim=true
+    f.Target.Character=f.Character(14001);f.Enable();f.Step()
+    check(f.Aura.Attempts==0 and f.ThrowTarget==nil,
+        "even unlimited mode cannot query beyond the engine-safe finite geometry bound")
+    f=fixture();f.State.Config.UnlimitedCombatRange=true
+    f.State.Config.AuraRangedThrows=true;f.State.Config.KnifeAim=true
+    f.State.Config.KnifeTargetSideShot=true;f.State.Config.AuraInvisibleStabFirst=false
+    f.State.Config.InvisibleKnife=true;f.State.Invis={Active=true,Busy=false}
+    f.Target.Character=f.Character(4200);f.BlockAll=true;f.Enable();f.Step()
+    check(f.ThrowTarget==f.Target and f.Aura.Attempts==1 and f.Aura.Contacts==0,
+        "invisible magic-throw aura may select a 4200-stud opponent behind its parked root's native ray")
     f=fixture();f.State.Config.AuraRangedThrows=true
     f.State.Config.AuraInvisibleStabFirst=false
     f.State.Config.KnifeTargetSideShot=true
