@@ -684,7 +684,8 @@ do
     local function defaults()
         return {Aim=true,Fly=false,WalkSpeed=24,Ping=0.04,MenuTheme="Midnight",Keybinds=false,ExcludedPlayers={},AnimationPack="Mage",
             KillAllMode="Burst",TargetPriority="Nearest",PerformancePreset="Balanced",MapVoteRepeat=false,AutoKnifeDodge=true,KnifeDodgeMode="Side teleport",
-            SheriffShotDodge=false,SheriffDodgeRange=100,FakeLagWalk=false,FakeLagWalkSpeed=1,TargetSideShot=false,KnifeTargetSideShot=false}
+            SheriffShotDodge=false,SheriffDodgeRange=100,FakeLagWalk=false,FakeLagWalkSpeed=1,TargetSideShot=false,KnifeTargetSideShot=false,
+            SmartNormalShot=true}
     end
     local function start(overrides)
         local State={Config=defaults()}
@@ -707,6 +708,7 @@ do
     first.Config.SheriffShotDodge,first.Config.SheriffDodgeRange=true,160
     first.Config.FakeLagWalk,first.Config.FakeLagWalkSpeed=true,1.5
     first.Config.TargetSideShot,first.Config.KnifeTargetSideShot=true,true
+    first.Config.SmartNormalShot=false
     first.Config.KnifeDodgeMode="Jump / sidestep"
     first.Config.ExcludedPlayers["123"]={UserId=123,Name="friend",DisplayName="friend"}
     first.SaveSettings()
@@ -725,6 +727,8 @@ do
         "Sheriff dodge and fake-lag walking feature settings survive rejoin")
     check(second.Config.TargetSideShot and second.Config.KnifeTargetSideShot,
         "both experimental targeting toggles retain their saved enabled states")
+    check(second.Config.SmartNormalShot==false,
+        "Smart normal Sheriff shots preserve an intentional OFF preference")
     check(second.Config.KnifeDodgeMode=="Jump / sidestep","selected dodge mode persists separately from session on/off")
     files[path]=Http:JSONEncode({Version=1,Config={MapVoteRepeat=true,AutoRevealGun=true,AutoKnifeDodge=false}})
     local session=start()

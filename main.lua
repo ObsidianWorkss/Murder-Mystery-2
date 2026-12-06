@@ -17768,7 +17768,7 @@ local State = {
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
-        SheriffPScreenOnly = true,
+        SheriffPScreenOnly = true, SmartNormalShot = true,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -18022,7 +18022,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.93"
+State.Version = "1.0.0-rc.94"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -23770,6 +23770,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local sampledAt=os.clock()
     local sheriffScreenOnly=State.Config.TargetSideShot
         and State.Config.SheriffPScreenOnly==true and not onScreenOnly
+    local smartNormal=State.Config.SmartNormalShot==true
+        and not State.Config.TargetSideShot and not onScreenOnly and not strict
     local alternateFrame,alternateTarget,alternateName,alternateSolution
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
@@ -23827,6 +23829,62 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local function selectAim()
         if alternateFrame then return alternateTarget,alternateName,alternateSolution end
+        -- Ordinary manual fire can reuse the P-mode's per-target solver while
+        -- keeping the actual Sheriff gun muzzle as the source. Avoid spending
+        -- a round on raw cursor geometry when no body ray is validated.
+        if smartNormal then
+            sampleMotion(os.clock(),true)
+            State.Stats.AimCalls+=1
+            local scan={At=os.clock(),Eligible=0,OnScreen=0,Solved=0,
+                SolverErrors=0,Selected=false}
+            local best,bestScore
+            for _,other in ipairs(Players:GetPlayers()) do
+                if other~=player and alive(other) and not State.IsPlayerExcluded(other)
+                    and State.IsCombatTarget("Gun",other) then
+                    scan.Eligible+=1
+                    local char=other.Character
+                    local torso=char and (char:FindFirstChild("UpperTorso")
+                        or char:FindFirstChild("Torso") or char:FindFirstChild("LowerTorso"))
+                    if targetSideSheriffVisible(char,torso) then
+                        scan.OnScreen+=1
+                        State.GunPathSnapshot=snapshot
+                        local ok,candidate=pcall(chooseTarget,"Gun",muzzleFrame.Position,
+                            record.Item,other,true,false)
+                        State.GunPathSnapshot=nil
+                        if not ok then scan.SolverErrors+=1 end
+                        if ok and candidate and candidate.Player==other
+                            and candidate.Character==char
+                            and typeof(candidate.Position)=="Vector3"
+                            and (typeof(candidate.BodyPoint)=="Vector3"
+                                and State.IsAimPointOnScreen(candidate.BodyPoint,char)
+                                or State.IsAimPointOnScreen(candidate.Position,char)) then
+                            scan.Solved+=1
+                            local distance=(candidate.Position-muzzleFrame.Position).Magnitude
+                            local quality=math.clamp(candidate.ExposureQuality or 0,0,25)
+                            local score=(candidate.TimingCoverage or 0)*10000
+                                +quality*20-distance*.001
+                            if not bestScore or score>bestScore then
+                                best,bestScore=candidate,score
+                            end
+                        end
+                    end
+                end
+            end
+            scan.Selected=best~=nil
+            scan.Status=best and ("Real-muzzle body ray selected: "..best.Player.Name..
+                    ". Server hit unconfirmed")
+                or scan.Eligible==0 and "Smart shot held: no eligible gun opponent"
+                or scan.OnScreen==0 and "Smart shot held: opponent off screen or behind cover"
+                or scan.SolverErrors>0 and "Smart shot held: prediction unavailable"
+                or "Smart shot held: no clear predicted body ray"
+            State.LastSmartGunScan=scan
+            if best then
+                State.Stats.Redirects+=1
+                State.Target=best.Player.Name
+                return CFrame.new(best.Position),best.Player.Name,best
+            end
+            return nil,nil,nil
+        end
         -- Manual P-mode should never fall through to cursor-based aim.
         -- Try an actual clear muzzle ray against each eligible opponent.
         if State.Config.TargetSideShot and not onScreenOnly then
@@ -23889,7 +23947,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     -- Native cursor shots remain available when P-mode is OFF. While P-mode
     -- is ON, an unsolved target must not silently become a wall/cursor shot.
     local manual=false
-    if not targetFrame and not State.Config.TargetSideShot and not strict and not onScreenOnly then
+    if not targetFrame and not State.Config.TargetSideShot and not smartNormal
+        and not strict and not onScreenOnly then
         local ok,cursorFrame=pcall(weapon.GetMouseTargetCFrame,weapon)
         if ok and typeof(cursorFrame)=="CFrame" and finite(cursorFrame.Position) then
             targetFrame,manual=cursorFrame,true
@@ -23898,7 +23957,9 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not targetFrame or typeof(targetFrame)~="CFrame" or not finite(targetFrame.Position) then
         local scan=onScreenOnly and State.LastGunScan
         local alternateScan=State.Config.TargetSideShot and State.LastTargetSideScan
-        return skip(alternateScan and alternateScan.Status or scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
+        return skip(alternateScan and alternateScan.Status
+            or smartNormal and State.LastSmartGunScan and State.LastSmartGunScan.Status
+            or scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
             or scan and scan.Failure=="OutsideTriggerFOV" and "Shot skipped: opponent outside gun trigger FOV"
             or scan and scan.OnScreen==0 and "Shot skipped: no eligible opponent visible on screen"
             or scan and scan.Failure=="TimingUncertain" and "Shot skipped: target timing rays did not agree"
@@ -24021,7 +24082,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     State.Stats.GunRequests+=1
     State.LastRequest={Weapon="Gun",Target=targetName,Position=targetFrame.Position,
         OriginMode=originMode,Origin=origin,
-        Offscreen=solution and solution.Offscreen,Mode=manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
+        Offscreen=solution and solution.Offscreen,Mode=smartNormal and "SmartNormalShot"
+            or manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
         ManualFallback=manual,AimPart=solution and solution.AimPart,
         TargetMode=solution and solution.TargetMode}
     return true
@@ -26624,6 +26686,7 @@ function State.DebugSnapshot()
     return {Running = State.Running, Aim = State.Config.Aim, KnifeAim = State.Config.KnifeAim,
         MagicBullet = State.Config.MagicBullet, MagicBulletMode = "ImmediateModeAwareGunAim",
         TargetSideShot = State.Config.TargetSideShot, LastTargetSideScan = State.LastTargetSideScan,
+        SmartNormalShot=State.Config.SmartNormalShot,LastSmartGunScan=State.LastSmartGunScan,
         KnifeControls = "ClickStabRightPressThrow", BodySampleCount = #hitOffsets,
         CameraGuardStatus = State.CameraGuard and State.CameraGuard.Status,
         CameraLockCorrections = State.CameraGuard and State.CameraGuard.Corrections,
@@ -32562,6 +32625,10 @@ local createMobileUI = function(C)
         mobile.SpotShuttleStatus=spots:Paragraph({Title="Status",Desc=State.SpotShuttle.Status})
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
+    option(combat, "Smart normal Sheriff shots", "SmartNormalShot",
+        "ON by default. With P-mode OFF, a manual click fires only if an eligible murderer is visibly exposed and a predicted ray passes the normal gun checks. Uses your actual gun muzzle, never a displaced origin. OFF restores ordinary cursor fallback.")
+    mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
+        Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
     option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
         "P: manual clicks anywhere acquire the nearest eligible murderer regardless of cursor position. Clear local target-side geometry is required. The slider controls max origin offset; server hits are unverified.")
     option(combat, "Sheriff P: visibly on screen only", "SheriffPScreenOnly",
@@ -34167,6 +34234,15 @@ local createMobileUI = function(C)
                 or scan and os.clock()-scan.At<12 and scan.Status
                 or "ON. Manual and eligible on-screen trigger shots can try target-side origins; server acceptance unverified."
             updateDescription(mobile.TargetSideShotStatus,"TargetSideShot",summary)
+        end
+        if mobile.SmartNormalShotStatus then
+            local scan=State.LastSmartGunScan
+            local summary=not State.Config.SmartNormalShot
+                and "OFF. Normal manual shots can use the native cursor fallback."
+                or State.Config.TargetSideShot and "P-mode ON. Experimental origin policy takes precedence."
+                or scan and os.clock()-scan.At<12 and scan.Status
+                or "ON. Manual gun clicks require a visible, eligible target with a clear predicted body ray."
+            updateDescription(mobile.SmartNormalShotStatus,"SmartNormalShot",summary)
         end
         if mobile.KnifeTargetSideStatus then
             local scan=State.LastKnifeTargetSideScan

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.93-7499ff" alt="Version 1.0.0-rc.93">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.94-7499ff" alt="Version 1.0.0-rc.94">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.93.** All rc.92 feature persistence improvements remain available, with an additional fix to preserve Knife Triggerbot's selected ON/OFF state across startup. Sheriff Shot Dodge saves its enabled state and 12–250-stud reaction range; Fake Lag Walk, auto knife-dodge choices and experimental targeting preferences also persist across reloads. The combined loader adds **Fake death (F3)** to the Dodge menu, and **Settings → Save all settings now** immediately writes settings. The existing unlimited combat range, adaptive Kill Aura and protected-player checks remain in place. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.94.** **Smart normal Sheriff shots** now use the predicted body-ray solver even when experimental P-mode is OFF. This option is ON by default: an ordinary click acquires a visibly exposed eligible murderer using the character's real gun muzzle, or holds the request without consuming a shot if no clear predicted body path is available. Turn it OFF for the original mouse-cursor fallback. This is intended to prevent wasted client-side shots, **not a guarantee of a server hit**. The combined loader, saved feature preferences, Sheriff Dodge, knife targeting, unlimited combat range, adaptive Kill Aura, and protected-player checks remain available. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

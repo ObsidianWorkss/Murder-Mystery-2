@@ -305,6 +305,16 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness.write_text(geometry, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
+    gun_send = (root / "tests" / "gun_target_side_send.luau").read_text(encoding="utf-8")
+    start = source.index("local function targetSideStudLimit(")
+    end = source.index("\ndo\n-- Bounded, paired blade-touch requests.", start)
+    gun_send = gun_send.replace("-- INSERT_GUN_HANDLER", source[start:end])
+    if "-- INSERT_" in gun_send:
+        raise RuntimeError("Unexpanded gun sending source marker")
+    primitives = (root / "tests" / "gun_target_side_cli_primitives.luau").read_text(encoding="utf-8")
+    harness.write_text(primitives + "\n" + gun_send, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     aura = (root / "tests" / "aura.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("AURA", "local installKillAura=function(C)", "local function auraKnifeReady(item)"),

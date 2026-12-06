@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.94 — 2026-12-06
+
+- Add **Smart normal Sheriff shots**, enabled by default. With experimental P-mode OFF, manual clicks use the existing predictive gun solver against the visible, eligible murderer while firing from the genuine character gun muzzle. The choice uses conservative timing and valid body exposure; it does not teleport the gun or invent server damage.
+- Hold the shot rather than using an unvalidated wall/cursor fallback when no safe normal-shot solution exists. A separate switch restores normal cursor behavior on demand. Automatic triggerbot and experimental P-mode remain independent.
+- Add a live normal-shot status indicator and debug snapshot diagnostics. Validate real-muzzle selection, no-waste rejection, screen/cover exclusions, protected-player filtering, legacy cursor fallback and settings persistence in source-extracted tests.
+- Real server accuracy still depends on latency, replication and hit registration; this update does not guarantee a kill or a 100% hit rate.
+
 ## 1.0.0-rc.93 — 2026-12-06
 
 - Fix Knife Triggerbot being forcibly disabled during startup despite a saved ON preference. A loaded preference now remains ON until the user disables it or an intentional stop action runs; normal game-role, input, line-of-sight and cooldown checks remain in force.

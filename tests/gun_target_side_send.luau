@@ -4,6 +4,7 @@ local function check(ok,message) assert(ok,message);passed+=1 end
 local COMBAT_QUERY_LIMIT=14000
 local State,player,Players,weapon
 local ready,alive,chooseTarget,aimPoint,clearPath,trimPendingGun
+local sampleMotion=function() end
 local RaycastParams={new=function() return {} end}
 local screenPoint,screenVisible=Vector3.new(320,240,10),true
 local camera={ViewportSize=Vector2.new(640,480),WorldToViewportPoint=function()
@@ -42,7 +43,7 @@ function item:FindFirstChild(name) return name=="Shoot" and remote or nil end
 local record={Item=item,Kind="Gun",Active=true,LastGun=-math.huge}
 State={Running=true,Config={Aim=true,MagicBullet=true,TargetSideShot=true,TargetSideStuds=10,
     ConservativeGun=false},PendingGun={},Stats={SkippedGunShots=0,
-    GunRequests=0,GunSendErrors=0},Performance={LastSelectionMs=0},
+    GunRequests=0,GunSendErrors=0,AimCalls=0,Redirects=0},Performance={LastSelectionMs=0},
     GunShotSequence=0}
 State.IsCombatTarget=function() return true end
 State.IsPlayerExcluded=function() return false end
@@ -224,4 +225,59 @@ record.LastGun=-math.huge
 ok=sendGun(record,nil,false,false)
 check(ok and State.LastTargetSideScan.OpenOrigin==0,
     "old capped mode still rejects target-side geometry beyond its ordinary range")
+-- Smart ordinary click uses the reliable gun solver without relocating the
+-- muzzle. Only fake RemoteEvent requests are collected by this test.
+local beforeSmartShots=#shots
+torso.Position=Vector3.new(30,0,0)
+targetRoot.Position=torso.Position
+State.Config.TargetSideShot=false
+State.Config.SmartNormalShot=true
+State.Config.ConservativeGun=true
+screenVisible=true
+cameraLosBlocked=false
+local smartSolves=0
+chooseTarget=function(kind,origin,item,preferred,strict,onScreenOnly)
+    smartSolves+=1
+    if kind~="Gun" or preferred~=other or strict~=true or onScreenOnly~=false
+        or origin.Magnitude>.01 then return nil end
+    return {Player=other,Character=targetChar,Position=torso.Position,
+        BodyPoint=torso.Position,TimingCoverage=1,TimingPassed=5,
+        ExposureQuality=2,CursorDistance=600}
+end
+aimPoint=function() error("Smart normal mode must not use the ordinary cursor selector") end
+weapon={GetMouseTargetCFrame=function()
+    error("Smart normal mode must never request a native wall cursor point")
+end}
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==beforeSmartShots+1 and shots[#shots].Origin.Position.Magnitude<.001,
+    "smart normal shot fires from actual muzzle even when the cursor is nowhere near the target")
+check(State.LastRequest.Mode=="SmartNormalShot" and State.LastRequest.Target==other.Name
+    and State.LastSmartGunScan.Selected and smartSolves>=1,
+    "normal shot records the strict target solution instead of a fabricated Magic Bullet origin")
+chooseTarget=function() return nil end
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(not ok and #shots==beforeSmartShots+1
+    and State.LastSmartGunScan.Status:find("no clear predicted body ray",1,true),
+    "no clear smart solution holds the shot instead of consuming a cooldown on a wall")
+cameraLosBlocked=true
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(not ok and #shots==beforeSmartShots+1 and State.LastSmartGunScan.OnScreen==0,
+    "smart normal shots never acquire an occluded Sheriff target")
+cameraLosBlocked=false
+State.IsPlayerExcluded=function(who) return who==other end
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(not ok and #shots==beforeSmartShots+1 and State.LastSmartGunScan.Eligible==0,
+    "smart normal shots do not shoot a protected opponent")
+State.IsPlayerExcluded=function() return false end
+State.Config.SmartNormalShot=false
+aimPoint=function() return nil,nil,nil end
+weapon={GetMouseTargetCFrame=function() return CFrame.new(0,12,0) end}
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(ok and #shots==beforeSmartShots+2 and State.LastRequest.Mode=="ManualCursor",
+    "disabling Smart Normal Shots explicitly restores ordinary manual cursor firing")
 print(passed.." target-side gun sending assertions passed")
