@@ -17754,6 +17754,7 @@ local State = {
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
+        KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -17938,9 +17939,13 @@ if previousConfig and previousConfig.MagicBullet == nil then State.Config.Aim = 
 State.Config.Invisibility = false
 State.Config.ExperimentalInvisibility = false
 State.Config.TargetSideShot = false -- Always require explicit opt-in after a reload.
+State.Config.KnifeTargetSideShot = false -- Knife-origin experiments are independently opt-in.
 if type(State.Config.TargetSideStuds)~="number" or State.Config.TargetSideStuds~=State.Config.TargetSideStuds
     or math.abs(State.Config.TargetSideStuds)==math.huge then State.Config.TargetSideStuds=10 end
 State.Config.TargetSideStuds=math.clamp(math.floor(State.Config.TargetSideStuds+.5),3,1000)
+if type(State.Config.KnifeTargetSideStuds)~="number" or State.Config.KnifeTargetSideStuds~=State.Config.KnifeTargetSideStuds
+    or math.abs(State.Config.KnifeTargetSideStuds)==math.huge then State.Config.KnifeTargetSideStuds=10 end
+State.Config.KnifeTargetSideStuds=math.clamp(math.floor(State.Config.KnifeTargetSideStuds+.5),3,1000)
 State.Config.MapVoteRepeat = false
 State.Config.AutoKnifeDodge = true -- Starts on each load; off/emergency stop still work for this session.
 State.Config.StreamerMode = false -- A local companion must authenticate on each script instance.
@@ -23579,11 +23584,11 @@ local function targetSideStudLimit(value)
     if type(value)~="number" or value~=value or math.abs(value)==math.huge then return 10 end
     return math.clamp(math.floor(value+.5),3,1000)
 end
-local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance)
+local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,allowDistantSource)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
-    if travel.Magnitude<6 or travel.Magnitude>1500 then return {} end
+    if travel.Magnitude<6 or travel.Magnitude>(allowDistantSource and 5500 or 1500) then return {} end
     local maxStuds=targetSideStudLimit(maxDistance)
     -- Prefer the configured offset, then try a shorter shot or a sideways
     -- origin when the first clear ray fails the local aim calculation.
@@ -24180,11 +24185,126 @@ local function knifeCursorFrame(origin)
     local lifted,changed=State.KnifeCursorFloorCorrection(origin,point,ground and ground.Position.Y,ground and ground.Normal.Y)
     return changed and CFrame.new(lifted) or cursor,changed
 end
+-- Knife projectiles have width, so a thin ray alone can miss cover edges.
+-- Check the ordinary weapon ray plus a collision-respecting swept sphere.
+-- A reverse cast also rejects origins embedded in a wall. Fail closed when
+-- the sweep cannot be evaluated; a blocked experimental throw is not sent.
+local function knifeProjectilePathClear(origin,point,targetCharacter)
+    if typeof(origin)~="Vector3" or typeof(point)~="Vector3"
+        or not targetCharacter then return false,"Invalid trajectory" end
+    local delta=point-origin
+    if delta.Magnitude<1 or delta.Magnitude>1200 then return false,"Unsafe distance" end
+    if not clearPath(origin,point,targetCharacter) then return false,"Ray blocked by cover" end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.IgnoreWater=true
+    params.RespectCanCollide=true
+    local ignored={targetCharacter}
+    if player.Character then table.insert(ignored,player.Character) end
+    for _,item in ipairs(CollectionService:GetTagged("WeaponPassthrough")) do
+        if not State.ServerBlockers[item] then table.insert(ignored,item) end
+    end
+    params.FilterDescendantsInstances=ignored
+    -- Spherecasts do not detect an existing overlap at the starting point.
+    -- Reject a candidate origin already touching collidable map geometry.
+    local overlaps=OverlapParams.new()
+    overlaps.FilterType=Enum.RaycastFilterType.Exclude
+    overlaps.FilterDescendantsInstances=ignored
+    overlaps.RespectCanCollide=true
+    overlaps.MaxParts=1
+    local initialOk,initialHits=pcall(function()
+        return workspace:GetPartBoundsInRadius(origin,.3,overlaps)
+    end)
+    if not initialOk then return false,"Knife origin overlap check unavailable" end
+    if #initialHits>0 then return false,"Knife origin inside cover" end
+    local ok,hit=pcall(function()
+        return workspace:Spherecast(origin,.3,delta,params)
+    end)
+    if not ok then return false,"Swept knife collision check unavailable" end
+    if hit then return false,"Knife width would hit cover" end
+    local reversed,reverseHit=pcall(function()
+        return workspace:Raycast(point,-delta.Unit*(delta.Magnitude+.3),params)
+    end)
+    if not reversed then return false,"Reverse wall check unavailable" end
+    if reverseHit then return false,"Knife origin touches cover" end
+    return true
+end
+-- KnifeThrown takes a source CFrame and a target CFrame, but the server is
+-- authoritative. This mode only tests locally clear candidate origins.
+local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
+    local maxStuds=targetSideStudLimit(State.Config.KnifeTargetSideStuds)
+    local invis=State.Invis
+    local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
+        SolveErrors=0,Selected=false,RequestedStuds=maxStuds,
+        InvisibilityPhase=invis and invis.Phase or "Off",OtherClientsVerified=false}
+    local best,foundFrame,foundTarget,foundSolution,foundName
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other~=player and (not strict or other==chargedTarget)
+            and alive(other) and not State.IsPlayerExcluded(other)
+            and State.IsCombatTarget("Knife",other) then
+            local char=other.Character
+            local torso=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+                or char:FindFirstChild("LowerTorso"))
+            if torso and (strict or State.Config.KnifeAllDirections
+                or State.IsAimPointOnScreen(torso.Position)) then
+                scan.Eligible+=1
+                local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
+                    maxStuds,invis and invis.Active==true)
+                if #candidates>0 then scan.OpenOrigin+=1 end
+                for i=1,math.min(9,#candidates) do
+                    local candidate=candidates[i]
+                    scan.CandidatesTried+=1
+                    local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,torso.Position,char)
+                    if not unobstructed then
+                        scan.WallRejected+=1
+                    else
+                        local ok,solution=pcall(chooseTarget,"Knife",candidate.Frame.Position,
+                            record.Item,other,true,false)
+                        if not ok then scan.SolveErrors+=1 end
+                        if ok and solution and solution.Player==other
+                            and solution.Character==char and typeof(solution.Position)=="Vector3"
+                            and not State.ExcludedPlayerInShotPath(candidate.Frame.Position,solution.Position) then
+                            local clear=knifeProjectilePathClear(candidate.Frame.Position,solution.Position,char)
+                            if not clear then
+                                scan.WallRejected+=1
+                            else
+                                local score=strict and (solution.CursorDistance or 0)
+                                    or (torso.Position-muzzleFrame.Position).Magnitude
+                                if not best or score<best then
+                                    best=score
+                                    foundFrame,foundTarget,foundSolution,foundName=
+                                        candidate.Frame,CFrame.new(solution.Position),solution,other.Name
+                                    scan.SelectedStuds=candidate.Studs
+                                    scan.SourceDisplacement=(candidate.Frame.Position-muzzleFrame.Position).Magnitude
+                                end
+                                break
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    scan.Selected=foundFrame~=nil
+    scan.Status=scan.Selected and ("Origin: %d studs; handle displacement %.1f studs. Server hit unknown")
+        :format(scan.SelectedStuds or 0,scan.SourceDisplacement or 0)
+        or scan.Eligible==0 and "No eligible knife opponent"
+        or scan.OpenOrigin==0 and "No locally clear knife origin"
+        or scan.WallRejected>0 and "All valid knife paths hit cover or a wall edge"
+        or scan.SolveErrors>0 and "Knife prediction failed for candidate origins"
+        or "Clear origins exist but none passed knife trajectory checks"
+    State.LastKnifeTargetSideScan=scan
+    return foundFrame,foundTarget,foundSolution,foundName
+end
 local function startThrow(record, preferred, strict, canRelease)
     if record.Kind ~= "Knife" then return false end
     if State.CanThrowKnife and not State.CanThrowKnife() then knifeFeedback("This role / mode cannot throw knives"); return false end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Knife") then return false end
     if not ready(record) then knifeFeedback("Equip a ready knife to throw"); return false end
+    if State.Config.KnifeTargetSideShot and not State.Config.KnifeAim then
+        knifeFeedback("Enable knife prediction before using experimental wall-safe throws")
+        return false
+    end
     if strict and not State.Config.KnifeAim then knifeFeedback("Turn on Knife throw prediction for auto attack"); return false end
     if record.Charging then return false end
     local throwSpeed = record.Item:GetAttribute("ThrowSpeed")
@@ -24198,8 +24318,11 @@ local function startThrow(record, preferred, strict, canRelease)
     -- Only an explicitly automated/locked throw selects a player at charge
     -- time. Manual E/right-click must not inherit a transient target lock:
     -- native knife input can release normally even if that player moves away.
+    local experimental=State.Config.KnifeTargetSideShot and State.Config.KnifeAim
     local chosen=strict and State.Config.KnifeAim and chooseTarget("Knife",handle.Position,record.Item,preferred,true)
-    if not chosen and strict then
+    local deferred=strict and experimental and preferred and alive(preferred)
+        and not State.IsPlayerExcluded(preferred) and State.IsCombatTarget("Knife",preferred)
+    if not chosen and strict and not deferred then
         State.Stats.SkippedKnifeThrows += 1
         knifeFeedback("No clear throw target"); return false
     end
@@ -24207,7 +24330,7 @@ local function startThrow(record, preferred, strict, canRelease)
     record.Charging=true
     record.ThrowToken+=1
     local token=record.ThrowToken
-    local chargedTarget=chosen and chosen.Player
+    local chargedTarget=chosen and chosen.Player or deferred and preferred
     local chargedCharacter=chargedTarget and chargedTarget.Character
     record.ThrowTargetUserId=chargedTarget and chargedTarget.UserId
     record.LastThrow=os.clock()
@@ -24241,12 +24364,34 @@ local function startThrow(record, preferred, strict, canRelease)
             if (strict or (chargedTarget and State.Config.RequireClearKnifeTarget)) and not State.Config.KnifeAim then
                 cancel("Throw cancelled: knife prediction disabled"); return
             end
+            if State.Config.KnifeTargetSideShot and not State.Config.KnifeAim then
+                cancel("Throw cancelled: experimental wall-safe knife prediction disabled")
+                return
+            end
             local originFrame=handle.CFrame
             local lockTarget=strict==true
             local targetFrame,targetName,solution
+            local sourceMode,sourceStuds="KnifeHandle",nil
+            local selectedAt=handle.Position
+            local usingAlternate=false
+            if State.Config.KnifeTargetSideShot and State.Config.KnifeAim then
+                local alternate,aimFrame,aimSolution,aimName=
+                    targetSideKnifeThrow(record,originFrame,chargedTarget,strict)
+                if alternate and aimFrame then
+                    originFrame,targetFrame,solution,targetName=alternate,aimFrame,aimSolution,aimName
+                    usingAlternate=true
+                    sourceMode="KnifeTargetSideExperimental"
+                    sourceStuds=State.LastKnifeTargetSideScan.SelectedStuds
+                else
+                    State.Stats.SkippedKnifeThrows+=1
+                    cancel("Throw cancelled: "..(State.LastKnifeTargetSideScan and State.LastKnifeTargetSideScan.Status
+                        or "no valid target-side knife trajectory"))
+                    return
+                end
+            end
             -- Manual input chooses a fresh, on-screen candidate at release.
             -- Strict automatic actions keep their explicitly charged target.
-            if strict or State.Config.KnifeAim then
+            if not usingAlternate and (strict or State.Config.KnifeAim) then
                 targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,not strict)
                 -- A moving/jumping thrower can shift the handle during a costly
                 -- release-time scan. Recompute once from the real new origin,
@@ -24266,7 +24411,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if not targetFrame then
                 State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target no longer clear"); return
             end
-            if (handle.Position-originFrame.Position).Magnitude>.25 then
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
                 if strict then
                     -- Movement can be legitimate during the release scan.
                     -- Recompute the intercept from the *current* handle up
@@ -24309,7 +24454,7 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             -- A final movement check covers the interval after the last
             -- solve, not merely shifts that happened between prior scans.
-            if (handle.Position-originFrame.Position).Magnitude>.25 then
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
                 if strict then
                     State.Stats.SkippedKnifeThrows+=1
                     cancel("Throw cancelled: knife muzzle moved after final aim")
@@ -24323,7 +24468,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if solution and (not alive(solution.Player) or solution.Player.Character~=solution.Character
                 or State.IsPlayerExcluded(solution.Player)
                 or not clearPath(originFrame.Position,targetFrame.Position,solution.Character)) then
-                if strict then
+                if strict or usingAlternate then
                     State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target or firing path changed"); return
                 end
                 targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
@@ -24331,6 +24476,24 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             if State.ExcludedPlayerInShotPath(originFrame.Position,targetFrame.Position) then
                 State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: excluded player in firing path"); return
+            end
+            if usingAlternate and (handle.Position-selectedAt).Magnitude>1 then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: actual knife handle moved during alternate-origin scan")
+                return
+            end
+            if usingAlternate then
+                local clear,reason=knifeProjectilePathClear(originFrame.Position,targetFrame.Position,
+                    solution and solution.Character)
+                if not clear then
+                    State.Stats.SkippedKnifeThrows+=1
+                    if State.LastKnifeTargetSideScan then
+                        State.LastKnifeTargetSideScan.Status="Blocked at release: "..tostring(reason)
+                        State.LastKnifeTargetSideScan.WallRejected+=1
+                    end
+                    cancel("Throw cancelled: "..tostring(reason))
+                    return
+                end
             end
             if not ready(record) or record.ThrowToken~=token then cancel(); return end
             remote:FireServer(originFrame,targetFrame)
@@ -24340,8 +24503,11 @@ local function startThrow(record, preferred, strict, canRelease)
             State.LastRequest={Weapon="Knife",Target=targetName,Position=targetFrame.Position,
                 LeadTime=solution and solution.LeadTime,AimPart=solution and solution.AimPart,
                 VelocitySource=solution and solution.VelocitySource,ManualFallback=manual,
-                FloorCorrected=manualLift}
+                FloorCorrected=manualLift,OriginMode=sourceMode,OriginStuds=sourceStuds,
+                SentAt=os.clock()}
             knifeFeedback(manual and "Knife thrown toward your cursor (no clear assist target)"
+                or usingAlternate and ("Experimental knife origin %d studs; server hit unconfirmed")
+                    :format(sourceStuds or 0)
                 or targetName and ("Knife thrown toward "..targetName) or "Knife throw sent")
             stopTracks(record); playTrack(record,"ThrowKnife")
             local sound=handle:FindFirstChild("Throw")
@@ -32271,6 +32437,17 @@ local createMobileUI = function(C)
     option(knife,"Knife triggerbot","KnifeTriggerbot","Fast assisted stabs at clear on-screen opponents within 6.5 studs. Cursor contact is not required.")
     mobile.KnifeTriggerbotStatus=knife:Paragraph({Title="Triggerbot status",Desc="Off"})
     option(knife, "Knife throw prediction", "KnifeAim", "Leads throws to where players will be.")
+    option(knife, "Knife magic throw (experimental)", "KnifeTargetSideShot",
+        "Separate from Sheriff P-mode. Attempts a clear source near the opponent. Swept wall checks stop blocked throws instead of sending them at cover. Server acceptance is unverified.")
+    mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
+        Desc="3 to 1000 studs; default 10. The actual offset may be shorter to avoid walls. A blocked shot is cancelled.",
+        Step=1,Value={Min=3,Max=1000,Default=State.Config.KnifeTargetSideStuds},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.KnifeTargetSideStuds=targetSideStudLimit(value)
+        end})
+    mobile.KnifeTargetSideStatus=knife:Paragraph({Title="Knife magic throw result",
+        Desc="OFF. Enable to try wall-safe knife origin selection; server hit unverified."})
     option(knife, "All-direction knife aim", "KnifeAllDirections", "Also target players off screen.")
     option(knife, "Lock assisted throw target", "RequireClearKnifeTarget",
         "Keep a selected target during a charged throw. Manual throws without a target use your cursor.")
@@ -33747,6 +33924,18 @@ local createMobileUI = function(C)
                 or scan and os.clock()-scan.At<12 and scan.Status
                 or "ON. Manual and eligible on-screen trigger shots can try target-side origins; server acceptance unverified."
             updateDescription(mobile.TargetSideShotStatus,"TargetSideShot",summary)
+        end
+        if mobile.KnifeTargetSideStatus then
+            local scan=State.LastKnifeTargetSideScan
+            local feedback=State.KnifeFeedback
+            local summary=not State.Config.KnifeTargetSideShot
+                and "OFF. Enable knife magic throw in the Knife tab."
+                or scan and os.clock()-scan.At<12
+                    and (scan.Status..(" | Wall rejects: %d | Candidates: %d | Invisible: %s")
+                        :format(scan.WallRejected,scan.CandidatesTried,scan.InvisibilityPhase))
+                or feedback and os.clock()<(feedback.Until or 0) and feedback.Message
+                or "ON. Aimed knife throws check wall geometry; server hits remain unverified."
+            updateDescription(mobile.KnifeTargetSideStatus,"KnifeTargetSide",summary)
         end
         if mobile.MapVoteStatus then
             local r=State.MapVote
