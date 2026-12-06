@@ -17937,7 +17937,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.88"
+State.Version = "1.0.0-rc.89"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18005,7 +18005,7 @@ function State.GetSupportSnapshot()
     flags.KillAll=State.KillAll and State.KillAll.Active==true or false
     for _, name in ipairs({"GunRequests", "GunReplies", "GunTargetHits", "GunMisses", "GunUnconfirmed",
         "SkippedGunShots", "KnifeRequests", "SkippedKnifeThrows", "StabRequests", "StabContactReports",
-        "StabSweepErrors"}) do
+        "StabSweepErrors", "WeaponRestoreFailures"}) do
         stats[name] = State.Stats[name] or 0
     end
     local performance = {}
@@ -23255,7 +23255,21 @@ local function restoreHandler(item)
     local backup = record.Backup
     if owned(item) and backup then
         local equipped = item.Parent == player.Character
-        if equipped then item.Parent = player:FindFirstChild("Backpack") end
+        local backpack = player:FindFirstChild("Backpack")
+        local reEquip = equipped and backpack~=nil
+        if reEquip then
+            -- A round reset can destroy a knife between the ownership check
+            -- and this assignment. Roblox then locks Parent on the dead tool.
+            -- Never abort the entire weapon update because of that old knife.
+            local moved = pcall(function() item.Parent = backpack end)
+            if not moved or item.Parent~=backpack then
+                if State.Stats then
+                    State.Stats.WeaponRestoreFailures=(State.Stats.WeaponRestoreFailures or 0)+1
+                end
+                pcall(function() backup:Destroy() end)
+                return
+            end
+        end
         -- The native clients move these objects during initialization. Put them
         -- back before starting the saved script, or its WaitForChild never finishes.
         if record.Kind == "Knife" then
@@ -23285,9 +23299,18 @@ local function restoreHandler(item)
                 end
             end
         end
-        backup.Parent = item
-        backup.Enabled = record.NativeEnabled
-        if equipped then
+        local restored=pcall(function()
+            backup.Parent = item
+            backup.Enabled = record.NativeEnabled
+        end)
+        if not restored then
+            if State.Stats then
+                State.Stats.WeaponRestoreFailures=(State.Stats.WeaponRestoreFailures or 0)+1
+            end
+            pcall(function() backup:Destroy() end)
+            return
+        end
+        if reEquip then
             local char = player.Character
             task.delay(0.15, function()
                 -- A subsequent takeover destroys this clone, cancelling re-equip.
@@ -27560,7 +27583,8 @@ local installKillAura=function(C)
         aura.Enabled,State.Config.KillAura=true,true
         aura.NextScanAt=nil
         aura.Character=player.Character
-        aura.Status="On  ·  waiting for an eligible knife role"
+        aura.Status=knifeUser() and "On  ·  checking knife and nearby targets"
+            or "On  ·  waiting for an eligible knife role"
         refresh(); return true,aura.Status
     end
     function State.StopKillAll(message)
@@ -27699,6 +27723,16 @@ local installKillAura=function(C)
                 pause("Waiting for your knife"); return
             end
             local attackReady,readinessReason=C.CanStab(item)
+            -- A destroyed knife can leave its old handler behind during a round
+            -- transition. Retry normal weapon registration at most twice a second
+            -- when an equipped, valid knife has no active handler.
+            local weaponRecord=State.WeaponHandlers and State.WeaponHandlers[item]
+            if not attackReady and (not weaponRecord or not weaponRecord.Active)
+                and C.Prepare and (not aura.LastPrepare or clock()-aura.LastPrepare>=.5) then
+                aura.LastPrepare=clock()
+                C.Prepare()
+                attackReady,readinessReason=C.CanStab(item)
+            end
             local canAttack=attackReady and clock()-aura.LastAttempt>=.85
             if not batch.Active and not canAttack then aura.Status=readinessReason or "Knife cooling down"; return end
             local best,bestChar,bestPart,bestDistance
@@ -27843,6 +27877,7 @@ local installKillAura=function(C)
                 if contact==true then aura.Contacts+=1 end
                 aura.LastDistance=bestDistance
                 aura.Status=(why or "Swing sent; damage unconfirmed")..("  ·  @%s  ·  %.1f studs"):format(best.Name,bestDistance)
+                    ..(bestDistance>6.5 and "  ·  extended range; server may reject" or "")
             else aura.Status=why or "Waiting for a ready knife" end
 
         end)
@@ -30645,7 +30680,10 @@ local installKeybinds=function(C)
         {Id="KillAura",Title="Kill aura",Default="K",Run=function()
             local ok,message=State.SetKillAura(not cfg.KillAura)
             if ok==false then return nil,tostring(message),true end
-            return cfg.KillAura end},
+            if cfg.KillAura and State.MobileUI and State.MobileUI.MenuOpen and State.MobileUI.Window then
+                pcall(function() State.MobileUI.Window:Close() end)
+            end
+            return nil,message or (cfg.KillAura and "Kill aura enabled" or "Kill aura off") end},
         {Id="ESP",Title="Player ESP",Default="V",Run=function() flip("ESP"); C.UpdateVisuals(); return cfg.ESP end},
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
@@ -30769,10 +30807,14 @@ local installKeybinds=function(C)
         return true,"Keybinds reset"
     end
     function keys.Press(input,processed)
-        if processed or not State.Running or input.UserInputType~=Enum.UserInputType.Keyboard then return nil end
-        if C.InputMode()~="PC" or UIS:GetFocusedTextBox() then return nil end
+        if not State.Running or input.UserInputType~=Enum.UserInputType.Keyboard then return nil end
         local name=input.KeyCode.Name
-        if State.MobileUI and State.MobileUI.MenuOpen and name~=cfg.Keybinds.StreamerMode then return nil end
+        local focusedBox=UIS:GetFocusedTextBox()
+        local menuAura=State.MobileUI and State.MobileUI.MenuOpen and name==cfg.Keybinds.KillAura
+        if processed and not (menuAura and not focusedBox) then return nil end
+        if C.InputMode()~="PC" or focusedBox then return nil end
+        if State.MobileUI and State.MobileUI.MenuOpen
+            and name~=cfg.Keybinds.StreamerMode and name~=cfg.Keybinds.KillAura then return nil end
         for _,action in ipairs(actions) do
             if cfg.Keybinds[action.Id]==name then
                 if action.Special then return nil end -- the menu binds these itself

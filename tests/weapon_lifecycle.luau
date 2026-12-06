@@ -23,7 +23,7 @@ function player:FindFirstChild(name) return name=="Backpack" and backpack or nil
 function player:FindFirstChildOfClass(name)
     return name=="PlayerGui" and playerGui or nil
 end
-local State={Running=true,Config={Aim=true,MagicBullet=true,SpeedBoost=false,WalkSpeed=24},WeaponHandlers={},
+local State={Running=true,Config={Aim=true,MagicBullet=true,SpeedBoost=false,WalkSpeed=24},WeaponHandlers={},Stats={},
     CanUseCombatWeapon=function() return true end}
 local scheduled={}
 local task={delay=function(_,callback) table.insert(scheduled,callback) end}
@@ -236,5 +236,26 @@ do
     check(equips==previous+1 and knife.Parent==character,
         "delayed restore still returns the original equipped weapon when no new tool was selected")
     character.EquippedTool=nil
+end
+do
+    local knife=makeTool("Knife",true)
+    takeOver(knife)
+    local backup=State.WeaponHandlers[knife].Backup
+    local parent=knife.Parent
+    rawset(knife,"Parent",nil)
+    setmetatable(knife,{
+        __index=function(_,key) if key=="Parent" then return parent end end,
+        __newindex=function(self,key,value)
+            if key=="Parent" then error("The Parent property of Knife is locked") end
+            rawset(self,key,value)
+        end,
+    })
+    local before=State.Stats.WeaponRestoreFailures or 0
+    local scheduledBefore=#scheduled
+    local ok=pcall(restoreHandler,knife)
+    check(ok and State.WeaponHandlers[knife]==nil and State.Stats.WeaponRestoreFailures==before+1,
+        "destroyed knife with locked Parent never crashes the weapon update")
+    check(backup.Destroyed and #scheduled==scheduledBefore,
+        "destroyed knife backup is discarded without scheduling a stale re-equip")
 end
 print(passed.." weapon lifecycle assertions passed")

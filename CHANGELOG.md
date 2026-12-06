@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.89 — 2026-12-06
+
+- Fix a live-observed weapon cleanup exception after a knife is destroyed during a round transition: restoring a saved client script now guards parent changes and clears the obsolete backup if the old Knife has a locked `Parent`. This prevents a single stale weapon from aborting subsequent updates.
+- **K** now works from the open script menu when no text box is focused; enabling it closes the menu, and the notification displays Aura's real readiness state instead of an unconditional success label. Repeating K still disables Aura, and typing/other keybinds keep their previous safeguards.
+- When an owned equipped Knife lacks an active weapon handler, Aura retries the normal registration path with a 0.5-second minimum interval. It keeps knife-role, visibility, distance and cooldown checks and does not force a remote attack.
+- Clarify when a contact was sent from beyond 6.5 studs: extended selection radius does not bypass server melee validation. Preserve Sheriff-first, selected-player and nearest targeting priority.
+- Add an aggregate `WeaponRestoreFailures` support counter without exposing player or weapon identifiers, plus source-backed regressions for the locked-parent race, missing handler recovery, extended-range feedback and open-menu K behavior.
+
 ## 1.0.0-rc.88 — 2026-12-03
 
 - Add an explicit gun-trigger mode selector in Sheriff → Gun Aim. **Center FOV** preserves the previous behavior and saved radius; **Full screen** temporarily ignores that radius without overwriting it; **Crosshair ray** requires a direct center-camera ray intersecting an eligible visible gun body part, then strictly locks the regular gun validator to that opponent.

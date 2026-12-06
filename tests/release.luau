@@ -4,7 +4,7 @@ local function check(value,message)
 end
 do
     local State={Version="1.0.0-rc.1",Build="test",ReleaseChannel="Release candidate",Running=true,
-        Config={Aim=true,ExcludedPlayers={SecretPlayer=true}},Stats={GunRequests=2,StabSweepErrors=4,SecretKey="do not include"},
+        Config={Aim=true,ExcludedPlayers={SecretPlayer=true}},Stats={GunRequests=2,StabSweepErrors=4,WeaponRestoreFailures=2,SecretKey="do not include"},
         WeaponHandlers={[{}]={}},Connections={{Connected=true},{Connected=false},{}},PendingGun={{}},
         Performance={Selections=5,TargetName="do not include"},Target="PrivatePlayer"}
     local Players={GetPlayers=function() return {{},{}} end}
@@ -21,6 +21,8 @@ do
     check(report.Target==nil and report.Settings.ExcludedPlayers==nil and report.Stats.SecretKey==nil
         and report.Performance.TargetName==nil,"support report excludes identity and arbitrary secret fields")
     check(report.Stats.StabSweepErrors==4,"support reports aggregate blade-scan failures without raw error data")
+    check(report.Stats.WeaponRestoreFailures==2,
+        "support report counts dead-tool restore failures without exposing weapon or player identifiers")
     check(not report.Capabilities.Clipboard and not report.Capabilities.FileWrite,"missing optional capabilities are reported")
     toclipboard=function() end; readfile=function() end; isfile=function() end
     report=State.GetSupportSnapshot()
@@ -440,6 +442,27 @@ do
     ok,message=State.SetKeybind("Noclip","Backspace")
     check(ok and message=="Noclip unbound" and cfg.Keybinds.Noclip=="None","Backspace clears a keybind")
     check(press("K")=="Waiting until you are murderer" and not cfg.KillAura and tones[#tones]=="warn","a refused action shows why as a warning")
+    local originalAura=State.SetKillAura
+    local closes=0
+    State.MobileUI.MenuOpen=true
+    State.MobileUI.Window={Close=function()
+        closes+=1
+        State.MobileUI.MenuOpen=false
+    end}
+    State.SetKillAura=function(enabled)
+        cfg.KillAura=enabled
+        return true,enabled and "On  ·  checking knife and nearby targets" or "Off"
+    end
+    check(press("K",true)=="On  ·  checking knife and nearby targets"
+        and cfg.KillAura and closes==1 and not State.MobileUI.MenuOpen,
+        "K activates aura and closes the menu while showing the real readiness status")
+    focused={}
+    check(press("K",true)==nil and cfg.KillAura,
+        "typing in a focused box never triggers the aura shortcut")
+    focused=nil
+    check(press("K")=="Off" and not cfg.KillAura,
+        "pressing K again immediately disables Kill Aura")
+    State.SetKillAura=originalAura
     local setInvisibility=State.SetInvisibility
     function State.SetInvisibility() cfg.Invisibility=false; return false,"A living, unseated character with its original root is required" end
     check(press("F8")=="A living, unseated character with its original root is required" and tones[#tones]=="warn",

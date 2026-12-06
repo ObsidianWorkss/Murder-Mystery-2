@@ -188,6 +188,8 @@ do
     check(f.Aura.Attempts==1 and f.Aura.Contacts==1 and f.State.LastStabContact.Source=="AuraReachAttempt",
         "extended aura attempts body contact at the configured extended range")
     check(f.State.GetKillAuraRange()==1000 and f.Aura.LastDistance==20,"extended range defaults to the 1000-stud attempt radius")
+    check(f.Aura.Status:find("extended range; server may reject",1,true)~=nil,
+        "remote melee attempts beyond normal reach report possible server rejection")
     f.State.SetAuraReachRange(10); f.Step(1)
     check(f.Aura.Attempts==1,"reducing extended range excludes the previous target")
     f.State.SetAuraExtendedReach(false)
@@ -197,6 +199,19 @@ do
     check(f.State.SetKillAuraRange(100) and f.State.GetKillAuraRange()==100 and f.State.Config.KillAuraRange==100,"main aura slider updates the active extended range beyond 6.5 studs")
     local before=f.Cancels; f.State.SetKillAuraRange(4)
     check(f.Cancels>before,"normal range changes cancel outstanding aura contacts")
+end
+
+do
+    local f=fixture()
+    f.Enable()
+    f.State.WeaponHandlers={}
+    f.Context.Prepare=function()
+        f.PrepareRetries=(f.PrepareRetries or 0)+1
+        f.State.WeaponHandlers[f.Knife]=f.Record
+    end
+    f.Step()
+    check(f.Aura.Attempts==1 and f.Aura.Contacts==1 and f.PrepareRetries==1,
+        "equipped knife lacking a handler is re-registered before aura gives up")
 end
 
 do

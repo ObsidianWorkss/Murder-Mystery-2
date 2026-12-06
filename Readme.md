@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.88-7499ff" alt="Version 1.0.0-rc.88">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.89-7499ff" alt="Version 1.0.0-rc.89">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.88.** **Sheriff → Gun Aim** now offers three distinct gun-trigger behaviors: **Center FOV** (current default, 0–600 px), **Full screen** (any eligible visible opponent), and **Crosshair ray** (only when a real camera-center ray intersects an exposed eligible body part). Every automatic request still uses the original gun path, prediction, bystander and server-timing validation. An optional lightweight **Show gun trigger FOV** setting draws a non-interactive circle aligned with the camera viewport, without adding any render-loop work. Trigger diagnostics now include measured selection cost, scan counts and an estimated frame rate. Existing **semicolon (;)** camera tracking, first-person and shift-lock support, key access, gun cooldowns and emergency stop remain unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.89.** Fix **K / Kill Aura** feedback and weapon recovery: pressing K while the menu is open (but not while typing) now toggles Aura, closes the menu when enabled, and shows whether it is checking for a knife or waiting for an eligible knife role. Aura retries normal weapon-handler setup if an equipped knife has no active handler. A round-reset race involving a destroyed Knife's locked `Parent` property can no longer abort weapon restoration; aggregated recovery failures appear in the support report. **Extended-range contact requests are still server-validated** and are explicitly reported as unconfirmed; a contact request is not proof of damage. Existing role checks, player exclusions, target priority, cooldowns, and **rc.88** gun-trigger modes remain intact. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

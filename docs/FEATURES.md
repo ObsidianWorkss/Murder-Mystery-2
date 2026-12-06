@@ -2,7 +2,7 @@
 
 [Overview](../Readme.md) · [Support](SUPPORT.md) · [Validation](../tests/VALIDATION.md)
 
-Detailed behavior and controls for **v1.0.0-rc.88**. Experimental actions remain subject to server validation.
+Detailed behavior and controls for **v1.0.0-rc.89**. Experimental actions remain subject to server validation.
 
 ## Halloween and event modes
 
@@ -68,7 +68,7 @@ Automatic gun requests respect a **1.5-second** readiness interval. Manual assis
 
 ### Using kill aura
 
-Enable **Murderer → Kill Aura → Kill aura**, or press **K** after closing the menu. **Equip knife for aura** equips your knife automatically. While you are murderer, aura selects a clear nearby body part, swings, and sends its contact report without waiting for your blade to touch the player. It checks alternative body parts when the target's center is behind cover.
+Enable **Murderer → Kill Aura → Kill aura**, or press **K** from gameplay or from an open menu. Pressing K in the menu closes it when Aura turns on, unless you are typing in a text field. The K notification reports whether Aura is checking for your knife/targets or waiting for a knife-capable role; enabling it is not an instant kill. **Equip knife for aura** equips your knife automatically. An equipped knife with a missing handler is re-registered through the normal weapon setup path. While you are murderer, aura selects a clear body part, swings, and sends its contact report without waiting for a physical blade touch. It checks alternative body parts when the target's center is behind cover.
 
 **Aura range** controls the active attempted radius from **1–1,000 studs, default 1,000**. Previous default ranges of 6 or 60 and the old 200-stud maximum upgrade once; other custom active ranges are preserved. This is a client selection radius, not a measured server damage limit. Distant aura contacts can still be rejected.
 
@@ -208,7 +208,7 @@ Experimental actions can be rejected or corrected by the server. Use **Stop all 
 - **Triggerbot does nothing:** check its status card, close the menu, equip the weapon, and enable Aim assist and Gun aim. The target must be visible on screen with a clear firing path; predicted gun aim must stay on screen too. Knife triggerbot needs a visible opponent within 6.5 studs. Neither requires a direct cursor hit. Both reset to off after reload; press T or tap the phone's Trigger shortcut to enable them. Kill aura pauses triggerbot while aura runs.
 - **Knife won't throw:** check cooldown and clear-target protection. A cancelled charge releases its local cooldown; press throw again after repositioning.
 - **Stab misses:** the opponent must be nearby and unobstructed. Server validation can still reject contact attempts.
-- **Aura does nothing:** enable Kill aura with K outside the menu, confirm your role is murderer, and check its status. Aura range changes the active radius; increasing it does not force distant damage. Teleports and stop controls can switch aura off; normal respawns now keep it enabled.
+- **Aura does nothing:** press K while not typing (inside the MM2 menu is now supported) and read the resulting status; confirm that your current mode allows a knife and that you actually own a usable Knife. Aura may temporarily wait for a round, respawn, weapon cooldown, handler setup, unobstructed opponent or menu closure. If a destroyed Knife was rejected during recovery, the support report's `Stats.WeaponRestoreFailures` counter increases without breaking the remaining weapon update. **Aura range is a client selection radius, not guaranteed damage range**; an extended-range contact attempt may be rejected by the server. Teleports and stop controls can still switch Aura off.
 - **1 does not equip:** check Settings → General → Weapon equip status. The native hotbar may not have delivered the equip, the tool may be unavailable, or an input/character transition may have cancelled it. The recovery only retries unchanged backpack weapons; normal holstering remains native.
 - **Controls stop responding:** close the menu and any focused text box. Try camera repair or unload and reload.
 - **Optional feature unavailable:** check the feature's status in the menu; required executor functionality may be missing.
