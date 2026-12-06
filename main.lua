@@ -23727,7 +23727,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                         if not ok then scan.SolveErrors+=1 end
                         if ok and solution and solution.Player==other then
                             scan.Solved+=1
-                            local score=solution.CursorDistance or math.huge
+                            -- Manual P-mode ranks eligible targets by world
+                            -- distance, not by the cursor location.
+                            local score=not onScreenOnly and (torso.Position-muzzleFrame.Position).Magnitude
+                                or (solution.CursorDistance or math.huge)
                             if not bestScore or score<bestScore then
                                 bestScore=score
                                 scan.SelectedStuds=candidate.Studs
@@ -23773,11 +23776,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         targetFrame,targetName,solution,aimError=selectAim()
         if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
     end
-    -- The native GunClient lets a real player click toward the cursor even
-    -- without an aim-assist candidate. Do not swallow that manual input.
-    -- Never apply this fallback to the automatic triggerbot or a locked target.
+    -- Native cursor shots remain available when P-mode is OFF. While P-mode
+    -- is ON, an unsolved target must not silently become a wall/cursor shot.
     local manual=false
-    if not targetFrame and not strict and not onScreenOnly then
+    if not targetFrame and not State.Config.TargetSideShot and not strict and not onScreenOnly then
         local ok,cursorFrame=pcall(weapon.GetMouseTargetCFrame,weapon)
         if ok and typeof(cursorFrame)=="CFrame" and finite(cursorFrame.Position) then
             targetFrame,manual=cursorFrame,true
@@ -23785,7 +23787,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     if not targetFrame or typeof(targetFrame)~="CFrame" or not finite(targetFrame.Position) then
         local scan=onScreenOnly and State.LastGunScan
-        return skip(scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
+        local alternateScan=State.Config.TargetSideShot and State.LastTargetSideScan
+        return skip(alternateScan and alternateScan.Status or scan and scan.Eligible==0 and "Shot skipped: no eligible gun opponent"
             or scan and scan.Failure=="OutsideTriggerFOV" and "Shot skipped: opponent outside gun trigger FOV"
             or scan and scan.OnScreen==0 and "Shot skipped: no eligible opponent visible on screen"
             or scan and scan.Failure=="TimingUncertain" and "Shot skipped: target timing rays did not agree"
@@ -27674,6 +27677,7 @@ local installKillAura=function(C)
     batch.History,batch.Reasons,batch.RetryTargets={},{},{}
     State.Config.KillAura=false
     if State.Config.AuraEquipKnife==nil then State.Config.AuraEquipKnife=true end
+    if State.Config.AuraRangedThrows==nil then State.Config.AuraRangedThrows=true end
     local function range(value)
         local n=tonumber(value)
         return n and n==n and n>=1 and n<=1000 and n or nil
@@ -28124,7 +28128,17 @@ local installKillAura=function(C)
             end
             aura.NextScanAt=nil
             if best.Character~=bestChar or State.IsPlayerExcluded(best) or not C.IsAlive(best) then return end
-            local accepted,why,contact=C.Stab(item,best,bestPart)
+            local ranged=bestDistance>6.5 and State.Config.AuraRangedThrows
+            local accepted,why,contact
+            if ranged then
+                if not State.Config.KnifeAim then
+                    aura.Status="Ranged target found; enable Knife throw prediction"
+                    return
+                end
+                accepted,why=C.Throw(item,best)
+            else
+                accepted,why,contact=C.Stab(item,best,bestPart)
+            end
             aura.TargetId=accepted and best.UserId or nil
             if accepted then
                 aura.Attempts+=1; aura.LastAttempt=clock()
@@ -28133,6 +28147,11 @@ local installKillAura=function(C)
                 aura.Status=(why or "Swing sent; damage unconfirmed")..("  ·  @%s  ·  %.1f studs"):format(best.Name,bestDistance)
                     ..(bestDistance>6.5 and "  ·  extended range; server may reject" or "")
             else aura.Status=why or "Waiting for a ready knife" end
+            if ranged and accepted then
+                aura.Status=("Aimed knife throw charging at %s (%.1f studs); server hit unconfirmed")
+                    :format(best.Name,bestDistance)
+                    ..(State.Invis and State.Invis.Active and " | invisible: server validation unknown" or "")
+            end
 
         end)
         if not ok then State.StopKillAura("Stopped: "..tostring(message)) end
@@ -28219,19 +28238,25 @@ local function auraBurst(item,candidates)
 end
 local function auraThrow(item,target)
     local batch=State.KillAll
-    if not batch or not batch.Active or batch.Mode~="Aimed throws" or not State.CanAuraContact() then return false,"Kill all paused" end
+    local queued=batch and batch.Active
+    if queued and batch.Mode~="Aimed throws" then return false,"Kill all is not in aimed-throw mode" end
+    if not queued and not State.Config.AuraRangedThrows then return false,"Ranged aura throws disabled" end
+    if not State.CanAuraContact() then return false,"Aura paused" end
     if not State.Config.KnifeAim then return false,"Turn on Knife throw prediction for aimed throws" end
     local record=State.WeaponHandlers[item]
     if not record or not auraKnifeReady(item) then return false,"Knife cooling down" end
-    local generation=batch.Targets
+    local generation=queued and batch.Targets
     local accepted=startThrow(record,target,true,function()
         local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
         local root=target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-        return batch.Active and batch.Mode=="Aimed throws" and batch.Targets==generation and State.CanAuraContact()
+        return (not queued or batch.Active and batch.Mode=="Aimed throws" and batch.Targets==generation)
+            and State.CanAuraContact() and alive(target)
+            and not State.IsPlayerExcluded(target) and State.IsCombatTarget("Knife",target)
             and own and root and (root.Position-own.Position).Magnitude<=State.GetKillAuraRange()
     end)
-    record.KillAllThrow=accepted and record.Charging or nil
-    return accepted,accepted and "Aimed throw charging; damage unconfirmed"
+    if queued then record.KillAllThrow=accepted and record.Charging or nil
+    else record.AuraThrow=accepted and record.Charging or nil end
+    return accepted,accepted and "Aimed knife throw charging; server hit unconfirmed"
         or State.KnifeFeedback and State.KnifeFeedback.Message or "Waiting for a clear throw"
 end
 installKillAura({State=State,Player=player,Players=Players,RunService=RunService,UIS=UIS,Connect=connect,
@@ -28252,8 +28277,9 @@ installKillAura({State=State,Player=player,Players=Players,RunService=RunService
     end,
     CancelStab=function()
         for _,record in pairs(State.WeaponHandlers) do
-            if record.KillAllThrow then
+            if record.KillAllThrow or record.AuraThrow then
                 record.KillAllThrow=nil
+                record.AuraThrow=nil
                 if record.Charging then
                     record.ThrowToken+=1; record.Charging=false; record.LastThrow=-math.huge
                     pcall(stopTracks,record)
@@ -32161,7 +32187,7 @@ local createMobileUI = function(C)
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
-        "P toggles experimental shot origins. The slider controls the maximum origin offset; a shorter clear offset may be used. Server acceptance is not guaranteed.")
+        "P: manual clicks anywhere acquire the nearest eligible murderer regardless of cursor position. Clear local target-side geometry is required. The slider controls max origin offset; server hits are unverified.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
         Desc="3-1000 studs. Default 10. The actual offset may be shorter if geometry blocks your choice; server acceptance is not guaranteed.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.TargetSideStuds},
@@ -32327,6 +32353,8 @@ local createMobileUI = function(C)
     if State.SetKillAura then
         local auraOptions=automation
         option(auraOptions,"Equip knife for aura","AuraEquipKnife","Equips your knife while aura runs.")
+        option(auraOptions,"Throw knife at ranged targets","AuraRangedThrows",
+            "Beyond 6.5 studs, use a charged aimed knife throw instead of a distant stab-contact request. Requires Knife throw prediction and clear geometry. Server hits are unverified.")
         mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range",Desc="Active radius in studs. Distant contact attempts can be rejected by the server.",Step=1,
             Value={Min=1,Max=1000,Default=State.GetKillAuraRange()},Callback=function(value)
             if syncing or not State.Running then return end

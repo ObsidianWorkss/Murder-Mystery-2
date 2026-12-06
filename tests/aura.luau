@@ -34,7 +34,7 @@ local function fixture()
     local target={Name="Target",UserId=2,Character=f.Character(5),Role="Innocent",Alive=true}
     local knife=node("Knife","Tool",player.Character); knife.Enabled=true
     local record={Item=knife,ThrowToken=0,Active=true,LastStab=-math.huge,LastThrow=-math.huge,StabbingUntil=0}
-    local State={Running=true,Config={Aim=true,AuraExtendedReach=false,AuraEquipKnife=true,KillAuraRange=6},
+    local State={Running=true,Config={Aim=true,AuraExtendedReach=false,AuraEquipKnife=true,AuraRangedThrows=false,KillAuraRange=6},
         WeaponHandlers={[knife]=record},Stats={StabRequests=0,StabContactReports=0},
         IsPlayerExcluded=function(p) return p.Excluded==true end}
     f.Players={player,target}
@@ -103,6 +103,10 @@ local function fixture()
         CancelStab=function()
             f.Cancels+=1
             if f.CancelFail then return false,"cleanup failed" end
+            if record.AuraThrow or record.KillAllThrow then
+                record.AuraThrow,record.KillAllThrow=nil,nil
+                if record.Charging then record.Charging=false;record.ThrowToken+=1 end
+            end
             if record.AuraStab then record.AuraStab=false; record.StabbingUntil=0 end
             return true
         end}
@@ -199,6 +203,42 @@ do
     check(f.State.SetKillAuraRange(100) and f.State.GetKillAuraRange()==100 and f.State.Config.KillAuraRange==100,"main aura slider updates the active extended range beyond 6.5 studs")
     local before=f.Cancels; f.State.SetKillAuraRange(4)
     check(f.Cancels>before,"normal range changes cancel outstanding aura contacts")
+end
+
+do
+    local f=fixture()
+    f.State.Config.KnifeAim=true
+    f.State.Config.AuraRangedThrows=true
+    f.State.SetKillAuraRange(50)
+    f.Target.Character=f.Character(20)
+    f.Enable(); f.Step()
+    check(f.ThrowTarget==f.Target and f.ThrowStrict==true and f.Record.Charging,
+        "ranged aura charges a target-locked native throw instead of remote stab contact")
+    check(f.State.Stats.StabRequests==0 and f.State.Stats.StabContactReports==0
+        and f.Aura.Attempts==1 and f.Aura.Contacts==0,
+        "ranged attack never counts a knife contact or server elimination")
+    check(f.Aura.Status:find("unconfirmed",1,true),
+        "ranged aura explicitly says server hit remains unconfirmed")
+    check(f.ReleaseGuard(),"ranged aura continues only while target and action remain eligible")
+    f.Target.Excluded=true
+    check(not f.ReleaseGuard(),"protected target cannot complete a charged throw")
+    f=fixture();f.State.Config.KnifeAim=false;f.State.Config.AuraRangedThrows=true
+    f.State.SetKillAuraRange(50);f.Target.Character=f.Character(20);f.Enable();f.Step()
+    check(f.Aura.Attempts==0 and f.Aura.Status:find("prediction",1,true),
+        "disabled prediction blocks ranged aura rather than sending distant stab contacts")
+    f=fixture();f.State.Config.KnifeAim=true;f.State.Config.AuraRangedThrows=true
+    f.State.SetKillAuraRange(50);f.Target.Character=f.Character(5);f.Enable();f.Step()
+    check(f.Aura.Contacts==1 and not f.Record.Charging,
+        "nearby opponents still use ordinary stab assistance")
+    f=fixture();f.State.Config.KnifeAim=true;f.State.Config.AuraRangedThrows=true
+    f.State.Config.InvisibleKnife=true;f.State.Invis={Active=true,Busy=false}
+    f.State.SetKillAuraRange(50);f.Target.Character=f.Character(20);f.Enable();f.Step()
+    check(f.ThrowTarget==f.Target and f.Aura.Status:find("invisible",1,true),
+        "active local-seat invisibility permits an eligible ranged charge and reports server uncertainty")
+    check(f.ReleaseGuard(),"invisible ranged throw still checks validity at release")
+    check(f.State.StopKillAura("Stopped") and not f.Record.Charging
+        and f.Record.AuraThrow==nil and not f.ReleaseGuard(),
+        "stopping invisible aura cancels its outstanding knife charge immediately")
 end
 
 do
