@@ -1,10 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.93 — 2026-12-06
+
+- Fix Knife Triggerbot being forcibly disabled during startup despite a saved ON preference. A loaded preference now remains ON until the user disables it or an intentional stop action runs; normal game-role, input, line-of-sight and cooldown checks remain in force.
+- Add a source-extracted regression covering saved Knife Triggerbot restoration. Preserve all rc.92 Sheriff Dodge, Fake Lag Walk and other feature autosave fixes.
+
 ## 1.0.0-rc.92 — 2026-12-06
 
 - Persist Sheriff Shot Dodge through the same configuration path as other menu toggles and F1, including a saved 12–250-stud reaction radius. Prefer the equipped Sheriff's actual gun-ray attachment direction over root-body facing when available; keep role, clear-path, protected-player, juke cooldown and movement guards.
 - Preserve the live Sheriff Dodge state when upgrading an older running hub, and avoid turning saved dodge off when the previous instance unloads. The Dodge page now uses the standard toggle and status UI.
-- Persist Fake Lag Walk and its movement animation speed, the chosen auto-knife-dodge state and opt-in experimental gun/knife targeting preferences. Temporary fake-death poses remain session-only and never automatically reactivate after respawning.
+- Persist Fake Lag Walk and its movement animation speed, the chosen auto-knife-dodge state, Knife Triggerbot's saved ON/OFF preference and opt-in experimental gun/knife targeting preferences. Temporary fake-death poses remain session-only and never automatically reactivate after respawning.
 - Add a **Fake death (F3)** button and current status to the Dodge page for the existing combined loader, and a **Save all settings now** button under General Settings. Regular menu toggles save immediately in addition to the existing periodic autosave.
 - Add source-backed Sheriff Dodge and save/load regression checks, including first-person muzzle direction and unload preservation. No feature guarantees a shot dodge or server-accepted damage.
 

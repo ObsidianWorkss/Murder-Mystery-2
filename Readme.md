@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.92-7499ff" alt="Version 1.0.0-rc.92">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.93-7499ff" alt="Version 1.0.0-rc.93">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.92.** Sheriff Shot Dodge now has a regular saved menu toggle and configurable 12–250-stud reaction radius, using the equipped gun's muzzle orientation when available. Fake Lag Walk, auto knife-dodge choices and experimental targeting preferences now persist across reloads. A direct **Fake death (F3)** button is included in the Dodge menu when using the combined loader, and **Settings → Save all settings now** writes changes immediately. The existing unlimited combat target range, adaptive Kill Aura, Sheriff gun targeting, protected-player checks and bundled extras are retained. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.93.** All rc.92 feature persistence improvements remain available, with an additional fix to preserve Knife Triggerbot's selected ON/OFF state across startup. Sheriff Shot Dodge saves its enabled state and 12–250-stud reaction range; Fake Lag Walk, auto knife-dodge choices and experimental targeting preferences also persist across reloads. The combined loader adds **Fake death (F3)** to the Dodge menu, and **Settings → Save all settings now** immediately writes settings. The existing unlimited combat range, adaptive Kill Aura and protected-player checks remain in place. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

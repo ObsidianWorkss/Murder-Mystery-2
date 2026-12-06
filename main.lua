@@ -18022,7 +18022,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.92"
+State.Version = "1.0.0-rc.93"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -30380,8 +30380,9 @@ local installTriggerbot=function(C)
         ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0,
         VirtualHitboxAcquisitions=0}
     State.Triggerbot=bot
-    State.Config.KnifeTriggerbot=false -- knife automation remains opt-in each launch
-    -- Gun triggerbot honors the saved or previous-session setting on reload.
+    -- Both gun and knife triggerbot retain an explicitly saved ON preference.
+    -- Server-side role, weapon, eligibility and input guards still apply.
+    State.Config.KnifeTriggerbot=State.Config.KnifeTriggerbot==true
     local focused=true
     -- Failed checks do not need to repeat their expensive target scan on every
     -- high-FPS heartbeat. A changed camera immediately invalidates the short

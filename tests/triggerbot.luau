@@ -9,7 +9,7 @@ mt.__index=function(v,k)
 end
 -- INSERT_TRIGGERBOT
 -- INSERT_EMERGENCY
-local function fixture(gun_enabled)
+local function fixture(gun_enabled,knife_enabled)
     local f={Now=10,Attempts=0,Contacts=0,Selections=0,Ready=true,Clear=true,Send=true,OnScreen=true}
     function f.Character(x)
         local c={}; c.HumanoidRootPart={Position=vec(x),Parent=c,AssemblyLinearVelocity=vec(0)}; c.Head={Position=vec(x),Parent=c}
@@ -21,7 +21,7 @@ local function fixture(gun_enabled)
     local gun={Parent=own.Character,Enabled=true}
     function gun:GetAttribute(key) return self[key] end
     local record={Item=gun,Kind="Gun",Active=true,LastGun=-math.huge,LastStab=-math.huge,LastThrow=-math.huge}
-    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=true,GunTriggerMode="Center FOV"},
+    local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=knife_enabled==true,GunTriggerMode="Center FOV"},
         WeaponHandlers={[gun]=record},PendingGun={}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
     local UIS={WindowFocusReleased={},WindowFocused={}}
@@ -104,6 +104,9 @@ do
         "changing modes invalidates stale rejected-target cache without resetting cooldown")
 end
 do
+    local restored=fixture(false,true)
+    check(restored.State.Config.KnifeTriggerbot==true,
+        "saved Knife Triggerbot ON survives setup instead of being forcibly disabled")
     local f=fixture(); f.Hold()
     check(not f.State.Config.Triggerbot and not f.State.Config.KnifeTriggerbot and f.Attempts==0,
         "fresh install starts with both automatic modes disabled")

@@ -12,6 +12,14 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+assert 'option(sheriffDefense,"Sheriff shot dodge (F1)","SheriffShotDodge"' in source, (
+    "Sheriff Dodge must use the ordinary saved menu-toggle path"
+)
+assert 'Title="Sheriff dodge reaction range"' in source, "Missing persistent dodge range control"
+assert 'settings:Button({Title="Save all settings now"' in source, "Missing direct manual settings save"
+assert 'dodgeTab:Button({Title="Fake death (F3)"' in source, (
+    "Combined-loader fake death must be directly accessible in the Dodge menu"
+)
 snapshot = source.index("GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true")
 cleanup = source.index("if env.MM2Assist and env.MM2Assist.Destroy then")
 restore = source.index("if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end")
