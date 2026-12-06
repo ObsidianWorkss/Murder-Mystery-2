@@ -17697,7 +17697,22 @@ local CollectionService = game:GetService("CollectionService")
 local GuiService = game:GetService("GuiService")
 local player = Players.LocalPlayer
 local env = (getgenv and getgenv()) or _G
-local previousConfig = env.MM2Assist and env.MM2Assist.Config
+-- Snapshot before Destroy() disarms runtime toggles; do not retain the same
+-- table reference or those shutdown mutations overwrite the user's choices.
+local previousConfig
+do
+    local existing=env.MM2Assist and env.MM2Assist.Config
+    if type(existing)=="table" then
+        local function copyConfig(source)
+            local copy={}
+            for key,value in pairs(source) do
+                copy[key]=type(value)=="table" and copyConfig(value) or value
+            end
+            return copy
+        end
+        previousConfig=copyConfig(existing)
+    end
+end
 local previousMode = {AimMode = env.MM2Assist and env.MM2Assist.AimMode,
     GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true}
 local previousStats = env.MM2Assist and env.MM2Assist.Stats
@@ -17738,7 +17753,7 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
-        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0,
+        Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -17922,6 +17937,10 @@ end
 if previousConfig and previousConfig.MagicBullet == nil then State.Config.Aim = true end
 State.Config.Invisibility = false
 State.Config.ExperimentalInvisibility = false
+State.Config.TargetSideShot = false -- Always require explicit opt-in after a reload.
+if type(State.Config.TargetSideStuds)~="number" or State.Config.TargetSideStuds~=State.Config.TargetSideStuds
+    or math.abs(State.Config.TargetSideStuds)==math.huge then State.Config.TargetSideStuds=10 end
+State.Config.TargetSideStuds=math.clamp(math.floor(State.Config.TargetSideStuds+.5),3,1000)
 State.Config.MapVoteRepeat = false
 State.Config.AutoKnifeDodge = true -- Starts on each load; off/emergency stop still work for this session.
 State.Config.StreamerMode = false -- A local companion must authenticate on each script instance.
@@ -21225,6 +21244,35 @@ local installAimFeedbackSafety = function(State)
         while #receipts>16 do table.remove(receipts,1) end
         return match,"Heuristic"
     end
+    -- A gun reply with altered geometry must not be mistaken for a confirmed
+    -- target hit. Preserve a tentative observation for diagnostics only.
+    function State.ObserveUnmatchedGunOrigin(item,origin,endpoint,character,now)
+        if typeof(item)=="Instance" and item:IsA("BasePart") then
+            local tool=item.Parent
+            if tool and tool:IsA("Tool") and tool:FindFirstChild("Handle")==item then item=tool end
+        end
+        local candidate
+        for _,pending in ipairs(State.PendingGun) do
+            local age=now-pending.SentAt
+            if pending.Item==item and pending.OwnCharacter==character and character~=nil
+                and pending.Record and pending.Record.Active~=false
+                and State.WeaponHandlers[item]==pending.Record
+                and (not pending.Target or pending.Target.Character==pending.TargetCharacter)
+                and age>=0 and age<=3 and vector(pending.Origin) then
+                if candidate then return nil end -- More than one pending request: ambiguous.
+                candidate=pending
+            end
+        end
+        if not candidate or not vector(origin) then return nil end
+        local distance=(origin-candidate.Origin).Magnitude
+        if distance<=.15 then return nil end
+        return {Kind="UnmatchedOrigin",OriginDeltaStuds=distance,
+            OriginMode=candidate.OriginMode or "CharacterMuzzle",
+            MuzzleDeltaStuds=vector(candidate.MuzzlePosition)
+                and (origin-candidate.MuzzlePosition).Magnitude or nil,
+            ShotId=candidate.ShotId,At=now,
+            Status="Unmatched gun event with a different reported origin; shot result unknown"}
+    end
 end
 
 installAimFeedbackSafety(State)
@@ -23092,8 +23140,15 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         local now = os.clock()
         local match, correlation = State.MatchGunFeedback(item,origin,endpoint,hitPart,player.Character,now)
         State.LastGunReplyCorrelation = correlation
-        if not match then return end
+        if not match then
+            if correlation=="Unmatched or stale reply" then
+                local notice=State.ObserveUnmatchedGunOrigin(item,origin,endpoint,player.Character,now)
+                if notice then State.LastGunOriginNotice=notice end
+            end
+            return
+        end
         local pending = table.remove(State.PendingGun, match)
+        State.LastGunOriginNotice=nil
         State.Stats.GunReplies += 1
         -- Show the firing animation only after the server reports a real shot.
         local shootTrack = pending.Record and pending.Record.Tracks.Shoot
@@ -23520,6 +23575,79 @@ end
 installGunPathGuard({State=State,Player=player,Players=Players,Intersects=segmentHitsBox,
     GetPassthrough=function() return CollectionService:GetTagged("WeaponPassthrough") end})
 end
+local function targetSideStudLimit(value)
+    if type(value)~="number" or value~=value or math.abs(value)==math.huge then return 10 end
+    return math.clamp(math.floor(value+.5),3,1000)
+end
+local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance)
+    if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
+        or not targetCharacter then return {} end
+    local travel=bodyPosition-muzzleFrame.Position
+    if travel.Magnitude<6 or travel.Magnitude>1500 then return {} end
+    local maxStuds=targetSideStudLimit(maxDistance)
+    -- Prefer the configured offset, then try a shorter shot or a sideways
+    -- origin when the first clear ray fails the local aim calculation.
+    -- Never send multiple requests just to probe server acceptance.
+    local side=Vector3.new(-travel.Z,0,travel.X)
+    side=side.Magnitude>.001 and side.Unit or Vector3.new(1,0,0)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={targetCharacter,player.Character}
+    params.IgnoreWater=true
+    local forward=math.min(maxStuds,math.max(3,math.floor(travel.Magnitude-2)))
+    local middle=math.max(3,math.floor(forward*.6+.5))
+    local sideMiddle=math.max(3,math.floor(maxStuds*.6+.5))
+    local directions={
+        {travel.Unit,forward},{travel.Unit,middle},{travel.Unit,3},
+        {side,maxStuds},{-side,maxStuds},{side,sideMiddle},{-side,sideMiddle},
+        {side,3},{-side,3},
+    }
+    local candidates,seen={},{}
+    for _,choice in ipairs(directions) do
+        local direction,distance=choice[1],choice[2]
+        local origin=bodyPosition-direction*distance
+        local key=("%d/%d/%d"):format(math.floor(origin.X*100+.5),
+            math.floor(origin.Y*100+.5),math.floor(origin.Z*100+.5))
+        if not seen[key] and (direction~=travel.Unit or distance<travel.Magnitude-1) then
+            seen[key]=true
+            -- Reverse ray catches solid geometry even if the candidate
+            -- starts inside a wall (which a forward ray could miss).
+            if not workspace:Raycast(bodyPosition,-direction*(distance+.25),params)
+                and clearPath(origin,bodyPosition,targetCharacter) then
+                table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),Studs=distance})
+            end
+        end
+    end
+    return candidates
+end
+local function targetSideGunFrame(muzzleFrame,bodyPosition,targetCharacter,maxDistance)
+    local candidates=targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance)
+    local first=candidates[1]
+    return first and first.Frame or nil,first and first.Studs or nil
+end
+local function targetSideScanMessage(scan)
+    if scan.Selected then
+        return ("Origin selected: %d studs (max %d). Server acceptance unverified")
+            :format(scan.SelectedStuds or 10,scan.RequestedStuds or 10)
+    end
+    if scan.Eligible==0 then return "No eligible gun target in this round" end
+    if scan.WithTorso==0 then return "Eligible targets have no available torso" end
+    if scan.OnScreenOnly and scan.ScreenRejected==scan.WithTorso then
+        return "Eligible opponents are outside the trigger screen/FOV"
+    end
+    if scan.OpenOrigin==0 then return "No locally clear origin around an eligible target" end
+    if scan.SolveErrors>0 then return "Aim prediction failed while checking alternate origin" end
+    return "Origin clear, but predicted target ray did not qualify"
+end
+local function targetSideTriggerEligible(torso, onScreenOnly)
+    if not onScreenOnly then return true end
+    local camera=workspace.CurrentCamera
+    if not camera or not torso or not State.IsAimPointOnScreen(torso.Position) then return false end
+    local point,visible=camera:WorldToViewportPoint(torso.Position)
+    if not visible or point.Z<=0 then return false end
+    local x,y,radius=State.TriggerbotScreenPolicy(camera)
+    return State.TriggerbotInFOV(point,x,y,radius)
+end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
@@ -23563,11 +23691,64 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         return typeof(v)=="Vector3" and v.X==v.X and v.Y==v.Y and v.Z==v.Z
             and math.abs(v.X)<1e8 and math.abs(v.Y)<1e8 and math.abs(v.Z)<1e8
     end
-    local originFrame=attachment.WorldCFrame
+    local muzzleFrame=attachment.WorldCFrame
+    local originFrame=muzzleFrame
     local snapshot=State.CreateGunPathSnapshot and State.CreateGunPathSnapshot()
     local sampledRootFrame=root.CFrame
     local sampledAt=os.clock()
+    local alternateFrame,alternateTarget,alternateName,alternateSolution
+    if State.Config.TargetSideShot then
+        local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
+            Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
+            ScreenRejected=0,CandidatesTried=0,
+            RequestedStuds=targetSideStudLimit(State.Config.TargetSideStuds)}
+        local bestScore
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=player and (not strict or other==preferred)
+                and alive(other) and not State.IsPlayerExcluded(other)
+                and State.IsCombatTarget("Gun",other) then
+                scan.Eligible+=1
+                local char=other.Character
+                local torso=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso")
+                    or char:FindFirstChild("LowerTorso"))
+                if torso then scan.WithTorso+=1 end
+                local onScreen=targetSideTriggerEligible(torso,onScreenOnly)
+                if torso and not onScreen then scan.ScreenRejected+=1 end
+                local candidates=torso and onScreen and targetSideGunFrames(
+                    muzzleFrame,torso.Position,char,scan.RequestedStuds) or {}
+                if #candidates>0 then
+                    scan.OpenOrigin+=1
+                    for candidateIndex=1,math.min(4,#candidates) do
+                        local candidate=candidates[candidateIndex]
+                        scan.CandidatesTried+=1
+                        State.GunPathSnapshot=snapshot
+                        local ok,solution=pcall(chooseTarget,"Gun",candidate.Frame.Position,record.Item,other,true,false)
+                        State.GunPathSnapshot=nil
+                        if not ok then scan.SolveErrors+=1 end
+                        if ok and solution and solution.Player==other then
+                            scan.Solved+=1
+                            local score=solution.CursorDistance or math.huge
+                            if not bestScore or score<bestScore then
+                                bestScore=score
+                                scan.SelectedStuds=candidate.Studs
+                                alternateFrame,alternateTarget,alternateName,alternateSolution=
+                                    candidate.Frame,CFrame.new(solution.Position),other.Name,solution
+                            end
+                            break
+                        end
+                    end
+                end
+            end
+        end
+        if alternateFrame then
+            originFrame=alternateFrame
+        end
+        scan.Selected=alternateFrame~=nil
+        scan.Status=targetSideScanMessage(scan)
+        State.LastTargetSideScan=scan
+    end
     local function selectAim()
+        if alternateFrame then return alternateTarget,alternateName,alternateSolution end
         State.GunPathSnapshot=snapshot
         local ok,frame,name,found=pcall(aimPoint,record,preferred,strict,originFrame.Position,onScreenOnly)
         State.GunPathSnapshot=nil
@@ -23583,8 +23764,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if root:FindFirstChild("GunRaycastAttachment")~=attachment then
         return skip("Shot cancelled: muzzle attachment changed")
     end
-    if (attachment.WorldPosition-originFrame.Position).Magnitude>.25 then
-        originFrame=attachment.WorldCFrame
+    if (attachment.WorldPosition-muzzleFrame.Position).Magnitude>.25 then
+        if alternateFrame then return skip("Shot cancelled: muzzle moved while selecting target-side origin") end
+        muzzleFrame=attachment.WorldCFrame
+        originFrame=muzzleFrame
         sampledRootFrame=root.CFrame
         sampledAt=os.clock()
         targetFrame,targetName,solution,aimError=selectAim()
@@ -23635,9 +23818,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     -- jumps, strafes or spins. A second displacement is safe only when it
     -- matches the live rig and plausible travel since the last bounded scan.
     local currentOriginFrame=attachment.WorldCFrame
-    if (currentOriginFrame.Position-originFrame.Position).Magnitude>.25 then
+    if (currentOriginFrame.Position-muzzleFrame.Position).Magnitude>.25 then
+        if alternateFrame then return skip("Shot cancelled: muzzle moved before target-side shot") end
         if not State.GunMuzzleFollowsRig(sampledRootFrame,root.CFrame,
-            originFrame.Position,currentOriginFrame.Position,root.AssemblyLinearVelocity,
+            muzzleFrame.Position,currentOriginFrame.Position,root.AssemblyLinearVelocity,
             os.clock()-sampledAt) then
             return skip("Shot cancelled: muzzle moved independently of the character; fire again")
         end
@@ -23648,7 +23832,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not finite(origin) or (targetFrame.Position-origin).Magnitude<.001 then
         return skip("Shot skipped: invalid shot geometry")
     end
-    if head and not clearPath(head.Position,origin,ownCharacter) then
+    if not alternateFrame and head and not clearPath(head.Position,origin,ownCharacter) then
         return skip("Shot skipped: muzzle obstructed")
     end
     if not manual and not clearPath(origin,targetFrame.Position,targetCharacter) then
@@ -23663,8 +23847,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if State.ExcludedPlayerInShotPath(origin,targetFrame.Position) then
         return skip("Shot skipped: excluded player in firing path")
     end
-    if onScreenOnly and (not solution or not State.IsAimPointOnScreen(solution.BodyPoint,targetCharacter)
-        or not State.IsAimPointOnScreen(targetFrame.Position)) then
+    local cameraLosCharacter=not alternateFrame and targetCharacter or nil
+    if onScreenOnly and (not solution
+        or not State.IsAimPointOnScreen(solution.BodyPoint,cameraLosCharacter)
+        or not State.IsAimPointOnScreen(targetFrame.Position,cameraLosCharacter)) then
         return skip("Shot skipped: assisted target left the screen")
     end
     local previousLastGun,previousSentAt=record.LastGun,State.LastGunSentAt
@@ -23673,12 +23859,15 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     State.LastGunSentAt=now
     State.GunShotSequence = (State.GunShotSequence or 0) + 1
     local shotId=State.GunShotSequence
+    local originMode=alternateFrame and "TargetSideExperimental" or "CharacterMuzzle"
+    State.LastGunOriginNotice=nil
     State.LastGunFeedback={ShotId=shotId,SentAt=now,UpdatedAt=now,
-        Message="Waiting for server shot feedback"}
+        OriginMode=originMode,Message="Waiting for server shot feedback"}
     local targetRoot=targetCharacter and targetCharacter:FindFirstChild("HumanoidRootPart")
     local pending={Item=record.Item,Record=record,Target=targetPlayer,ShotId=shotId,
         OwnCharacter = player.Character,TargetCharacter=targetCharacter,
-        Origin=origin,SentAt=now,AimPoint=targetFrame.Position,
+        Origin=origin,OriginMode=originMode,MuzzlePosition=muzzleFrame.Position,
+        SentAt=now,AimPoint=targetFrame.Position,
         ShooterSpeedAtFire=root.AssemblyLinearVelocity.Magnitude,
         TargetSpeedAtFire=targetRoot and targetRoot.AssemblyLinearVelocity.Magnitude,
         TargetRootAtFire=targetRoot and targetRoot.Position,SelectionMs=State.Performance.LastSelectionMs,
@@ -23713,6 +23902,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     trimPendingGun()
     State.Stats.GunRequests+=1
     State.LastRequest={Weapon="Gun",Target=targetName,Position=targetFrame.Position,
+        OriginMode=originMode,Origin=origin,
         Offscreen=solution and solution.Offscreen,Mode=manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
         ManualFallback=manual,AimPart=solution and solution.AimPart,
         TargetMode=solution and solution.TargetMode}
@@ -26148,6 +26338,7 @@ function State.DebugSnapshot()
     local preview = root and chooseTarget("Gun", shotOrigin("Gun", toolFor(player, "Gun")))
     return {Running = State.Running, Aim = State.Config.Aim, KnifeAim = State.Config.KnifeAim,
         MagicBullet = State.Config.MagicBullet, MagicBulletMode = "ImmediateModeAwareGunAim",
+        TargetSideShot = State.Config.TargetSideShot, LastTargetSideScan = State.LastTargetSideScan,
         KnifeControls = "ClickStabRightPressThrow", BodySampleCount = #hitOffsets,
         CameraGuardStatus = State.CameraGuard and State.CameraGuard.Status,
         CameraLockCorrections = State.CameraGuard and State.CameraGuard.Corrections,
@@ -26184,6 +26375,7 @@ function State.DebugSnapshot()
         LastCoinCollection = State.LastCoinCollection,
         ObservedKnifeSpeed = State.ObservedKnifeSpeed, KnifeSpeedDefault = State.Config.KnifeSpeed,
         LastGunFeedback = State.LastGunFeedback,
+        LastGunOriginNotice = State.LastGunOriginNotice,
         MeasuredGunDelay = State.MeasuredGunDelay, CurrentGunLead = State.CurrentGunLead,
         GunResponseSeconds = State.LastGunResponseSeconds, GunReplyCorrelation = State.LastGunReplyCorrelation, GunLeadBasis = "Half measured RTT estimate",
         LastShotRecord = State.ShotLog[#State.ShotLog],
@@ -29285,7 +29477,10 @@ local installMovement=function(C)
     local State,player,UIS=C.State,C.Player,C.UIS
     local clock=C.Clock or os.clock
     local cfg=State.Config
-    cfg.SpeedBoost,cfg.JumpBoost,cfg.InfiniteJump,cfg.Noclip,cfg.Fly=false,false,false,false,false
+    -- Only modes that alter sustained physics/movement start disarmed. Infinite
+    -- jump is an input assist; retain the user's saved ON/OFF preference.
+    local savedInfiniteJump=cfg.InfiniteJump==true
+    cfg.SpeedBoost,cfg.JumpBoost,cfg.InfiniteJump,cfg.Noclip,cfg.Fly=false,false,savedInfiniteJump,false,false
     -- Vertical is set by the mobile Up/Down fly buttons: 1 rises, -1 sinks, 0 holds height.
     local move={Status="Off",Vertical=0}
     State.Movement=move
@@ -31232,6 +31427,7 @@ local installKeybinds=function(C)
     local actions={
         {Id="Aim",Title="Aim assist",Default="F6",Run=function() flip("Aim"); C.RefreshAim(); C.SyncWeapons(); return cfg.Aim end},
         {Id="MagicBullet",Title="Gun aim",Default="F7",Run=function() State.SetMagicBullet(not cfg.MagicBullet); return cfg.MagicBullet end},
+        {Id="TargetSideShot",Title="Magic bullet (experimental)",Default="P",Group="Combat",Run=function() return toggle("TargetSideShot") end},
         {Id="UniversalTriggerbot",Title="Universal triggerbot",Default="T",Group="Combat",Run=function()
             local enabled=not (cfg.Triggerbot or cfg.KnifeTriggerbot)
             State.SetTriggerbot(enabled)
@@ -31964,9 +32160,21 @@ local createMobileUI = function(C)
         mobile.SpotShuttleStatus=spots:Paragraph({Title="Status",Desc=State.SpotShuttle.Status})
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
+    option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
+        "P toggles experimental shot origins. The slider controls the maximum origin offset; a shorter clear offset may be used. Server acceptance is not guaranteed.")
+    mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
+        Desc="3-1000 studs. Default 10. The actual offset may be shorter if geometry blocks your choice; server acceptance is not guaranteed.",
+        Step=1,Value={Min=3,Max=1000,Default=State.Config.TargetSideStuds},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.TargetSideStuds=targetSideStudLimit(value)
+            if State.Triggerbot then State.Triggerbot.GunRejection=nil end
+        end})
+    mobile.TargetSideShotStatus=combat:Paragraph({Title="Magic bullet result",
+        Desc="OFF by default. Only server shot feedback can confirm a reported ray contact."})
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
-    option(combat,"Gun triggerbot","Triggerbot","Center-prioritized, predicted shots at visible opponents. Set a gun trigger FOV for tighter acquisition. Requires Aim assist and Gun aim.")
+    option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With experimental target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
         Title="Gun trigger mode",
         Desc="Center FOV: radius-limited. Crosshair ray: direct body hit only. Expanded hitbox: small projected body margin, still requires exposed actual geometry.",
@@ -33494,6 +33702,23 @@ local createMobileUI = function(C)
             mobile.InvisibilityStatus.ParagraphFrame:SetDesc(State.Invis.Status)
             mobile.LastInvisibilityStatus=State.Invis.Status
             refresh()
+        end
+        if mobile.TargetSideShotStatus then
+            local feedback=State.LastGunFeedback
+            local experimental=State.Config.TargetSideShot
+            local notice=State.LastGunOriginNotice
+            local scan=State.LastTargetSideScan
+            local feedbackAt=feedback and (feedback.UpdatedAt or feedback.SentAt) or -math.huge
+            local scanAt=scan and scan.At or -math.huge
+            local summary=not experimental and "OFF. Press P to opt in; F7 enables Gun aim and T toggles automatic trigger."
+                or notice and os.clock()-notice.At<8
+                    and ("Unmatched reply: origin differed by %.1f studs; outcome unknown")
+                        :format(notice.OriginDeltaStuds)
+                or feedback and feedback.OriginMode=="TargetSideExperimental" and feedbackAt>=scanAt
+                    and (feedback.Message or "Waiting for server shot feedback")
+                or scan and os.clock()-scan.At<12 and scan.Status
+                or "ON. Manual and eligible on-screen trigger shots can try target-side origins; server acceptance unverified."
+            updateDescription(mobile.TargetSideShotStatus,"TargetSideShot",summary)
         end
         if mobile.MapVoteStatus then
             local r=State.MapVote

@@ -29,6 +29,12 @@ local hub = launch("loader.lua")
 if type(hub) ~= "table" or not hub.Running then
 	error("MM2 combined: main hub did not finish starting", 0)
 end
+local hasTargetSide = type(hub.Config) == "table"
+	and type(hub.Config.TargetSideShot) == "boolean"
+	and type(hub.Config.TargetSideStuds) == "number"
+if not hasTargetSide then
+	warn("[MM2 combined] The P-mode Magic Bullet update is missing from main.lua. Retry after GitHub refreshes.")
+end
 
 local extras = { Hub = hub }
 env.MM2CombinedExtras = extras
@@ -53,5 +59,6 @@ local function optionalFeature(path)
 end
 
 optionalFeature("extras/fake-death.lua")
-print("[MM2 combined] Ready | F3 fake death | F9/F10 reach in main hub | H unchanged")
+print("[MM2 combined] Ready | F3 fake death | F9/F10 reach | P Magic Bullet "
+	.. (hasTargetSide and "available" or "unavailable"))
 return hub
