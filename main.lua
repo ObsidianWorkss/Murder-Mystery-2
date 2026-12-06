@@ -47,14 +47,14 @@
 -- Depth and XZ samples cover high/low viewing angles; walls still block shots.
 -- Optional R15 poses use the existing Animator; no head deletion or avatar resizing.
 -- Mage locomotion is ON by default: idle, walk, run, jump, fall, climb, and swim.
--- ANIMS / F9 toggles Mage; original animation IDs are restored on OFF or unload.
+-- ANIMS controls Mage; original animation IDs are restored on OFF or unload.
 -- Mage retries late character setup and reapplies if the game replaces/resets Animate.
 -- Attacking exits the pose and restores normal body/weapon geometry before firing or stabbing.
 -- Coin/gun touch pickup is experimental; only real CoinCollected events are counted.
 -- Floating/bend poses do not remove the head. Other-client visibility is not independently verified.
 -- Knife candidates are ranked cheaply first; expensive prediction is evaluated only where it can change the selection.
 -- Re-running replaces the previous instance; Insert hides/shows the panel without toggling native shift lock.
--- Fix camera / F10 clears stale native input and mouse lock; saved sensitivity and zoom are preserved.
+-- Fix camera clears stale native input and mouse lock; saved sensitivity and zoom are preserved.
 -- The camera guard clears unselected mouse locks and preserves actual shift lock, first person, and camera rotation.
 local createLibrary = function(__MM2UIParent)
 --[[
@@ -17829,6 +17829,15 @@ local installSettings=function(C)
         for key,value in pairs(State.Config) do
             if not unsaved[key] and saveable(value) then data[key]=value end
         end
+        -- Reach control adjusts the live aura range temporarily. Persist the
+        -- settings from before it was armed, not a transient 5.5-8 stud radius.
+        local reach=State.ReachControl
+        if reach and reach.GetPersistedConfig then
+            local restored=reach.GetPersistedConfig()
+            if restored then
+                for key,value in pairs(restored) do data[key]=value end
+            end
+        end
         return C.Http:JSONEncode({Version=1,Config=data})
     end
     local lastSaved
@@ -17867,6 +17876,11 @@ local installSettings=function(C)
     local keep={ExcludedPlayers=true,Ping=true,ESPStyleVersion=true,AuraReachVersion=true,Keybinds=true,FlingDownward=true,
         FlingSpinContact=true,FlingAdaptivePursuit=true,AnimationPack=true,MageAnimations=true,PoseEnabled=true,MenuTheme=true}
     function State.ResetSettings()
+        -- Resetting must also disarm the session-only controller; otherwise it
+        -- would reapply its range and auto-arm the aura after defaults reset.
+        if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+        if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+        if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
         local ui=State.MobileUI
         for key,default in pairs(State.DefaultConfig) do
             if not keep[key] and State.Config[key]~=default then
@@ -24798,6 +24812,7 @@ local function removeVisual(p)
     if visual then
         visual.Highlight:Destroy()
         visual.Label:Destroy()
+        if visual.HiddenRootBox then visual.HiddenRootBox:Destroy() end
         for _, box in pairs(visual.HiddenBoxes or {}) do box:Destroy() end
         State.Visuals[p] = nil
     end
@@ -24831,7 +24846,43 @@ local function updateHiddenBoxes(visual, char, color)
             elseif box then box:Destroy(); visual.HiddenBoxes[part]=nil end
         end
     end
-    visual.Hidden=total>0 and hidden>=math.max(1,total*.5)
+    -- Ghost/Invisibility can hide every body mesh. Roblox Highlight cannot
+    -- reliably render a fully transparent rig, and body-part adornments alone
+    -- may vanish as the perk replaces or streams out meshes. Keep a single
+    -- independent root silhouette so the player remains findable by ESP.
+    local bodyCount,bodyHidden=0,0
+    for _,part in ipairs(char:GetChildren()) do
+        if part:IsA("BasePart") and part.Name~="HumanoidRootPart" then
+            bodyCount+=1
+            if hiddenBodyPart(part) then bodyHidden+=1 end
+        end
+    end
+    local root=char:FindFirstChild("HumanoidRootPart")
+    local invisible=bodyCount>0 and bodyHidden>=math.max(1,math.ceil(bodyCount*.75))
+        or bodyCount==0 and root~=nil
+    visual.Hidden=invisible
+    if invisible and root then
+        local box=visual.HiddenRootBox
+        if not box or not box.Parent then
+            if box then box:Destroy() end
+            box=Instance.new("BoxHandleAdornment")
+            box.Name="MM2InvisibleRootOutline"
+            box.AlwaysOnTop=true
+            box.ZIndex=4
+            box.Transparency=0.55
+            box.Parent=visualFolder
+            visual.HiddenRootBox=box
+        end
+        local hum=char:FindFirstChildOfClass("Humanoid")
+        local height=hum and math.clamp(hum.HipHeight*2+2.7,4.5,7) or 5.2
+        box.Adornee=root
+        box.Size=Vector3.new(3.1,height,2.6)
+        box.Color3=color
+        box.Visible=true
+    elseif visual.HiddenRootBox then
+        visual.HiddenRootBox:Destroy()
+        visual.HiddenRootBox=nil
+    end
 end
 
 -- The same round geometry is used by visuals, attacks, HUD and map tools.
@@ -25165,7 +25216,7 @@ local cameraRepair = Instance.new("TextButton")
 cameraRepair.Size = UDim2.fromOffset(146, 20)
 cameraRepair.Position = UDim2.fromOffset(14, 650)
 cameraRepair.BackgroundTransparency = 1
-cameraRepair.Text = "Fix camera (F10)"
+cameraRepair.Text = "Fix camera"
 cameraRepair.Font = Enum.Font.Gotham
 cameraRepair.TextSize = 11
 cameraRepair.TextColor3 = Color3.fromRGB(170, 215, 255)
@@ -25409,6 +25460,7 @@ do
         if needsApply and os.clock() - mage.LastAttempt >= 3 then State.SetMageAnimations(true) end
     end
     function State.StopPose(keepEnabled)
+        if State.FakeLagWalk and State.FakeLagWalk.Enabled then State.FakeLagWalk.Stop() end
         pose.Token += 1
         pose.Playing = false
         if pose.Track then pcall(function() pose.Track:Stop(0.15); pose.Track:Destroy() end); pose.Track = nil end
@@ -26034,6 +26086,9 @@ function State.Destroy()
         return false
     end
     if State.StopKillAura then State.StopKillAura("Unloaded") end
+    if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+    if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+    if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
     if State.SetInvisibility and not State.SetInvisibility(false) then
         warn("Unload stopped: character restoration is incomplete; retry Restore character")
         return false
@@ -28250,6 +28305,17 @@ local installEmergencyStop = function(C)
         run("pickup",function() if State.StopGunPickup then local ok,message=State.StopGunPickup(); if ok==false then error(message) end end end)
         run("map vote",function() if State.StopMapVoteRepeat then local ok,message=State.StopMapVoteRepeat("Emergency stop"); if ok==false then error(message) end end end)
         run("queued attacks",C.CancelWeaponActions)
+        run("fake lag walk",function()
+            if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
+        end)
+        run("sheriff shot dodge",function()
+            if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
+        end)
+        -- Stop the auto-rearming controller before stopping the aura. Without
+        -- this, its next heartbeat could restart attacks after Emergency Stop.
+        run("reach controller",function()
+            if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
+        end)
         run("kill aura",function() if State.StopKillAura then
             local ok,message=State.StopKillAura("Emergency stop")
             if ok==false then error(message or "Aura cleanup failed") end
@@ -30643,13 +30709,397 @@ installGunCameraLock({State=State,Player=player,Players=Players,
 end
 
 do
+-- Optional Murderer-only sheriff dodge. Reuses the existing floor/wall-checked
+-- Juke controller; does not fabricate gunshot events or alter player physics.
+local installSheriffShotDodge=function(C)
+    local State,player,Players=C.State,C.Player,C.Players
+    local dodge={Enabled=false,Status="Off",Checks=0,Attempts=0,LastAt=-math.huge,
+        Cooldown=2.2,MaxRange=48}
+    State.SheriffShotDodge=dodge
+    local focused=true
+    local elapsed=0
+    function dodge.IsThreat(distance,alignment,gunEquipped,clear)
+        return gunEquipped==true and clear==true and distance>=3
+            and distance<=dodge.MaxRange and alignment>=0.60
+    end
+    function dodge.SetEnabled(enabled)
+        if not State.Running then return false,"Hub is unloaded" end
+        dodge.Enabled=enabled==true
+        if not dodge.Enabled then
+            local style=State.StyleMoves
+            if style and style.Active and style.Active.SheriffDodge and State.StopStyleMove then
+                State.StopStyleMove("Sheriff dodge off")
+            end
+            dodge.Status="Off"
+        else
+            dodge.Status="Armed: waiting for a Sheriff aiming at you"
+        end
+        return true
+    end
+    function dodge.Stop()
+        if not dodge.Enabled then return true end
+        return dodge.SetEnabled(false)
+    end
+    function dodge.Step()
+        if not dodge.Enabled or not State.Running then return end
+        dodge.Checks+=1
+        local ownChar=player.Character
+        local hum=ownChar and ownChar:FindFirstChildOfClass("Humanoid")
+        local ownRoot=ownChar and ownChar:FindFirstChild("HumanoidRootPart")
+        if C.Role(player)~="Murderer" or not State.GameContext.InRound(player)
+            or State.GameContext.Mode()~="Classic" then
+            dodge.Status="Waiting for a Classic Murderer round"
+            return
+        end
+        if not hum or hum.Health<=0 or hum.Sit or hum.PlatformStand or not ownRoot then
+            dodge.Status="Waiting for a movable character"
+            return
+        end
+        if not focused or C.InputBlocked() then
+            dodge.Status="Paused: menu, chat or window focus"
+            return
+        end
+        if C.MovementBlocked() then
+            dodge.Status="Paused: another movement feature is active"
+            return
+        end
+        local now=C.Clock()
+        if now-dodge.LastAt<dodge.Cooldown then
+            dodge.Status="Dodge cooling down"
+            return
+        end
+        local bestRoot,bestDist=nil,math.huge
+        for _,other in ipairs(Players:GetPlayers()) do
+            if other~=player and (C.Role(other)=="Sheriff" or C.Role(other)=="Hero")
+                and not State.IsPlayerExcluded(other) then
+                local char=other.Character
+                local gun=char and char:FindFirstChild("Gun")
+                local theirHum=char and char:FindFirstChildOfClass("Humanoid")
+                local root=char and char:FindFirstChild("HumanoidRootPart")
+                if gun and gun:IsA("Tool") and theirHum and theirHum.Health>0 and root then
+                    local separation=ownRoot.Position-root.Position
+                    local horizontal=Vector3.new(separation.X,0,separation.Z)
+                    local facing=root.CFrame.LookVector
+                    local flatFacing=Vector3.new(facing.X,0,facing.Z)
+                    local distance=horizontal.Magnitude
+                    if distance>=3 and distance<=dodge.MaxRange and flatFacing.Magnitude>0.1 then
+                        local alignment=flatFacing.Unit:Dot(horizontal.Unit)
+                        if alignment>=0.60 and distance<bestDist
+                            and C.ClearShotLine(char,root,ownChar,ownRoot)
+                            and dodge.IsThreat(distance,alignment,true,true) then
+                            bestRoot,bestDist=root,distance
+                        end
+                    end
+                end
+            end
+        end
+        if not bestRoot then
+            dodge.Status="No equipped Sheriff gun aimed toward you"
+            return
+        end
+        dodge.LastAt=now
+        local accepted,reason=State.StartJuke(true,bestRoot)
+        if accepted then
+            dodge.Attempts+=1
+            local style=State.StyleMoves
+            if style and style.Active and style.Active.Kind=="Juke" then
+                style.Active.SheriffDodge=true
+            end
+            dodge.Status=("Anticipatory juke (%.0f studs from gun)"):format(bestDist)
+        else
+            dodge.Status="Juke unavailable: "..tostring(reason)
+        end
+    end
+    C.Connect(C.Heartbeat,function(dt)
+        if not dodge.Enabled then return end
+        elapsed+=type(dt)=="number" and dt or 0.2
+        if elapsed<0.15 then return end
+        elapsed=0
+        local ok,reason=pcall(dodge.Step)
+        if not ok then dodge.SetEnabled(false); dodge.Status="Dodge stopped: "..tostring(reason):sub(1,120) end
+    end)
+    C.Connect(C.FocusLost,function() focused=false end)
+    C.Connect(C.FocusGained,function() focused=true end)
+    return dodge
+end
+local params=RaycastParams.new()
+params.FilterType=Enum.RaycastFilterType.Exclude
+installSheriffShotDodge({State=State,Player=player,Players=Players,
+    Clock=os.clock,Heartbeat=RunService.Heartbeat,Connect=connect,
+    FocusLost=UIS.WindowFocusReleased,FocusGained=UIS.WindowFocused,Role=roleFor,
+    InputBlocked=function()
+        return GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil
+            or (State.MobileUI and (State.MobileUI.MenuOpen
+                or os.clock()<(State.MobileUI.InputUntil or 0))) or false
+    end,
+    MovementBlocked=function()
+        return State.Config.Fly or State.Config.Noclip
+            or State.StyleMoves and State.StyleMoves.Active~=nil
+            or State.KnifeDodge and (State.KnifeDodge.Direction or State.KnifeDodge.TeleportBusy)
+            or State.Invis and (State.Invis.Active or State.Invis.Busy)
+            or State.ExperimentalInvis and (State.ExperimentalInvis.Active or State.ExperimentalInvis.Busy)
+            or State.Fling and State.Fling.Active
+            or State.FlingQueue and State.FlingQueue.Active
+            or State.SpotShuttle and State.SpotShuttle.Flight~=nil
+            or false
+    end,
+    ClearShotLine=function(shooterChar,shooterRoot,ownChar,ownRoot)
+        params.FilterDescendantsInstances={shooterChar}
+        local origin=shooterRoot.Position+Vector3.new(0,1.25,0)
+        local target=ownRoot.Position+Vector3.new(0,1.25,0)
+        local hit=workspace:Raycast(origin,target-origin,params)
+        return not hit or hit.Instance:IsDescendantOf(ownChar)
+    end})
+end
+
+do
+-- Fake lag walk: play the character's actual walk cycle while standing still.
+-- Only animation playback changes; no root anchoring, CFrame writes or network throttling.
+local fakeWalk={Enabled=false,Status="Off",AnimationId=nil,Track=nil,SpeedMultiplier=1,NormalSpeed=1.175}
+State.FakeLagWalk=fakeWalk
+local loadedAnimation,deathConnection
+local function cleanupWalk()
+    if deathConnection then deathConnection:Disconnect(); deathConnection=nil end
+    if fakeWalk.Track then
+        pcall(function() fakeWalk.Track:Stop(0.12); fakeWalk.Track:Destroy() end)
+        fakeWalk.Track=nil
+    end
+    if loadedAnimation then loadedAnimation:Destroy(); loadedAnimation=nil end
+    fakeWalk.AnimationId=nil
+end
+function fakeWalk.SetEnabled(enabled)
+    enabled=enabled==true
+    if enabled==fakeWalk.Enabled then return true end
+    if not enabled then
+        fakeWalk.Enabled=false
+        cleanupWalk()
+        fakeWalk.Status="Off"
+        return true
+    end
+    if not State.Running then return false,"Hub is unloaded" end
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local animator=hum and hum:FindFirstChildOfClass("Animator")
+    if not hum or hum.Health<=0 or not animator then return false,"Character Animator unavailable" end
+    if hum.RigType~=Enum.HumanoidRigType.R15 then return false,"Walking in place needs an R15 character" end
+
+    -- Roblox's modern Animate blends WalkAnim and RunAnim. At normal walking
+    -- speed the RunAnim track carries almost all the weight, so using WalkAnim
+    -- alone produces noticeably different arm swings and foot timing.
+    local animate=char:FindFirstChild("Animate")
+    local run=animate and animate:FindFirstChild("run")
+    local walk=animate and animate:FindFirstChild("walk")
+    local folders={}
+    if run then table.insert(folders,run) end
+    if walk then table.insert(folders,walk) end
+    local assetId
+    for _,folder in ipairs(folders) do
+        for _,item in ipairs(folder:GetChildren()) do
+            if item:IsA("Animation") and item.AnimationId:match("%d+") then
+                assetId=item.AnimationId
+                break
+            end
+        end
+        if assetId then break end
+    end
+    assetId=assetId or "rbxassetid://707861613" -- Roblox R15 Mage run fallback
+    -- Match the live animation's playback rate when available. The fallback
+    -- matches the stock R15 Animate rate at walking speed, scaled by WalkSpeed.
+    local naturalSpeed=math.clamp(hum.WalkSpeed/16*1.175,0.5,3)
+    local tracked,playing=pcall(animator.GetPlayingAnimationTracks,animator)
+    if tracked and type(playing)=="table" then
+        for _,playingTrack in ipairs(playing) do
+            if playingTrack.Animation and playingTrack.Animation.AnimationId==assetId
+                and playingTrack.WeightCurrent>0.5 and playingTrack.Speed>0 then
+                naturalSpeed=playingTrack.Speed
+                break
+            end
+        end
+    end
+    local animation=Instance.new("Animation")
+    animation.Name="MM2FakeLagWalk"
+    animation.AnimationId=assetId
+    local ok,track=pcall(animator.LoadAnimation,animator,animation)
+    if not ok or not track then
+        animation:Destroy()
+        return false,"Walk animation could not load: "..tostring(track)
+    end
+    local played,reason=pcall(function()
+        track.Looped=true
+        track.Priority=Enum.AnimationPriority.Movement
+        track:Play(0.12,1,naturalSpeed*fakeWalk.SpeedMultiplier)
+    end)
+    if not played or not track.IsPlaying then
+        pcall(function() track:Stop(0); track:Destroy() end)
+        animation:Destroy()
+        return false,"Walk animation could not start: "..tostring(reason)
+    end
+    if State.Pose and State.Pose.Playing then State.StopPose() end
+    fakeWalk.Track=track
+    loadedAnimation=animation
+    fakeWalk.AnimationId=assetId
+    fakeWalk.NormalSpeed=naturalSpeed
+    fakeWalk.Enabled=true
+    fakeWalk.Status="Walking in place"
+    deathConnection=hum.Died:Connect(function() fakeWalk.SetEnabled(false) end)
+    return true
+end
+function fakeWalk.Stop()
+    return fakeWalk.SetEnabled(false)
+end
+function fakeWalk.SetSpeedMultiplier(multiplier)
+    if type(multiplier)~="number" or multiplier~=multiplier then return false,"Invalid speed" end
+    fakeWalk.SpeedMultiplier=math.clamp(multiplier,0.5,2)
+    if fakeWalk.Track and fakeWalk.Track.IsPlaying then
+        fakeWalk.Track:AdjustSpeed(fakeWalk.NormalSpeed*fakeWalk.SpeedMultiplier)
+    end
+    return true
+end
+connect(player.CharacterRemoving,function() fakeWalk.Stop() end)
+end
+
+do
+-- Built-in murderer reach controller. F9/F10 are handled by the normal keybind
+-- dispatcher below, so the same hub toast confirms each user action.
+local reach = {Enabled=false,Dynamic=true,Radius=8,MinRadius=5.5,MaxRadius=8,
+    Nearby=0,Status="Off",RangeUpdates=0}
+State.ReachControl=reach
+local previous
+local elapsed,rangeAt,attemptAt=0,-math.huge,-math.huge
+local rayParams=RaycastParams.new()
+rayParams.FilterType=Enum.RaycastFilterType.Exclude
+
+local function stopAura()
+    if State.Config.KillAura then State.SetKillAura(false) end
+end
+function reach.SetEnabled(enabled)
+    if not State.Running then return false,"Hub is unloaded" end
+    enabled=enabled==true
+    if enabled==reach.Enabled then return true end
+    if enabled then
+        previous={KillAuraRange=State.Config.KillAuraRange,AuraExtendedReach=State.Config.AuraExtendedReach,
+            AuraReachRange=State.Config.AuraReachRange,KillAuraTargetMode=State.Config.KillAuraTargetMode,
+            KillAura=false}
+        local ok,reason=State.SetKillAuraRange(reach.MaxRadius)
+        if ok==false then previous=nil; return false,reason end
+        State.SetKillAuraTargetMode("All eligible")
+        reach.Enabled=true
+        reach.Radius=reach.MaxRadius
+        reach.Status="Armed; waiting for murderer knife"
+    else
+        reach.Enabled=false
+        stopAura()
+        if previous then
+            State.SetKillAuraRange(previous.KillAuraRange)
+            State.SetAuraReachRange(previous.AuraReachRange)
+            State.SetAuraExtendedReach(previous.AuraExtendedReach)
+            State.SetKillAuraTargetMode(previous.KillAuraTargetMode)
+            previous=nil
+        end
+        reach.Nearby=0
+        reach.Status="Off"
+    end
+    return true
+end
+function reach.SetDynamic(enabled)
+    if not State.Running then return false,"Hub is unloaded" end
+    reach.Dynamic=enabled==true
+    if reach.Enabled and not reach.Dynamic then
+        State.SetKillAuraRange(reach.MaxRadius)
+        reach.Radius=reach.MaxRadius
+    end
+    return true
+end
+function reach.Stop()
+    if reach.Enabled then reach.SetEnabled(false) end
+end
+function reach.GetPersistedConfig()
+    return reach.Enabled and previous or nil
+end
+connect(RunService.Heartbeat,function(dt)
+    if not reach.Enabled or not State.Running then return end
+    elapsed+=dt
+    if elapsed<0.2 then return end
+    elapsed=0
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local root=char and char:FindFirstChild("HumanoidRootPart")
+    local bag=player:FindFirstChildOfClass("Backpack")
+    local knife=(char and char:FindFirstChild("Knife")) or (bag and bag:FindFirstChild("Knife"))
+    if not root or not hum or hum.Health<=0 or hum.PlatformStand or not knife
+        or roleFor(player)~="Murderer"
+        or not State.CanUseCombatWeapon("Knife") then
+        stopAura()
+        reach.Nearby=0
+        reach.Status="Waiting for murderer knife"
+        return
+    end
+    rayParams.FilterDescendantsInstances={char}
+    local speed=0
+    local crowded=0
+    local targets={}
+    local nearest=math.huge
+    local velocity=root.AssemblyLinearVelocity*Vector3.new(1,0,1)
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other~=player and not State.IsPlayerExcluded(other) and State.IsCombatTarget("Knife",other) then
+            local target=other.Character
+            local targetHum=target and target:FindFirstChildOfClass("Humanoid")
+            local targetRoot=target and target:FindFirstChild("HumanoidRootPart")
+            if targetRoot and targetHum and targetHum.Health>0 then
+                local offset=targetRoot.Position-root.Position
+                local dist=offset.Magnitude
+                if dist<14 then crowded+=1 end
+                if dist<nearest then
+                    nearest=dist
+                    local targetVelocity=targetRoot.AssemblyLinearVelocity*Vector3.new(1,0,1)
+                    speed=velocity.Magnitude+targetVelocity.Magnitude
+                end
+                table.insert(targets,{Char=target,Offset=offset,Distance=dist})
+            end
+        end
+    end
+    local radius=reach.MaxRadius
+    if reach.Dynamic then
+        radius=5.5+math.clamp(speed/30,0,1)*2
+        if crowded>1 then radius-=0.5 end
+        radius=math.clamp(radius,reach.MinRadius,reach.MaxRadius)
+    end
+    local now=os.clock()
+    if now-rangeAt>=0.8 then
+        local blended=reach.Radius+(radius-reach.Radius)*0.5
+        local rounded=math.clamp(math.floor(blended*2+0.5)/2,reach.MinRadius,reach.MaxRadius)
+        if math.abs(rounded-reach.Radius)>=0.5 then
+            local ok=State.SetKillAuraRange(rounded)
+            if ok~=false then reach.Radius=rounded; reach.RangeUpdates+=1 end
+        end
+        rangeAt=now
+    end
+    local visible=false
+    for _,entry in ipairs(targets) do
+        if entry.Distance<=reach.Radius then
+            local hit=workspace:Raycast(root.Position,entry.Offset,rayParams)
+            if not hit or hit.Instance:IsDescendantOf(entry.Char) then visible=true; break end
+        end
+    end
+    reach.Nearby=#targets
+    reach.Status=visible and "Eligible target in range" or "Armed; no nearby target"
+    if visible and not State.Config.KillAura and now-attemptAt>=0.6 then
+        attemptAt=now
+        State.SetKillAura(true)
+    elseif not visible then
+        stopAura()
+    end
+end)
+end
+
+do
 -- PC keybinds only act outside menus and text input; gameplay keys stay reserved.
 local installKeybinds=function(C)
     local State,UIS=C.State,C.UIS
     local cfg=State.Config
     local reserved={}
     for _,name in ipairs({"W","A","S","D","Space","LeftShift","RightShift","LeftControl","E","Slash","Tab","Escape",
-        "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F9","F11","F12","Unknown",
+        "Return","Backspace","Delete","Backquote","I","O","Up","Down","Left","Right","F11","F12","Unknown",
         "Zero","KeypadZero","F5","One","Two","Three","Four","Five","Six","Seven","Eight","Nine","KeypadNine","MouseLeftButton","MouseRightButton"}) do reserved[name]=true end
     local function flip(key) cfg[key]=not cfg[key]; return cfg[key] end
     -- A key and its menu toggle share one path (State.MobileUI.SetOption), so both behave the same.
@@ -30684,6 +31134,23 @@ local installKeybinds=function(C)
                 pcall(function() State.MobileUI.Window:Close() end)
             end
             return nil,message or (cfg.KillAura and "Kill aura enabled" or "Kill aura off") end},
+        {Id="DynamicReach",Title="Dynamic reach",Default="F9",Group="Combat",Run=function()
+            local ok,message=State.ReachControl.SetDynamic(not State.ReachControl.Dynamic)
+            if not ok then return nil,tostring(message),true end
+            return State.ReachControl.Dynamic, "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") end},
+        {Id="ReachToggle",Title="Hitbox reach",Default="F10",Group="Combat",Run=function()
+            local ok,message=State.ReachControl.SetEnabled(not State.ReachControl.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.ReachControl.Enabled, "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") end},
+        {Id="FakeLagWalk",Title="Fake lag walk",Default="F2",Group="Movement",Run=function()
+            local ok,message=State.FakeLagWalk.SetEnabled(not State.FakeLagWalk.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.FakeLagWalk.Enabled, "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") end},
+        {Id="SheriffShotDodge",Title="Sheriff shot dodge",Default="F1",Group="Combat",Run=function()
+            local ok,message=State.SheriffShotDodge.SetEnabled(not State.SheriffShotDodge.Enabled)
+            if not ok then return nil,tostring(message),true end
+            return State.SheriffShotDodge.Enabled,
+                "Sheriff shot dodge "..(State.SheriffShotDodge.Enabled and "ON" or "OFF") end},
         {Id="ESP",Title="Player ESP",Default="V",Run=function() flip("ESP"); C.UpdateVisuals(); return cfg.ESP end},
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
@@ -30701,7 +31168,7 @@ local installKeybinds=function(C)
             return nil,ok and "Roles sent" or tostring(message),not ok end},
         {Id="TeleportMap",Title="Teleport to map",Default="None",Run=function() local ok,message=State.TeleportToArea("Map"); return nil,ok and "Teleported to map" or tostring(message),not ok end},
         {Id="TeleportLobby",Title="Teleport to lobby",Default="None",Run=function() local ok,message=State.TeleportToArea("Lobby"); return nil,ok and "Teleported to lobby" or tostring(message),not ok end},
-        {Id="RepairCamera",Title="Repair camera",Default="F10",Run=function() local ok,message=State.FixCamera(); return nil,ok and "Camera repaired" or tostring(message),not ok end},
+        {Id="RepairCamera",Title="Repair camera",Default="None",Run=function() local ok,message=State.FixCamera(); return nil,ok and "Camera repaired" or tostring(message),not ok end},
         {Id="QuickJuke",Title="Quick juke",Default="B",Group="Movement",Run=function()
             local ok,message=State.StartJuke(); return nil,message,not ok end},
         {Id="TrickshotSpin",Title="360 trickshot spin",Default="Y",Group="Combat",Run=function()
@@ -30770,6 +31237,11 @@ local installKeybinds=function(C)
     for _,action in ipairs(actions) do byId[action.Id]=action end
     -- Saved binds survive reloads; anything missing, reserved or duplicated falls back cleanly.
     local saved=type(cfg.Keybinds)=="table" and cfg.Keybinds or {}
+    -- F10 used to repair the camera. Migrate that legacy default so the new reach
+    -- toggle receives F10 without competing with an old saved binding.
+    if saved.RepairCamera=="F10" and saved.ReachToggle==nil then
+        saved.RepairCamera="None"
+    end
     cfg.Keybinds={}
     local taken={}
     for _,action in ipairs(actions) do
@@ -30821,9 +31293,12 @@ local installKeybinds=function(C)
                 local ok,on,message,refused=pcall(action.Run)
                 local text=not ok and (action.Title.." failed: "..tostring(on))
                     or message or (action.Title..(on and " on" or " off"))
-                local tone=(not ok or refused) and "warn" or (message and "info") or (on and "on" or "off")
+                local notifiedAction=action.Id=="DynamicReach" or action.Id=="ReachToggle"
+                    or action.Id=="FakeLagWalk" or action.Id=="SheriffShotDodge"
+                local tone=(not ok or refused) and "warn" or (notifiedAction and (on and "on" or "off"))
+                    or (message and "info") or (on and "on" or "off")
                 if State.MobileUI and State.MobileUI.Refresh then State.MobileUI.Refresh() end
-                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone) end
+                if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(text,tone,notifiedAction) end
                 return text
             end
         end
@@ -31200,6 +31675,7 @@ local createMobileUI = function(C)
     local murdererPage=tab("Murderer","sword")
     local knife=page("KnifeAim",murdererPage,"Knife Aim","sword",true)
     local automation=page("KillAura",murdererPage,"Kill Aura","zap")
+    local sheriffDefense=page("SheriffDefense",murdererPage,"Sheriff Dodge","shield")
     local sheriffPage=tab("Sheriff","crosshair")
     local combat=page("GunAim",sheriffPage,"Gun Aim","crosshair",true)
     local innocentPage=tab("Innocent","shield")
@@ -31260,6 +31736,19 @@ local createMobileUI = function(C)
         syncing = true
         for key, toggle in pairs(toggles) do
             if toggle.Value ~= State.Config[key] then toggle:Set(State.Config[key], false) end
+        end
+        if mobile.ReachEnabledToggle and mobile.ReachEnabledToggle.Value~=State.ReachControl.Enabled then
+            mobile.ReachEnabledToggle:Set(State.ReachControl.Enabled,false)
+        end
+        if mobile.DynamicReachToggle and mobile.DynamicReachToggle.Value~=State.ReachControl.Dynamic then
+            mobile.DynamicReachToggle:Set(State.ReachControl.Dynamic,false)
+        end
+        if mobile.FakeLagWalkToggle and mobile.FakeLagWalkToggle.Value~=State.FakeLagWalk.Enabled then
+            mobile.FakeLagWalkToggle:Set(State.FakeLagWalk.Enabled,false)
+        end
+        if mobile.SheriffShotDodgeToggle
+            and mobile.SheriffShotDodgeToggle.Value~=State.SheriffShotDodge.Enabled then
+            mobile.SheriffShotDodgeToggle:Set(State.SheriffShotDodge.Enabled,false)
         end
         syncing = false
     end
@@ -31433,6 +31922,26 @@ local createMobileUI = function(C)
     option(knife, "Clicked stab assist", "StabAssist", "Clicks stab the nearest player in reach.")
     if State.SetKillAura then
         option(automation,"Kill aura","KillAura","Swings at eligible opponents while you have a knife role (Murderer, Zombie or Freezer). Server decides damage.")
+        mobile.ReachEnabledToggle=automation:Toggle({Title="Hitbox reach (F10)",
+            Desc="Arm the nearby knife aura (5.5-8 studs); only acts when an eligible target is close.",
+            Value=State.ReachControl.Enabled,Callback=function(enabled)
+                if syncing or not State.Running then return end
+                suppressInput()
+                local ok,message=State.ReachControl.SetEnabled(enabled)
+                refresh()
+                mobile.Toast(ok and "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") or tostring(message),
+                    ok and (State.ReachControl.Enabled and "on" or "off") or "warn",true)
+            end})
+        mobile.DynamicReachToggle=automation:Toggle({Title="Dynamic reach (F9)",
+            Desc="Adjust the nearby reach between 5.5 and 8 studs based on movement and crowding.",
+            Value=State.ReachControl.Dynamic,Callback=function(enabled)
+                if syncing or not State.Running then return end
+                suppressInput()
+                local ok,message=State.ReachControl.SetDynamic(enabled)
+                refresh()
+                mobile.Toast(ok and "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") or tostring(message),
+                    ok and (State.ReachControl.Dynamic and "on" or "off") or "warn",true)
+            end})
         mobile.FeaturePickers.KillAuraTargetMode={Value=State.Config.KillAuraTargetMode,Widget=automation:Dropdown({
             Title="Aura targets",Desc="All eligible or only Players > Specific player. Never falls back to others.",
             Values={"All eligible","Selected player only"},Value=State.Config.KillAuraTargetMode,
@@ -31541,6 +32050,18 @@ local createMobileUI = function(C)
     option(hud,"Gun aim marker","AimMarker","Marks where your shot will land.")
     option(displayOptions,"Stable body colors","StableBodyESP","Box fill for hard-to-see bodies.")
     option(dodgeTab, "Dodge incoming knives", "AutoKnifeDodge", "Moves aside from incoming thrown knives.")
+    mobile.SheriffShotDodgeToggle=sheriffDefense:Toggle({Title="Sheriff shot dodge (F1)",
+        Desc="Murderer only: anticipate a nearby equipped Sheriff's aim and run a safe juke. Cannot predict actual shots.",
+        Value=State.SheriffShotDodge.Enabled,Callback=function(enabled)
+            if syncing or not State.Running then return end
+            suppressInput()
+            local ok,message=State.SheriffShotDodge.SetEnabled(enabled)
+            refresh()
+            mobile.Toast(ok and "Sheriff shot dodge "..(State.SheriffShotDodge.Enabled and "ON" or "OFF")
+                or tostring(message),ok and (State.SheriffShotDodge.Enabled and "on" or "off") or "warn",true)
+        end})
+    mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Sheriff dodge status",
+        Desc=State.SheriffShotDodge.Status})
     option(dodgeTab,"Auto juke","AutoJuke",
         "Checks walls, corridors, floor edges, nearby players and five escape routes before moving. Does not boost walk speed.")
     option(dodgeTab,"Learn opponent feints","AdaptiveJukeLearning",
@@ -31677,6 +32198,22 @@ local createMobileUI = function(C)
             end})
         mobile.AnimationStatus=animations:Paragraph({Title="Status",Desc=State.Mage and State.Mage.Status or "Default animations"})
     end
+    mobile.FakeLagWalkToggle=animations:Toggle({Title="Fake lag walk (F2)",
+        Desc="Play your character's normal running cycle in place, with matching arms and pace.",
+        Value=State.FakeLagWalk.Enabled,Callback=function(enabled)
+            if syncing or not State.Running then return end
+            suppressInput()
+            local ok,message=State.FakeLagWalk.SetEnabled(enabled)
+            refresh()
+            mobile.Toast(ok and "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") or tostring(message),
+                ok and (State.FakeLagWalk.Enabled and "on" or "off") or "warn",true)
+        end})
+    animations:Slider({Title="Fake lag walk speed",
+        Desc="Animation playback only. 1x matches your normal movement; it never changes actual walk speed.",
+        Step=0.05,Value={Min=0.5,Max=2,Default=State.FakeLagWalk.SpeedMultiplier},Callback=function(value)
+            if syncing or not State.Running then return end
+            State.FakeLagWalk.SetSpeedMultiplier(value)
+        end})
     local poses=animations
     poses:Paragraph({Title="Single poses",Desc="One looping animation in place of a pack."})
     poses:Button({Title = "Floating pose", Callback = function() State.SetPose(616006778); refresh() end})
@@ -31684,7 +32221,9 @@ local createMobileUI = function(C)
     local poseId = tostring(State.Config.PoseAssetId)
     poses:Input({Title = "Custom R15 animation ID", Value = poseId, Placeholder = "Animation asset ID", Callback = function(text) poseId = text end})
     poses:Button({Title = "Play custom pose", Callback = function() State.SetPose(poseId); refresh() end})
-    animations:Button({Title = "Restore default animations", Callback = function() State.StopPose(); State.RestoreMage(); refresh() end})
+    animations:Button({Title = "Restore default animations", Callback = function()
+        State.FakeLagWalk.Stop(); State.StopPose(); State.RestoreMage(); refresh()
+    end})
     local help=home
     mobile.ControlsCard=help:Paragraph({Title="Controls",Desc="PC  Right Shift menu  ·  Click fire or stab  ·  E or right-click throw  ·  End stop\nMobile  MM2 button  ·  Fire  ·  Throw  ·  Stop  ·  Up and Down while flying"})
     mobile.HealthHome=home:Paragraph({Title="System health",Desc="Initializing"})
@@ -32840,6 +33379,11 @@ local createMobileUI = function(C)
         if mobile.KnifeDodgeStatus then
             local d=State.KnifeDodge
             updateDescription(mobile.KnifeDodgeStatus,"KnifeDodge",d.Status..("\nTeleports sent: %d · jumps: %d · sidesteps: %d"):format(d.Teleports,d.Jumps,d.Sidesteps))
+        end
+        if mobile.SheriffShotDodgeStatus then
+            local d=State.SheriffShotDodge
+            updateDescription(mobile.SheriffShotDodgeStatus,"SheriffShotDodge",
+                d.Status.."\nAnticipatory jukes: "..d.Attempts)
         end
         if mobile.StreamerStatus and State.Streamer then updateDescription(mobile.StreamerStatus,"Streamer",State.Streamer.Status) end
         if State.Movement and mobile.MovementStatus then updateDescription(mobile.MovementStatus,"Movement",State.Movement.Status) end

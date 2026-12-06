@@ -50,6 +50,42 @@ end = source.index("do\n-- Saved settings:", start)
 template = template.replace("-- INSERT_PENDING_ACCOUNTING", source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness = Path(directory) / "combat.luau"
+    sheriff_test = (root / "tests" / "sheriff_shot_dodge.luau").read_text(encoding="utf-8")
+    start = source.index("local installSheriffShotDodge=function(C)")
+    end = source.index("\nlocal params=RaycastParams.new()", start)
+    sheriff_test = sheriff_test.replace("-- INSERT_SHERIFF_DODGE", source[start:end])
+    if "-- INSERT_" in sheriff_test:
+        raise RuntimeError("Unexpanded Sheriff dodge source marker")
+    harness.write_text(sheriff_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    walk_test = (root / "tests" / "fake_lag_walk.luau").read_text(encoding="utf-8")
+    start = source.index("do\n-- Fake lag walk:")
+    end = source.index("\ndo\n-- Built-in murderer reach controller.", start)
+    walk_test = walk_test.replace("-- INSERT_FAKE_LAG_WALK", source[start:end])
+    if "-- INSERT_" in walk_test:
+        raise RuntimeError("Unexpanded fake-lag-walk marker")
+    harness.write_text(walk_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    reach_test = (root / "tests" / "reach_control.luau").read_text(encoding="utf-8")
+    begin = source.index("do\n-- Built-in murderer reach controller.")
+    finish = source.index("\ndo\n-- PC keybinds only act", begin)
+    reach_test = reach_test.replace("-- INSERT_REACH_CONTROLLER", source[begin:finish])
+    begin = source.index("    function State.EncodeSettings()")
+    finish = source.index("    local lastSaved", begin)
+    reach_test = reach_test.replace("-- INSERT_ENCODE_SETTINGS", source[begin:finish])
+    begin = source.index("    function State.ResetSettings()")
+    finish = source.index("\n    end\nend\n\ninstallSettings", begin) + len("\n    end")
+    reach_test = reach_test.replace("-- INSERT_RESET_SETTINGS", source[begin:finish])
+    begin = source.index("local installEmergencyStop = function(C)")
+    finish = source.index("\ninstallEmergencyStop({", begin)
+    reach_test = reach_test.replace("-- INSERT_EMERGENCY_STOP", source[begin:finish])
+    if "-- INSERT_" in reach_test:
+        raise RuntimeError("Unexpanded reach-control source marker")
+    harness.write_text(reach_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     keys = (root / "tests" / "access_keys.luau").read_text(encoding="utf-8")
     start = source.index("local createKeyGate = function(entries)")
     end = source.index("-- Launch key gate:", start)

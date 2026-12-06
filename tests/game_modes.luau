@@ -227,9 +227,10 @@ local function nativeVisualFixture(layout)
     for _,p in ipairs(f.Roster) do
         for _,name in ipairs({"Head","UpperTorso"}) do
             local part=node(name,"BasePart",p.Character)
-            part.Position=vector(0,0,0);part.Size=vector(2,2,1);part.Transparency=0
+            part.Position=vector(0,0,0);part.Size=vector(2,2,1);part.Transparency=0;part.LocalTransparencyModifier=0
         end
         local root=p.Character:FindFirstChild("HumanoidRootPart");root.Size=vector(2,2,1);root.Transparency=1
+        p.Character:FindFirstChildOfClass("Humanoid").HipHeight=2
     end
     if layout=="Map" then f.Map.Name="Spaceship";f.Base.Name="Map"
     elseif layout=="SpawnsOnly" then f.Map.Name="HalloweenArena";f.Base.Name="UnspecifiedGeometry"
@@ -254,7 +255,7 @@ local function nativeVisualFixture(layout)
         return instance
     end}
     local hitPartNames={Gun={"Head","UpperTorso"}}
-    local function hiddenBodyPart(part) return part.Transparency>=1 end
+    local function hiddenBodyPart(part) return part.Transparency>=.95 or part.LocalTransparencyModifier>=.95 end
     -- INSERT_ESP_RUNTIME
     f.Update=updateESP;f.Colors=colors
     return f
@@ -286,6 +287,42 @@ do
     f.World.CurrentCamera.CFrame.Position=vector(0,0,0);f.Update()
     f.Map.Parent=nil;f.Update()
     check(f.State.GetESPSnapshot().Drawn==0,"removed map immediately clears native role adornments")
+end
+do
+    local f=nativeVisualFixture("Map");f.Update()
+    local char=f.Other.Character
+    local head=char:FindFirstChild("Head")
+    local torso=char:FindFirstChild("UpperTorso")
+    local root=char:FindFirstChild("HumanoidRootPart")
+    local v=f.State.Visuals[f.Other]
+    check(v and not v.Hidden and not v.HiddenRootBox,"visible rig has no fake invisibility outline")
+    head.Transparency=1;torso.Transparency=1;f.Update()
+    v=f.State.Visuals[f.Other]
+    check(v.Hidden and v.HiddenRootBox and v.HiddenRootBox.Adornee==root
+        and v.HiddenRootBox.AlwaysOnTop and v.HiddenRootBox.Visible,
+        "fully transparent Ghost rig gets a visible root outline independent of body Highlight")
+    check(v.HiddenRootBox.Color3==f.Colors.Murderer and v.Label.Enabled and v.Text.Text:find("invisible",1,true),
+        "Ghost outline retains Murderer color and the always-on-top player name")
+    local outlined=v.HiddenRootBox
+    f.Update()
+    check(v.HiddenRootBox==outlined,"unchanged invisible rig does not create duplicate root outlines")
+    head.Transparency=0;torso.Transparency=0
+    head.LocalTransparencyModifier=1;torso.LocalTransparencyModifier=1
+    f.Update()
+    check(v.Hidden and v.HiddenRootBox==outlined,"local-only invisible body still gets root outline")
+    head.LocalTransparencyModifier=0;torso.LocalTransparencyModifier=0;f.Update()
+    check(not v.Hidden and v.HiddenRootBox==nil and outlined.Destroyed,
+        "outline is removed immediately when Ghost transparency ends")
+    head.Transparency=1;torso.Transparency=1;f.Update()
+    local last=v.HiddenRootBox
+    f.State.Config.ESP=false;f.Update()
+    check(f.State.Visuals[f.Other]==nil and last.Destroyed,
+        "disabling ESP destroys the invisible outline without leaving artifacts")
+    f.State.Config.ESP=true;f.Update()
+    last=f.State.Visuals[f.Other].HiddenRootBox
+    f.State.StreamerActive=true;f.Update()
+    check(last.Destroyed and f.State.GetESPSnapshot().Drawn==0,
+        "streamer mode removes invisible outlines as well as normal labels")
 end
 do
     local f=nativeVisualFixture("Map")

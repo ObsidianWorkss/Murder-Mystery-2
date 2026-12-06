@@ -7,6 +7,7 @@
 - When an owned equipped Knife lacks an active weapon handler, Aura retries the normal registration path with a 0.5-second minimum interval. It keeps knife-role, visibility, distance and cooldown checks and does not force a remote attack.
 - Clarify when a contact was sent from beyond 6.5 studs: extended selection radius does not bypass server melee validation. Preserve Sheriff-first, selected-player and nearest targeting priority.
 - Add an aggregate `WeaponRestoreFailures` support counter without exposing player or weapon identifiers, plus source-backed regressions for the locked-parent race, missing handler recovery, extended-range feedback and open-menu K behavior.
+- Merge the current `combined.lua`, fake-death, reach, walk, dodge and ESP updates without removing their bindings. Include the combined entrypoint and both optional extras in the checksummed release ZIP.
 
 ## 1.0.0-rc.88 — 2026-12-03
 
