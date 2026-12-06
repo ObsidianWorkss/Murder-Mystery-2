@@ -12,7 +12,11 @@ Vec.__mul=function(a,b)
     if type(a)=="number" then return setmetatable({X=b.X*a,Y=b.Y*a,Z=b.Z*a},Vec) end
     return setmetatable({X=a.X*b,Y=a.Y*b,Z=a.Z*b},Vec)
 end
+Vec.__sub=function(a,b)
+    return setmetatable({X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z},Vec)
+end
 local function vec(x,y,z) return setmetatable({X=x,Y=y,Z=z},Vec) end
+local Vector3={new=vec}
 local Enum={RaycastFilterType={Exclude="Exclude"}}
 local RaycastParams={new=function() return {} end}
 local function reliableGunPart(name)
@@ -24,12 +28,18 @@ local function fixture()
     local own={Character={}}
     local enemy={Character={},Alive=true}
     local innocent={Character={},Alive=true}
+    function enemy.Character:FindFirstChild(name) return self[name] end
+    function innocent.Character:FindFirstChild(name) return self[name] end
     local f={Hits={},View={X=800,Y=600},Own=own,Enemy=enemy,Innocent=innocent,
-        Origin=vec(0,2,0),Direction=vec(0,0,-1)}
+        Origin=vec(0,2,0),Direction=vec(0,0,-1),Clear=true}
     local function body(name,char,opacity,collide)
         local p={Name=name,Parent=char,Transparency=opacity or 0,CanCollide=collide~=false,
-            LocalTransparencyModifier=0,CanQuery=true}
+            LocalTransparencyModifier=0,CanQuery=true,Position=vec(0,0,10),Size=vec(2,2,1)}
         function p:IsA(name) return name=="BasePart" end
+        p.CFrame={PointToWorldSpace=function(_,offset)
+            return vec(p.Position.X+offset.X,p.Position.Y+offset.Y,p.Position.Z+offset.Z)
+        end}
+        char[name]=p
         return p
     end
     f.Body=function(name,char,opacity,collide) return body(name,char,opacity,collide) end
@@ -39,23 +49,34 @@ local function fixture()
             for _,entry in ipairs(params.FilterDescendantsInstances) do
                 if part==entry or part.Parent==entry then ignored=true;break end
             end
-            if not ignored then return {Instance=part} end
+            if not ignored then
+                local pos=part.Position or vec(0,0,10)
+                local dx,dy,dz=pos.X-f.Origin.X,pos.Y-f.Origin.Y,pos.Z-f.Origin.Z
+                return {Instance=part,Distance=math.sqrt(dx*dx+dy*dy+dz*dz)}
+            end
         end
         return nil
     end}
-    f.Camera={ViewportSize=f.View,ViewportPointToRay=function(_,x,y)
+    f.Camera={ViewportSize=f.View,CFrame={Position=f.Origin},ViewportPointToRay=function(_,x,y)
         f.RequestedX,f.RequestedY=x,y
         return {Origin=f.Origin,Direction=f.Direction}
+    end,WorldToViewportPoint=function(_,point)
+        f.ProjectionReads=(f.ProjectionReads or 0)+1
+        local x,y=400+point.X*10,300-point.Y*10
+        return {X=x,Y=y,Z=point.Z},point.Z>0 and x>=0 and x<800 and y>=0 and y<600
     end}
     f.C={Camera=function() return f.Camera end,Player=own,State={
-        Config={MaxRange=1000},ServerBlockers={},IsPlayerExcluded=function(p) return p.Excluded==true end},
+        Config={MaxRange=1000,GunTriggerMode="Crosshair ray",SheriffHitboxPadding=16},
+        ServerBlockers={},IsPlayerExcluded=function(p) return p.Excluded==true end},
         Players={GetPlayerFromCharacter=function(_,char)
             if char==enemy.Character then return enemy end
             if char==innocent.Character then return innocent end
             return nil
-        end},
+        end,GetPlayers=function() return {own,enemy,innocent} end},
         World=f.Scene,Alive=function(p) return p.Alive end,
-        IsTarget=function(kind,p) return kind=="Gun" and p==enemy end}
+        IsTarget=function(kind,p) return kind=="Gun" and p==enemy end,
+        GunOrigin=function() return f.Origin end,
+        ClearPath=function() return f.Clear end}
     return f
 end
 do
@@ -97,5 +118,77 @@ do
     f.Camera=nil
     check(selectCrosshairGunTarget(f.C)==nil,
         "no camera fails closed without firing")
+end
+do
+    local f=fixture()
+    local part=f.Body("UpperTorso",f.Enemy.Character)
+    part.Position=vec(2.4,0,10)
+    f.C.State.Config.GunTriggerMode="Expanded hitbox"
+    local target,virtual=selectCrosshairGunTarget(f.C)
+    check(target==f.Enemy and virtual==true,
+        "virtual Sheriff hitbox accepts a small near miss around the projected torso")
+    f.C.State.Config.GunTriggerMode="Crosshair ray"
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "strict crosshair mode never inherits the expanded hitbox selection")
+    f.C.State.Config.GunTriggerMode="Expanded hitbox"
+    f.C.State.Config.SheriffHitboxPadding=0
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "zero padding switches off virtual hitbox assistance")
+    f.C.State.Config.SheriffHitboxPadding=16
+    part.Position=vec(6,0,10)
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "virtual hitbox does not acquire opponents far outside the on-screen margin")
+    part.Position=vec(2.4,0,10)
+    local wall=f.Body("Wall",{})
+    wall.Position=vec(0,0,4)
+    f.Hits={wall}
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "virtual hitbox cannot bypass a wall directly under the crosshair")
+    wall.Position=vec(0,0,30)
+    local backdropTarget,backdropVirtual=selectCrosshairGunTarget(f.C)
+    check(backdropTarget==f.Enemy and backdropVirtual,
+        "a distant map surface behind an exposed torso does not suppress near-miss assistance")
+    f.Hits={f.Body("UpperTorso",f.Innocent.Character)}
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "virtual hitbox cannot shoot through an innocent under the crosshair")
+    f.Hits={}
+    f.Clear=false
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "hidden torso fails closed when either camera or muzzle line is blocked")
+    f.Clear=true
+    part.Transparency=1
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "transparent body never becomes a virtual hitbox")
+    part.Transparency=0;part.LocalTransparencyModifier=1
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "locally invisible body is not used for virtual targeting")
+    part.LocalTransparencyModifier=0;part.CanQuery=false
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "non-queryable body cannot be chosen through enlarged acquisition")
+    part.CanQuery=true;f.Enemy.Excluded=true
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "protected player is excluded from virtual acquisition")
+    f.Enemy.Excluded=false;f.Enemy.Alive=false
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "virtual acquisition rejects dead players")
+    f.Enemy.Alive=true;part.Position=vec(2.4,0,-10)
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "off-camera character parts are never virtual hitboxes")
+    part.Position=vec(2.4,0,10);part.Size=vec(100,100,100)
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "suspicious oversized character parts cannot create map-wide virtual hitboxes")
+    part.Size=vec(2,2,1)
+    part.Position=vec(28,0,40)
+    f.ProjectionReads=0
+    check(selectCrosshairGunTarget(f.C)==nil and f.ProjectionReads==1,
+        "far-offscreen-margin opponents skip all expensive box corner projections")
+    part.Position=vec(2.4,0,10)
+    f.C.State.Config.SheriffHitboxPadding=math.huge
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "nonfinite saved padding is rejected safely")
+    f.C.State.Config.SheriffHitboxPadding=48
+    f.C.GunOrigin=function() return nil end
+    check(selectCrosshairGunTarget(f.C)==nil,
+        "missing gun muzzle prevents virtual aim extension")
 end
 print(passed.." crosshair-ray assertions passed")

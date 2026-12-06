@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.89-7499ff" alt="Version 1.0.0-rc.89">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.90-7499ff" alt="Version 1.0.0-rc.90">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.89.** Fix **K / Kill Aura** feedback and weapon recovery: pressing K while the menu is open (but not while typing) now toggles Aura, closes the menu when enabled, and shows whether it is checking for a knife or waiting for an eligible knife role. Aura retries normal weapon-handler setup if an equipped knife has no active handler. A round-reset race involving a destroyed Knife's locked `Parent` property can no longer abort weapon restoration; aggregated recovery failures appear in the support report. **Extended-range contact requests are still server-validated** and are explicitly reported as unconfirmed; a contact request is not proof of damage. Existing role checks, player exclusions, target priority, cooldowns, and **rc.88** gun-trigger modes remain intact. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.90.** A new optional **Expanded hitbox** mode is available under **Sheriff → Gun Aim → Gun trigger mode**. It adds a tunable **0–48 pixel** margin around the real projected torso/head silhouette so a near-miss center crosshair can acquire a clear opponent; the default margin is 16 pixels. This is **client-side aim acquisition, not a server hitbox modification**. It still rejects foreground cover, bystanders directly under the crosshair, invisible or oversized parts, blocked camera/muzzle paths, and unverified shots. To use it, enable **Aim assist**, **Gun aim**, and **Gun triggerbot**, then select **Expanded hitbox** and set **Sheriff hitbox margin (pixels)**. Your rc.89 Kill Aura fixes, rc.88 trigger modes, combined loader, F1–F3 and F9/F10 extras are preserved. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

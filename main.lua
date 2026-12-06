@@ -17739,7 +17739,8 @@ local State = {
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0,
-        GunTriggerMode = "Center FOV", ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
+        GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
+        ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
         AutoJuke = true, AutoTrickshot = true,
         KillAuraTargetMode = "All eligible",
@@ -17936,7 +17937,12 @@ if type(State.Config.TriggerbotFOV)~="number" or State.Config.TriggerbotFOV~=Sta
     or math.abs(State.Config.TriggerbotFOV)==math.huge then State.Config.TriggerbotFOV=0 end
 State.Config.TriggerbotFOV=math.clamp(State.Config.TriggerbotFOV,0,600)
 if State.Config.GunTriggerMode~="Center FOV" and State.Config.GunTriggerMode~="Full screen"
-    and State.Config.GunTriggerMode~="Crosshair ray" then State.Config.GunTriggerMode="Center FOV" end
+    and State.Config.GunTriggerMode~="Crosshair ray"
+    and State.Config.GunTriggerMode~="Expanded hitbox" then State.Config.GunTriggerMode="Center FOV" end
+if type(State.Config.SheriffHitboxPadding)~="number"
+    or State.Config.SheriffHitboxPadding~=State.Config.SheriffHitboxPadding
+    or math.abs(State.Config.SheriffHitboxPadding)==math.huge then State.Config.SheriffHitboxPadding=16 end
+State.Config.SheriffHitboxPadding=math.clamp(State.Config.SheriffHitboxPadding,0,48)
 State.Config.ShowGunTriggerFOV=State.Config.ShowGunTriggerFOV==true
 for _,entry in ipairs({{"GunCameraLockFOV",0,600,0},{"GunCameraLockSpeed",6,35,18},
     {"GunCameraLockPredictionMs",0,120,65}}) do
@@ -17951,7 +17957,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.89"
+State.Version = "1.0.0-rc.90"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18037,6 +18043,7 @@ function State.GetSupportSnapshot()
         KnifeChecksAvoided = bot.SkippedKnifeChecks or 0,
         GunNoDecisionChecks = bot.NilGunChecks or 0,
         GunMode = State.Config.GunTriggerMode,
+        VirtualHitboxAcquisitions = bot.VirtualHitboxAcquisitions or 0,
         GunScanMsLast = bot.LastScanMs or 0,
         GunScanMsMax = bot.MaxScanMs or 0,
         GunScanMsAverage = (bot.ScanMsTotal or 0)/math.max(1,bot.TimedScans or 0),
@@ -21952,8 +21959,8 @@ function State.TriggerbotScreenPolicy(camera)
     local radius=State.Config.TriggerbotFOV
     radius=type(radius)=="number" and radius==radius and math.abs(radius)<math.huge
         and math.clamp(radius,0,600) or 0
-    if State.Config.GunTriggerMode=="Full screen"
-        or State.Config.GunTriggerMode=="Crosshair ray" then radius=0 end
+    if State.Config.GunTriggerMode=="Full screen" or State.Config.GunTriggerMode=="Crosshair ray"
+        or State.Config.GunTriggerMode=="Expanded hitbox" then radius=0 end
     local view=camera and camera.ViewportSize
     if not view or type(view.X)~="number" or type(view.Y)~="number"
         or view.X<=0 or view.Y<=0 then return nil,nil,radius end
@@ -29701,6 +29708,84 @@ local crosshairRayParams=RaycastParams.new()
 crosshairRayParams.FilterType=Enum.RaycastFilterType.Exclude
 crosshairRayParams.IgnoreWater=true
 local crosshairIgnored={}
+local virtualHitboxParts={"UpperTorso","Torso","LowerTorso","Head"}
+local virtualHitboxCorners={}
+for _,x in ipairs({-.5,.5}) do
+    for _,y in ipairs({-.5,.5}) do
+        for _,z in ipairs({-.5,.5}) do
+            table.insert(virtualHitboxCorners,Vector3.new(x,y,z))
+        end
+    end
+end
+local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
+    local padding=C.State.Config.SheriffHitboxPadding
+    if type(padding)~="number" or padding~=padding or math.abs(padding)==math.huge then return nil end
+    padding=math.clamp(padding,0,48)
+    if padding<=0 or not C.ClearPath or not C.GunOrigin then return nil end
+    local muzzle=C.GunOrigin()
+    local cameraOrigin=camera.CFrame and camera.CFrame.Position
+    if not muzzle or not cameraOrigin then return nil end
+    local cx,cy=view.X*.5,view.Y*.5
+    local fov=camera.FieldOfView
+    if type(fov)~="number" or fov~=fov or fov<25 or fov>120 then fov=70 end
+    local focal=view.Y/(2*math.tan(math.rad(fov*.5)))
+    local best,bestGap
+    -- Project actual body geometry. Padding widens acquisition only; the
+    -- shot is still solved against a real body sample and checked by the server.
+    for _,other in ipairs(C.Players:GetPlayers()) do
+        if other~=C.Player and C.Alive(other) and not C.State.IsPlayerExcluded(other)
+            and C.IsTarget("Gun",other) then
+            local char=other.Character
+            if char then
+                for _,name in ipairs(virtualHitboxParts) do
+                    local part=char:FindFirstChild(name)
+                    if part and part.Parent==char and part:IsA("BasePart")
+                        and part.Transparency<1 and part.CanQuery
+                        and part.LocalTransparencyModifier<.95 then
+                        local size=part.Size
+                        if size and size.X>0 and size.Y>0 and size.Z>0
+                            and size.X<=6 and size.Y<=6 and size.Z<=6 then
+                            local center,visible=camera:WorldToViewportPoint(part.Position)
+                            if visible and center.Z>0 then
+                                -- A conservative projected bounding sphere first
+                                -- rejects distant screen positions, avoiding eight
+                                -- corner projections per irrelevant body part.
+                                local halfSize=size.Magnitude*.5
+                                local coarse=focal*halfSize/math.max(.25,center.Z-halfSize)*2+padding
+                                local offX,offY=center.X-cx,center.Y-cy
+                                if offX*offX+offY*offY<=coarse*coarse then
+                                    local minX,maxX,minY,maxY=math.huge,-math.huge,math.huge,-math.huge
+                                    local valid=true
+                                    for _,corner in ipairs(virtualHitboxCorners) do
+                                        local worldPoint=part.CFrame:PointToWorldSpace(Vector3.new(
+                                            size.X*corner.X,size.Y*corner.Y,size.Z*corner.Z))
+                                        local screen=camera:WorldToViewportPoint(worldPoint)
+                                        if not screen or screen.Z<=0 then valid=false;break end
+                                        minX,maxX=math.min(minX,screen.X),math.max(maxX,screen.X)
+                                        minY,maxY=math.min(minY,screen.Y),math.max(maxY,screen.Y)
+                                    end
+                                    if valid then
+                                        local dx=math.max(minX-cx,0,cx-maxX)
+                                        local dy=math.max(minY-cy,0,cy-maxY)
+                                        local gap=dx*dx+dy*dy
+                                        local nearEdge=(part.Position-cameraOrigin).Magnitude-size.Magnitude*.5
+                                        if gap<=padding*padding and (not bestGap or gap<bestGap)
+                                            and (not foregroundDistance or nearEdge<foregroundDistance+.25)
+                                            and C.ClearPath(cameraOrigin,part.Position,char)
+                                            and C.ClearPath(muzzle,part.Position,char) then
+                                            best,bestGap=other,gap
+                                        end
+                                    end
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
 local selectCrosshairGunTarget=function(C)
     local camera=C.Camera()
     local view=camera and camera.ViewportSize
@@ -29715,7 +29800,13 @@ local selectCrosshairGunTarget=function(C)
     for _=1,12 do
         crosshairRayParams.FilterDescendantsInstances=crosshairIgnored
         local result=C.World:Raycast(ray.Origin,ray.Direction*range,crosshairRayParams)
-        if not result then return nil end
+        if not result then
+            if C.State.Config.GunTriggerMode=="Expanded hitbox" then
+                local target=virtualGunHitboxTarget(C,camera,view)
+                return target,target~=nil
+            end
+            return nil
+        end
         local part=result.Instance
         if not part or not part:IsA("BasePart") then return nil end
         local character=part.Parent
@@ -29730,7 +29821,18 @@ local selectCrosshairGunTarget=function(C)
         elseif part.Transparency>=1 and not part.CanCollide
             and not C.State.ServerBlockers[part] then
             table.insert(crosshairIgnored,part)
-        else return nil end
+        else
+            -- A background map surface is usually behind a visible near-miss
+            -- torso. Only treat it as a possible backdrop, never an innocent
+            -- avatar or a foreground wall.
+            if not target and C.State.Config.GunTriggerMode=="Expanded hitbox"
+                and type(result.Distance)=="number" and result.Distance>0
+                and result.Distance==result.Distance and result.Distance<math.huge then
+                local virtualTarget=virtualGunHitboxTarget(C,camera,view,result.Distance)
+                return virtualTarget,virtualTarget~=nil
+            end
+            return nil
+        end
     end
     return nil
 end
@@ -29741,7 +29843,8 @@ local installTriggerbot=function(C)
     local clock=C.Clock or os.clock
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
         SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge,
-        ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0}
+        ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0,
+        VirtualHitboxAcquisitions=0}
     State.Triggerbot=bot
     State.Config.KnifeTriggerbot=false -- knife automation remains opt-in each launch
     -- Gun triggerbot honors the saved or previous-session setting on reload.
@@ -29826,7 +29929,8 @@ local installTriggerbot=function(C)
         return true
     end
     function State.SetGunTriggerMode(mode)
-        if mode~="Center FOV" and mode~="Full screen" and mode~="Crosshair ray" then
+        if mode~="Center FOV" and mode~="Full screen" and mode~="Crosshair ray"
+            and mode~="Expanded hitbox" then
             return false,"Unknown gun trigger mode"
         end
         State.Config.GunTriggerMode=mode
@@ -29909,18 +30013,22 @@ local installTriggerbot=function(C)
             -- Reuse gun prediction and path validation with an explicit screen-only
             -- policy. Both the visible body point and the lead point must stay on screen.
             local scanStarted=os.clock()
-            local preferred
-            if State.Config.GunTriggerMode=="Crosshair ray" then
-                preferred=C.CrosshairTarget()
+            local preferred,virtual
+            if State.Config.GunTriggerMode=="Crosshair ray"
+                or State.Config.GunTriggerMode=="Expanded hitbox" then
+                preferred,virtual=C.CrosshairTarget()
                 if not preferred then
                     recordGunScan(scanStarted)
                     bot.GunRejection=reject(item,now)
-                    reset("Place the crosshair directly on a visible opponent")
+                    reset(State.Config.GunTriggerMode=="Expanded hitbox"
+                        and "No exposed opponent inside the virtual hitbox margin"
+                        or "Place the crosshair directly on a visible opponent")
                     return
                 end
             end
             local sent=C.SendGun(record,preferred,preferred~=nil,true)
             recordGunScan(scanStarted)
+            if virtual then bot.VirtualHitboxAcquisitions+=1 end
             if sent==true then
                 bot.GunRejection=nil
                 bot.Shots+=1
@@ -30027,7 +30135,11 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
     ClearPath=clearPath,SendGun=sendGun,StabKnife=stabKnife,ReportContact=reportStabContact,
     CrosshairTarget=function()
         return selectCrosshairGunTarget({State=State,Player=player,Players=Players,World=workspace,
-            Camera=function() return workspace.CurrentCamera end,Alive=alive,IsTarget=State.IsCombatTarget})
+            Camera=function() return workspace.CurrentCamera end,Alive=alive,IsTarget=State.IsCombatTarget,
+            GunOrigin=function()
+                local item,kind=equippedWeapon()
+                return kind=="Gun" and shotOrigin("Gun",item) or nil
+            end,ClearPath=clearPath})
     end,
     ScreenKnifeTarget=function() return State.SelectStabAssistTarget(true,true) end,
     InputBlocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end})
@@ -30586,6 +30698,7 @@ local installGunCameraLock=function(C)
         State.Config.GunCameraLockFOV=0
         State.Config.TriggerbotFOV=0
         State.Config.GunTriggerMode="Center FOV"
+        State.Config.SheriffHitboxPadding=16
         State.Config.ShowGunTriggerFOV=false
         if State.Triggerbot then State.Triggerbot.GunRejection=nil end
         if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
@@ -31856,8 +31969,8 @@ local createMobileUI = function(C)
     option(combat,"Gun triggerbot","Triggerbot","Center-prioritized, predicted shots at visible opponents. Set a gun trigger FOV for tighter acquisition. Requires Aim assist and Gun aim.")
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
         Title="Gun trigger mode",
-        Desc="Full screen: any visible opponent. Center FOV: within the circle. Crosshair ray: fire only when the crosshair directly intersects a valid body.",
-        Values={"Center FOV","Full screen","Crosshair ray"},Value=State.Config.GunTriggerMode,
+        Desc="Center FOV: radius-limited. Crosshair ray: direct body hit only. Expanded hitbox: small projected body margin, still requires exposed actual geometry.",
+        Values={"Center FOV","Full screen","Crosshair ray","Expanded hitbox"},Value=State.Config.GunTriggerMode,
         Multi=false,Callback=function(value)
             if mobile.PickerSyncing or syncing or value==State.Config.GunTriggerMode then return end
             suppressInput()
@@ -31902,6 +32015,14 @@ local createMobileUI = function(C)
             State.Config.TriggerbotFOV=math.clamp(value,0,600)
             if State.Triggerbot then State.Triggerbot.GunRejection=nil end
             if mobile.UpdateGunTriggerOverlay then mobile.UpdateGunTriggerOverlay() end
+        end})
+    mobile.Sliders.SheriffHitboxPadding=combat:Slider({Title="Sheriff hitbox margin (pixels)",
+        Desc="Expanded hitbox mode only. Adds a small screen-space margin around visible enemy torso/head parts. 0 disables; never changes server hitboxes.",
+        Step=2,Value={Min=0,Max=48,Default=State.Config.SheriffHitboxPadding},
+        Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.SheriffHitboxPadding=math.clamp(value,0,48)
+            if State.Triggerbot then State.Triggerbot.GunRejection=nil end
         end})
     combat:Button({Title="Reset camera and trigger tuning",
         Desc="Restore the original tracking speed, lead and FOV defaults without changing enabled features.",
@@ -32534,6 +32655,9 @@ local createMobileUI = function(C)
             detail..=("\n%s | %.1f ms last / %.1f ms mean | %.0f FPS estimated"):format(
                 State.Config.GunTriggerMode,bot.LastScanMs,
                 bot.ScanMsTotal/math.max(bot.TimedScans,1),bot.FPS)
+            if State.Config.GunTriggerMode=="Expanded hitbox" then
+                detail..=("\n%d virtual acquisitions; no confirmed hit implied"):format(bot.VirtualHitboxAcquisitions)
+            end
             if bot.LastAimCheck then detail..="\nLast gun check: "..bot.LastAimCheck.Message end
             if bot.BeforePause then detail..="\nBefore pause: "..bot.BeforePause end
             updateDescription(mobile.TriggerbotStatus,"GunTriggerbot",detail)

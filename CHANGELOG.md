@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.90 — 2026-12-06
+
+- Add **Expanded hitbox** as a fourth, opt-in Sheriff/Hero gun-trigger mode. The crosshair may be up to **0–48 screen pixels** outside the projected visible torso/head bounding rectangle (default **16 px**) and still acquire the eligible target for the existing strict gun-shot validator. This does **not** resize character parts, change collision/query properties, or claim to modify server damage.
+- A direct ray on an eligible body retains exact-ray behavior; an innocent, other player's character or foreground wall still refuses targeting. A backdrop behind an exposed opponent no longer causes false rejection. Both camera and gun-muzzle clearance are required at acquisition, while server-side hit confirmation remains authoritative.
+- Only opaque, queryable, realistically sized torso/head parts qualify. Precheck projected bounding spheres to avoid computing all eight bounding-box corners for opponents far from the crosshair.
+- Save a bounded **Sheriff hitbox margin (pixels)** slider in Sheriff → Gun Aim, defaulting to off unless **Expanded hitbox** is explicitly selected. Changing the margin invalidates the gun-rejection cache. Aim tuning reset restores the original mode and 16-pixel margin.
+- Report virtual acquisitions separately from gun requests and confirmed results. Extend the extracted-source crosshair ray tests, trigger mode tests, support snapshot, UI structure checks and tuning-reset tests. All existing gun eligibility, prediction, bystander, cooldown and cover validators remain in place.
+
 ## 1.0.0-rc.89 — 2026-12-06
 
 - Fix a live-observed weapon cleanup exception after a knife is destroyed during a round transition: restoring a saved client script now guards parent changes and clears the obsolete backup if the old Knife has a locked `Parent`. This prevents a single stale weapon from aborting subsequent updates.

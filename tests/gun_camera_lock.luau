@@ -284,6 +284,7 @@ do
     f.State.Config.GunCameraLockSpeed=29
     f.State.Config.GunCameraLockPredictionMs=90
     f.State.Config.TriggerbotFOV=120
+    f.State.Config.SheriffHitboxPadding=44
     f.State.Config.GunTriggerMode="Crosshair ray"
     f.State.Config.ShowGunTriggerFOV=true
     f.State.Config.Triggerbot=true
@@ -292,6 +293,7 @@ do
         and f.State.Config.GunCameraLockSpeed==18
         and f.State.Config.GunCameraLockPredictionMs==65
         and f.State.Config.TriggerbotFOV==0
+        and f.State.Config.SheriffHitboxPadding==16
         and f.State.Config.GunTriggerMode=="Center FOV"
         and not f.State.Config.ShowGunTriggerFOV,
         "one-click aim tuning restores the known defaults")

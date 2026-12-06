@@ -358,6 +358,10 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise RuntimeError("Gun-trigger firing mode must have exactly one selector")
     if source.count('option(combat,"Show gun trigger FOV"') != 1:
         raise RuntimeError("Gun-trigger overlay must have exactly one menu toggle")
+    if source.count('Title="Sheriff hitbox margin (pixels)"') != 1:
+        raise RuntimeError("Sheriff virtual hitbox margin must have exactly one menu slider")
+    if source.count('"Expanded hitbox"},Value=State.Config.GunTriggerMode') != 1:
+        raise RuntimeError("Expanded hitbox must be selectable in the gun-trigger menu")
     if source.count('gunOverlay.Name="MM2GunTriggerFOV"') != 1:
         raise RuntimeError("Passive gun-trigger FOV circle must be constructed exactly once")
     if source.count('if mobile.GunTriggerOverlay then mobile.GunTriggerOverlay:Destroy() end') != 1:

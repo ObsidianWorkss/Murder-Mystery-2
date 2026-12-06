@@ -44,7 +44,10 @@ local function fixture(gun_enabled)
             if f.Send then r.LastGun=f.Now else State.LastGunFeedback={Message="No clear on-screen shot"} end
             return f.Send
         end,
-        CrosshairTarget=function() f.CrosshairReads=(f.CrosshairReads or 0)+1; return f.CrosshairHit and target or nil end,
+        CrosshairTarget=function()
+            f.CrosshairReads=(f.CrosshairReads or 0)+1
+            return f.CrosshairHit and target or nil,f.CrosshairHit and f.VirtualHit==true or false
+        end,
         GunTargetEligible=function() return f.TargetEligible~=false end,
         ScreenKnifeTarget=function()
             f.Selections+=1
@@ -59,6 +62,25 @@ local function fixture(gun_enabled)
     function f.Hold(n) for _=1,n or 5 do f.Step() end end
     function f.EnableKnife() record.Kind="Knife"; own.Role="Murderer"; target.Role="Innocent"; State.SetKnifeTriggerbot(true) end
     return f
+end
+do
+    local f=fixture()
+    local ok,mode=f.State.SetGunTriggerMode("Expanded hitbox")
+    check(ok and mode=="Expanded hitbox" and not f.State.Config.Triggerbot,
+        "expanded Sheriff hitbox mode can be selected without auto-enabling the gun")
+    f.State.SetTriggerbot(true)
+    f.Step(.02)
+    check(f.Attempts==0 and f.Bot.Status:find("virtual hitbox",1,true)~=nil,
+        "without a clear body inside its margin expanded mode never fires")
+    f.CrosshairHit=true;f.VirtualHit=true
+    f.Step(.03)
+    check(f.Attempts==1 and f.Preferred==f.Target and f.Strict and f.ScreenOnly,
+        "expanded hitbox submits the actual eligible character to the existing strict gun validator")
+    check(f.Bot.VirtualHitboxAcquisitions==1 and f.Bot.Shots==1,
+        "virtual acquisition is counted separately from attempted server shots")
+    f.State.SetGunTriggerMode("Crosshair ray")
+    check(f.State.Config.GunTriggerMode=="Crosshair ray",
+        "switching back restores the original direct-ray policy")
 end
 do
     local f=fixture()
