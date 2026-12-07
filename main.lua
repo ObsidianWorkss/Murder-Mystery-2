@@ -22167,7 +22167,7 @@ local function bodyWeight(name)
     if name:find("Hand") or name:find("Foot") then return 0.25 end
     return 0.45
 end
-function State.IsAimPointOnScreen(position,char)
+function State.IsAimPointOnScreen(position,char,ignoreTargetEquipment)
     local camera=workspace.CurrentCamera
     if not camera or typeof(position)~="Vector3" then return false end
     if position.X~=position.X or position.Y~=position.Y or position.Z~=position.Z then return false end
@@ -22175,7 +22175,11 @@ function State.IsAimPointOnScreen(position,char)
     local point,visible=camera:WorldToViewportPoint(position)
     local size=camera.ViewportSize
     if not (visible==true and point.Z>0 and point.X>=0 and point.Y>=0 and point.X<size.X and point.Y<size.Y) then return false end
-    return not char or clearPath(camera.CFrame.Position,position,char)
+    -- Screen visibility and firing-line safety are separate checks. During
+    -- gun selection, an opaque weapon handle or accessory on the *intended*
+    -- target must not make a visible torso look hidden. Map cover is still
+    -- raycasted, and the outgoing shot separately checks other avatars.
+    return not char or clearPath(camera.CFrame.Position,position,char,ignoreTargetEquipment)
 end
 function State.TriggerbotScreenPolicy(camera)
     local radius=State.Config.TriggerbotFOV
@@ -22217,7 +22221,7 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
             or (reliableGunPart(name) and part.Transparency<1 and part.CanQuery)) then
             local frame, size = part.CFrame, part.Size
             local offsets = hitOffsets
-            if kind == "Gun" and body._GunProfile and body._GunProfile.Stationary and not clearPath(origin, frame.Position, char) then
+            if kind == "Gun" and body._GunProfile and body._GunProfile.Stationary and not clearPath(origin, frame.Position, char, true) then
                 offsets = table.clone(hitOffsets)
                 for _, offset in State.CamperPeekOffsets do table.insert(offsets, offset) end
             end
@@ -22407,7 +22411,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                     -- The dedicated body query below still proves this ray
                     -- intersects the intended character's actual hitbox.
                     local sampleClear=clearPath(origin,sample,char,kind=="Gun")
-                    local sampleVisible=sampleClear and (not onScreenOnly or State.IsAimPointOnScreen(sample,char))
+                    local sampleVisible=sampleClear and (not onScreenOnly or State.IsAimPointOnScreen(sample,char,kind=="Gun"))
                     if trace then
                         trace.Samples+=1
                         if not sampleClear then trace.CoverBlocked+=1
@@ -22431,7 +22435,11 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                             end
                             -- Translate the ray back into the current body geometry
                             -- rather than accepting an empty corner of a mesh's box.
-                            local leadVisible=point and (not onScreenOnly or State.IsAimPointOnScreen(point))
+                            -- Knife lead keeps its historical viewport-only
+                            -- policy; only gun lead needs camera/map LOS that
+                            -- ignores the intended target's own equipment.
+                            local leadVisible=point and (not onScreenOnly
+                                or State.IsAimPointOnScreen(point,kind=="Gun" and char or nil,kind=="Gun"))
                             local leadOutsideFOV=false
                             if leadVisible and focusRadius and focusRadius>0 and focusX and camera then
                                 local projected,visible=camera:WorldToViewportPoint(point)
@@ -22468,7 +22476,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 local clearNeighbours = 0
                                 for _, neighbour in ipairs(clearanceOffsets) do
                                     local delta = info.Frame:VectorToWorldSpace(info.Size * neighbour)
-                                    if clearPath(origin, point + delta, char) then clearNeighbours += 1 end
+                                    if clearPath(origin, point + delta, char, kind=="Gun") then clearNeighbours += 1 end
                                 end
                                     local quality = maximumQuality * ((1 + clearNeighbours) / (1 + #clearanceOffsets))
                                         * centreWeight * timingCoverage
@@ -23904,9 +23912,9 @@ local function targetSideTriggerEligible(torso, onScreenOnly)
 end
 local function targetSideSheriffVisible(char,torso)
     if not char or not torso then return false end
-    if State.IsAimPointOnScreen(torso.Position,char) then return true end
+    if State.IsAimPointOnScreen(torso.Position,char,true) then return true end
     local head=char:FindFirstChild("Head")
-    return head~=nil and State.IsAimPointOnScreen(head.Position,char) or false
+    return head~=nil and State.IsAimPointOnScreen(head.Position,char,true) or false
 end
 local function gunCoverCorridorClear(origin,point,character)
     local travel=point-origin
@@ -23973,7 +23981,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
             local point=basePoint+delta
             local direction=point-origin
             if direction.Magnitude>.001 and direction.Magnitude<COMBAT_QUERY_LIMIT-.25
-                and (not screenOnly or State.IsAimPointOnScreen(point,char))
+                and (not screenOnly or State.IsAimPointOnScreen(point,char,true))
                 and clearPath(origin,point,char,true)
                 and gunCoverCorridorClear(origin,point,char)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,origin,point,char))
@@ -24229,8 +24237,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                             and candidate.Character==char
                             and typeof(candidate.Position)=="Vector3"
                             and (typeof(candidate.BodyPoint)=="Vector3"
-                                and State.IsAimPointOnScreen(candidate.BodyPoint,char)
-                                or State.IsAimPointOnScreen(candidate.Position,char)) then
+                                and State.IsAimPointOnScreen(candidate.BodyPoint,char,true)
+                                or State.IsAimPointOnScreen(candidate.Position,char,true)) then
                             scan.Solved+=1
                             local distance=(candidate.Position-muzzleFrame.Position).Magnitude
                             local quality=math.clamp(candidate.ExposureQuality or 0,0,25)
@@ -24344,8 +24352,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             or "Shot skipped: no clear finite target")
     end
     if sheriffScreenOnly and solution and not (
-        State.IsAimPointOnScreen(solution.BodyPoint,solution.Character)
-        or State.IsAimPointOnScreen(targetFrame.Position,solution.Character)) then
+        State.IsAimPointOnScreen(solution.BodyPoint,solution.Character,true)
+        or State.IsAimPointOnScreen(targetFrame.Position,solution.Character,true)) then
         return skip("Sheriff P-mode skipped: predicted target no longer visibly on screen")
     end
     -- Automatic on-screen shots still require a clear body path, but need not
@@ -24416,8 +24424,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local cameraLosCharacter=not alternateFrame and targetCharacter or nil
     if onScreenOnly and (not solution
-        or not State.IsAimPointOnScreen(solution.BodyPoint,cameraLosCharacter)
-        or not State.IsAimPointOnScreen(targetFrame.Position,cameraLosCharacter)) then
+        or not State.IsAimPointOnScreen(solution.BodyPoint,cameraLosCharacter,true)
+        or not State.IsAimPointOnScreen(targetFrame.Position,cameraLosCharacter,true)) then
         return skip("Shot skipped: assisted target left the screen")
     end
     if not manual and (not targetPlayer or targetPlayer.Character~=targetCharacter
@@ -24643,8 +24651,8 @@ local function resolveNativeGunShot(remote,originFrame)
     if State.Config.ConservativeGun and not gunCoverCorridorClear(originFrame.Position,point,solution.Character) then
         return noRedirect("Native shot held: trajectory grazes map cover")
     end
-    if State.Config.SmartNormalShot and not (State.IsAimPointOnScreen(solution.BodyPoint,solution.Character)
-        or State.IsAimPointOnScreen(point,solution.Character)) then
+    if State.Config.SmartNormalShot and not (State.IsAimPointOnScreen(solution.BodyPoint,solution.Character,true)
+        or State.IsAimPointOnScreen(point,solution.Character,true)) then
         return noRedirect("Native shot held: no visible target")
     end
     if State.Config.ConservativeGun and (solution.TimingPassed or 0)<5 then
