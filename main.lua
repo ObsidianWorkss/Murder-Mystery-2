@@ -21118,27 +21118,56 @@ local function futurePosition(position, velocity, airborne, gravity, floorY, dt)
 end
 local function solveIntercept(positionAt, origin, speed, ping, maxLead)
     local horizon = math.max(maxLead - ping, 0)
-    local low = 0
-    -- Find the earliest crossing, including targets that land before impact.
+    if horizon<=0 or type(speed)~="number" or speed<=0 then return nil end
+    local function gapAt(flight)
+        return (positionAt(ping + flight) - origin).Magnitude - speed * flight
+    end
+    local low,lowGap=0,gapAt(0)
+    if lowGap<=0 then return ping end
+    -- Inspect every interval in chronological order. A jump can create a
+    -- reachable window *inside* one interval, before a later grid crossing.
     for step = 1, 32 do
         local high = horizon * step / 32
-        if (positionAt(ping + high) - origin).Magnitude <= speed * high then
-            for _ = 1, 16 do
-                local middle = (low + high) / 2
-                if (positionAt(ping + middle) - origin).Magnitude > speed * middle then
-                    low = middle
-                else
-                    high = middle
+        local highGap=gapAt(high)
+        local firstReachable
+        if highGap<=0 then firstReachable=high
+        else
+            local midpoint=(low+high)*.5
+            local middleGap=gapAt(midpoint)
+            if middleGap<=0 then
+                firstReachable=midpoint
+            elseif middleGap<math.min(lowGap,highGap) then
+                -- Only a local dip needs the bounded minimum search.
+                local left,right=low,high
+                for _=1,17 do
+                    local first=left+(right-left)/3
+                    local second=right-(right-left)/3
+                    if gapAt(first)<=gapAt(second) then right=second else left=first end
+                end
+                local minimum=(left+right)*.5
+                local residual=gapAt(minimum)
+                if residual<=0 then firstReachable=minimum
+                elseif residual<=1e-9 then
+                    -- A tangent has a single numerical contact. Do not
+                    -- accept a nearby but strictly positive miss.
+                    return ping+minimum
                 end
             end
-            return ping + high
         end
-        low = high
+        if firstReachable then
+            local left,right=low,firstReachable
+            for _=1,17 do
+                local middle=(left+right)*.5
+                if gapAt(middle)>0 then left=middle else right=middle end
+            end
+            return ping+right
+        end
+        low,lowGap=high,highGap
     end
     return nil
 end
 local function refineKnifeIntercept(positionAt, offset, origin, speed, ping, initialLead, maxLead)
-    if not initialLead then return nil end
+    if not initialLead or type(speed)~="number" or speed<=0 then return nil end
     local lead = initialLead
     local fallback = false
     for _ = 1, 8 do
@@ -21664,10 +21693,10 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
             end
         end
         local blocked = false
-        if wallAware then
-            local rootDesired = point - (partPosition - rootPosition)
-            local constrained
-            constrained, blocked = constrainGunMotion(rootFrame, rootSize, rootDesired, params)
+    if wallAware==true then
+        local rootDesired = point - (partPosition - rootPosition)
+        local constrained
+        constrained, blocked = constrainGunMotion(rootFrame, rootSize, rootDesired, params)
             point += constrained - rootDesired
         end
         return point, blocked, ceilingHit
@@ -22048,7 +22077,11 @@ function State.GunMuzzleFollowsRig(beforeRoot, afterRoot, beforeMuzzle, afterMuz
     return (afterMuzzle-expected).Magnitude<=.16 and (afterMuzzle-beforeMuzzle).Magnitude<=4
 end
 local function predict(part, root, origin, kind, item, samplePosition, gunProfile)
-    local positionAt, airborne, source = motionPredictor(part, root, samplePosition, kind == "Gun")
+    -- Knife projectiles can take over a second to reach a jumping opponent.
+    -- Resolve the same ceiling, landing and wall constraints used by gun
+    -- prediction instead of extrapolating an airborne body through a ceiling.
+    local positionAt, airborne, source = motionPredictor(part, root, samplePosition,
+        kind == "Gun" and true or "CeilingOnly")
     if kind == "Gun" then
         local lead,leadSource,action,context=State.GunPredictionLead(root,gunProfile)
         State.CurrentGunLead = lead or 0
@@ -22059,9 +22092,14 @@ local function predict(part, root, origin, kind, item, samplePosition, gunProfil
             .. (ceilingHit and "+Ceiling" or ""),
             positionAt,nil,nil,action,context
     end
-    local speed = item and (item:GetAttribute("ProjectileSpeed") or item:GetAttribute("KnifeSpeed"))
-    speed = type(speed) == "number" and speed == speed and speed >= 20 and speed <= 1000 and speed
-        or State.ObservedKnifeSpeed or State.Config.KnifeSpeed
+    local function validSpeed(value)
+        return type(value)=="number" and value==value and value>=20 and value<=1000
+    end
+    local speed=item and item:GetAttribute("ProjectileSpeed")
+    if not validSpeed(speed) then speed=item and item:GetAttribute("KnifeSpeed") end
+    if not validSpeed(speed) then speed=State.ObservedKnifeSpeed end
+    if not validSpeed(speed) then speed=State.Config.KnifeSpeed end
+    if not validSpeed(speed) then return nil,nil,airborne,source.."+UnknownKnifeSpeed",positionAt end
     local observationDelay,delaySource=State.AimObservationDelay(root)
     if not observationDelay then
         return nil,nil,airborne,source.."+"..delaySource,positionAt,speed,nil
@@ -22497,6 +22535,14 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                             TimingCoverage = kind == "Gun" and timingCoverage or nil,
                                             TimingPassed = kind == "Gun" and timingPassed or nil,
                                             TimingShifts = kind == "Gun" and timingShifts or nil,
+                                            -- Keep the short-lived motion model for
+                                            -- re-solving a *different* knife body
+                                            -- point at release. Never send these
+                                            -- closures or physics data to the server.
+                                            KnifePositionAt=kind=="Knife" and positionAt or nil,
+                                            KnifePredictionOrigin=kind=="Knife" and info.Frame.Position or nil,
+                                            KnifePredictionSpeed=kind=="Knife" and knifeSpeed or nil,
+                                            KnifePredictionDelay=kind=="Knife" and knifeDelay or nil,
                                             CursorScore = candidate.CursorScore, Offscreen = not candidate.Visible,
                                             Screen = screen, ClearShot = true, ExposureQuality = quality, ClearNeighbours = clearNeighbours}
                                     end
@@ -25057,6 +25103,19 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     local candidates,partsTried=0,0
     local bestPoint,bestPart,bestBody,bestOffset
     local maxCandidates,maxSeconds=144,.012
+    local function refineCandidate(body,roughPoint)
+        local at=solution.KnifePositionAt
+        local anchor=solution.KnifePredictionOrigin
+        local speed=solution.KnifePredictionSpeed
+        local delay=solution.KnifePredictionDelay
+        if type(at)~="function" or typeof(anchor)~="Vector3"
+            or type(speed)~="number" or type(delay)~="number" then
+            return roughPoint,solution.LeadTime
+        end
+        return refineKnifeIntercept(at,body-anchor,origin,speed,delay,
+            solution.LeadTime,State.Config.MaxLead)
+    end
+    local bestLead
     local function scanPart(part)
         if not part or not part:IsA("BasePart") or part.Parent~=char
             or not part.CanQuery or part.Transparency>=.95 then return end
@@ -25070,19 +25129,24 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
             local offset=Vector3.new(half.X*fraction.X,half.Y*fraction.Y,half.Z*fraction.Z)
             local delta=part.CFrame:VectorToWorldSpace(offset)
             local body=part.Position+delta
-            local point=body+shift
-            local direction=point-origin
-            if direction.Magnitude>=1 and direction.Magnitude<maxRange-.2
+            -- Compute the actual time-to-impact BEFORE rejecting a ray. A
+            -- jumping body's earlier offset can hit cover even though the
+            -- newly solved trajectory reaches an exposed body part.
+            local point,lead=refineCandidate(body,body+shift)
+            local direction=point and point-origin
+            if direction and direction.Magnitude>=1 and direction.Magnitude<maxRange-.2
                 and (not onScreenOnly or State.IsAimPointOnScreen(point,char))
                 and clearPath(origin,point,char)
                 and not State.ExcludedPlayerInShotPath(origin,point) then
                 -- Confirm the predicted ray's current-body translation actually
                 -- intersects the candidate collision part, not an empty box edge.
-                local hit=workspace:Raycast(origin-shift,
+                local correctedShift=point-body
+                local hit=workspace:Raycast(origin-correctedShift,
                     direction.Unit*(direction.Magnitude+.15),params)
                 if hit and hit.Instance==part
                     and knifeProjectilePathClear(origin,point,char) then
                     bestPoint,bestBody,bestPart,bestOffset=point,body,part,offset
+                    bestLead=lead
                     return
                 end
             end
@@ -25105,6 +25169,7 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     if not bestPoint then return false end
     local switched=bestPart~=originalPart
     solution.Position,solution.BodyPoint,solution.AimPart=bestPoint,bestBody,bestPart.Name
+    if bestLead then solution.LeadTime=bestLead end
     solution.SampleOffset=Vector3.new(bestOffset.X/bestPart.Size.X,
         bestOffset.Y/bestPart.Size.Y,bestOffset.Z/bestPart.Size.Z)
     solution.KnifeFullBodyRaycast=true
@@ -25273,6 +25338,7 @@ local function startThrow(record, preferred, strict, canRelease)
             local sourceMode,sourceStuds="KnifeHandle",nil
             local selectedAt=handle.Position
             local usingAlternate=false
+            local requireAssistedHandle=false
             if State.Config.KnifeTargetSideShot and State.Config.KnifeAim then
                 local alternate,aimFrame,aimSolution,aimName=
                     targetSideKnifeThrow(record,originFrame,chargedTarget,strict)
@@ -25282,27 +25348,39 @@ local function startThrow(record, preferred, strict, canRelease)
                     sourceMode="KnifeTargetSideExperimental"
                     sourceStuds=State.LastKnifeTargetSideScan.SelectedStuds
                 else
-                    State.Stats.SkippedKnifeThrows+=1
-                    cancel("Throw cancelled: "..(State.LastKnifeTargetSideScan and State.LastKnifeTargetSideScan.Status
-                        or "no valid target-side knife trajectory"))
-                    return
+                    -- The optional displaced-origin experiment may fail even
+                    -- when the *actual equipped handle* has a clean throw.
+                    -- Allow only a *validated enemy-assisted* real-handle
+                    -- fallback, never an unrestricted cursor throw in M-mode.
+                    requireAssistedHandle=true
+                    if State.LastKnifeTargetSideScan then
+                        State.LastKnifeTargetSideScan.FallbackHandle=true
+                        State.LastKnifeTargetSideScan.Status="Experimental origin unavailable; trying actual handle"
+                    end
                 end
             end
             -- Manual input chooses a fresh, on-screen candidate at release.
             -- Strict automatic actions keep their explicitly charged target.
             if not usingAlternate and (strict or State.Config.KnifeAim) then
-                targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,not strict)
+                targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
+                    not strict and not State.Config.KnifeAllDirections)
                 -- A moving/jumping thrower can shift the handle during a costly
                 -- release-time scan. Recompute once from the real new origin,
                 -- never reuse a direction solved for the previous position.
                 if targetFrame and (handle.Position-originFrame.Position).Magnitude>.25 then
                     originFrame=handle.CFrame
-                    targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,not strict)
+                    targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
+                        not strict and not State.Config.KnifeAllDirections)
                 end
             end
             -- A manual throw can always fall back to the native cursor when
             -- no candidate qualifies, regardless of RequireClearKnifeTarget.
             local manual,manualLift=false,false
+            if not targetFrame and requireAssistedHandle then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: no safe target from real knife handle")
+                return
+            end
             if not targetFrame and not strict then
                 targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
                 targetName,solution=nil,nil; manual=true
@@ -25338,12 +25416,18 @@ local function startThrow(record, preferred, strict, canRelease)
                     -- an otherwise valid assisted torso/head solution. Two
                     -- additional bounded scans, then preserve manual cursor input.
                     originFrame=handle.CFrame
-                    targetFrame,targetName,solution=aimPoint(record,nil,false,originFrame.Position,true)
+                    targetFrame,targetName,solution=aimPoint(record,nil,false,originFrame.Position,
+                        not State.Config.KnifeAllDirections)
                     if (handle.Position-originFrame.Position).Magnitude>.25 then
                         originFrame=handle.CFrame
                         targetFrame=nil
                     end
                     if not targetFrame then
+                        if requireAssistedHandle then
+                            State.Stats.SkippedKnifeThrows+=1
+                            cancel("Throw cancelled: no safe real-handle target after moving")
+                            return
+                        end
                         targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
                         targetName,solution=nil,nil; manual=true
                     else
@@ -25354,7 +25438,7 @@ local function startThrow(record, preferred, strict, canRelease)
             -- A final movement check covers the interval after the last
             -- solve, not merely shifts that happened between prior scans.
             if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
-                if strict then
+                if strict or requireAssistedHandle then
                     State.Stats.SkippedKnifeThrows+=1
                     cancel("Throw cancelled: knife muzzle moved after final aim")
                     return
@@ -25368,7 +25452,7 @@ local function startThrow(record, preferred, strict, canRelease)
             -- Ordinary assisted throws keep the actual equipped handle source.
             if solution and State.Config.KnifeFullBodyRaycast and not manual and not usingAlternate then
                 local ok,corrected=pcall(tryFullBodyKnifeRaycast,
-                    originFrame.Position,solution,not strict)
+                    originFrame.Position,solution,not strict and not State.Config.KnifeAllDirections)
                 if ok and corrected then
                     targetFrame=CFrame.new(solution.Position)
                 elseif not ok then
@@ -25376,11 +25460,54 @@ local function startThrow(record, preferred, strict, canRelease)
                     State.LastKnifeFullBodyError=tostring(corrected)
                 end
             end
+            -- Body-ray refinement can take time while the shooter is jumping.
+            -- Re-solve once from the *live* handle if it moved since the
+            -- complete solve; retain an explicit strict target if present.
+            if not usingAlternate and not manual and solution
+                and (handle.Position-originFrame.Position).Magnitude>.25 then
+                originFrame=handle.CFrame
+                local refreshed,refreshedName,refreshedSolution=aimPoint(
+                    record,chargedTarget,lockTarget,originFrame.Position,
+                    not strict and not State.Config.KnifeAllDirections)
+                State.Stats.KnifeReleaseRescans=(State.Stats.KnifeReleaseRescans or 0)+1
+                if refreshed and refreshedSolution then
+                    targetFrame,targetName,solution=refreshed,refreshedName,refreshedSolution
+                    if State.Config.KnifeFullBodyRaycast then
+                        local ok,corrected=pcall(tryFullBodyKnifeRaycast,
+                            originFrame.Position,solution,
+                            not strict and not State.Config.KnifeAllDirections)
+                        if ok and corrected then targetFrame=CFrame.new(solution.Position)
+                        elseif not ok then
+                            State.Stats.KnifeFullBodyErrors=(State.Stats.KnifeFullBodyErrors or 0)+1
+                            State.LastKnifeFullBodyError=tostring(corrected)
+                        end
+                    end
+                elseif strict or requireAssistedHandle then
+                    State.Stats.SkippedKnifeThrows+=1
+                    cancel("Throw cancelled: locked target moved during release")
+                    return
+                else
+                    targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
+                    targetName,solution=nil,nil
+                    manual=true
+                end
+            end
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
+                if strict or requireAssistedHandle then
+                    State.Stats.SkippedKnifeThrows+=1
+                    cancel("Throw cancelled: handle moved after final knife prediction")
+                    return
+                end
+                originFrame=handle.CFrame
+                targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
+                targetName,solution=nil,nil
+                manual=true
+            end
             if solution and (not alive(solution.Player) or solution.Player.Character~=solution.Character
                 or State.IsPlayerExcluded(solution.Player)
                 or not State.IsCombatTarget("Knife",solution.Player)
                 or not clearPath(originFrame.Position,targetFrame.Position,solution.Character)) then
-                if strict or usingAlternate then
+                if strict or usingAlternate or requireAssistedHandle then
                     State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target or firing path changed"); return
                 end
                 targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
@@ -33628,11 +33755,11 @@ local createMobileUI = function(C)
     mobile.KnifeTriggerbotStatus=knife:Paragraph({Title="Triggerbot status",Desc="Off"})
     option(knife, "Knife throw prediction", "KnifeAim", "Leads throws to where players will be.")
     option(knife, "Full-body knife throw raycast", "KnifeFullBodyRaycast",
-        "ON by default. At release, test predicted body points across torso, head, arms and legs when the original throw is blocked or aimed at a smaller body part. Keeps the real handle, one KnifeThrown request and wall-width collision checks.")
+        "ON by default. At release, search predicted torso, head, arms and legs, recalculating flight time when switching body parts. Keeps the real handle, one KnifeThrown request and wall-width collision checks.")
     mobile.KnifeFullBodyStatus=knife:Paragraph({Title="Full-body knife throw",
         Desc="Ready. Server acceptance and actual hit remain unverified."})
     option(knife, "Knife magic throw (M, any angle, experimental)", "KnifeTargetSideShot",
-        "Press M to toggle separately from Sheriff P-mode. Searches eligible targets regardless of screen angle, but needs Knife throw prediction and a locally clear swept path. E or right-click throws as before; server acceptance is unverified.")
+        "Press M to toggle separately from Sheriff P-mode. Searches eligible targets at any screen angle; when an alternate origin fails, tries an enemy-validated real-handle trajectory instead. Never falls back to a blind cursor shot in M-mode. E or right-click throws as before.")
     mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
         Desc="3 to 1000 studs; default 10. The actual offset may be shorter to avoid walls. A blocked shot is cancelled.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.KnifeTargetSideStuds},
@@ -33642,7 +33769,8 @@ local createMobileUI = function(C)
         end})
     mobile.KnifeTargetSideStatus=knife:Paragraph({Title="Knife magic throw result",
         Desc="OFF. Enable to try wall-safe knife origin selection; server hit unverified."})
-    option(knife, "All-direction knife aim", "KnifeAllDirections", "Also target players off screen.")
+    option(knife, "All-direction knife aim", "KnifeAllDirections",
+        "When enabled, manual assisted E/right-click throws can acquire eligible off-screen opponents; the normal knife path and map checks still apply.")
     option(knife, "Lock assisted throw target", "RequireClearKnifeTarget",
         "Keep a selected target during a charged throw. Manual throws without a target use your cursor.")
     option(knife, "Clicked stab assist", "StabAssist", "Clicks stab the nearest player in reach.")
