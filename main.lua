@@ -22219,6 +22219,62 @@ function State.IsAimPointOnScreen(position,char,ignoreTargetEquipment)
     -- raycasted, and the outgoing shot separately checks other avatars.
     return not char or clearPath(camera.CFrame.Position,position,char,ignoreTargetEquipment)
 end
+-- Convert fullscreen mouse coordinates to Camera.ViewportSize's DEVICE-safe
+-- coordinates. GetGuiInset also includes the Roblox top bar, which must NOT
+-- be subtracted. The difference between the two inset rectangles represents
+-- only device cutouts (zero on a normal Windows desktop).
+function State.GunViewportOffset()
+    local ok,safe,whole=pcall(function()
+        return GuiService:GetInsetArea(Enum.ScreenInsets.DeviceSafeInsets),
+            GuiService:GetInsetArea(Enum.ScreenInsets.None)
+    end)
+    if ok and safe and whole and safe.Min and whole.Min then
+        local x,y=safe.Min.X-whole.Min.X,safe.Min.Y-whole.Min.Y
+        if type(x)=="number" and type(y)=="number"
+            and x==x and y==y and math.abs(x)<1000 and math.abs(y)<1000 then
+            return Vector2.new(x,y)
+        end
+    end
+    return Vector2.new(0,0)
+end
+-- One viewport-space reticle for all Sheriff selection paths. Ordinary
+-- third-person uses the actual mouse pointer; mouse-locked / first-person
+-- uses the device-safe viewport center.
+function State.GunAimAnchor(camera)
+    local view=camera and camera.ViewportSize
+    if not view or view.X<=0 or view.Y<=0 then return nil,"NoCamera" end
+    local center=Vector2.new(view.X*.5,view.Y*.5)
+    if touchInput() or UIS.MouseBehavior==Enum.MouseBehavior.LockCenter
+        or player.CameraMode==Enum.CameraMode.LockFirstPerson then
+        return center,"CameraCenter"
+    end
+    local ok,pointer=pcall(UIS.GetMouseLocation,UIS)
+    if ok and typeof(pointer)=="Vector2" and pointer.X==pointer.X and pointer.Y==pointer.Y
+        and math.abs(pointer.X)<math.huge and math.abs(pointer.Y)<math.huge then
+        pointer-=State.GunViewportOffset()
+        if pointer.X>=0 and pointer.Y>=0 and pointer.X<view.X and pointer.Y<view.Y then
+            return pointer,"FreeCursor"
+        end
+        return nil,"CursorOutsideViewport"
+    end
+    return nil,"MouseUnavailable"
+end
+-- A manual or trigger attempt keeps one reticle sample for its entire
+-- synchronous body scan. Moving the pointer during a long scan must not
+-- score player A against yesterday's pixel and player B against a new one.
+function State.GunSelectionAnchor(camera)
+    local shot=State.GunSelectionInput
+    if shot and shot.Camera==camera and os.clock()-shot.At>=0
+        and os.clock()-shot.At<=1.5 then return shot.Anchor,shot.Mode end
+    return State.GunAimAnchor(camera)
+end
+function State.GetGunAimInputSnapshot()
+    local anchor,source=State.GunAimAnchor(workspace.CurrentCamera)
+    return {Anchor=anchor,Source=source,Controller=State.GunControllerStatus,
+        MouseBehavior=tostring(UIS.MouseBehavior),GunTriggerMode=State.Config.GunTriggerMode,
+        DeviceViewportOffset=State.GunViewportOffset(),
+        LastRequest=State.LastRequest and State.LastRequest.Mode}
+end
 function State.TriggerbotScreenPolicy(camera)
     local radius=State.Config.TriggerbotFOV
     radius=type(radius)=="number" and radius==radius and math.abs(radius)<math.huge
@@ -22228,10 +22284,12 @@ function State.TriggerbotScreenPolicy(camera)
     local view=camera and camera.ViewportSize
     if not view or type(view.X)~="number" or type(view.Y)~="number"
         or view.X<=0 or view.Y<=0 then return nil,nil,radius end
-    return view.X*.5,view.Y*.5,radius
+    local anchor=State.GunSelectionAnchor(camera)
+    return anchor and anchor.X,anchor and anchor.Y,radius
 end
 function State.TriggerbotInFOV(screen,centreX,centreY,radius)
-    if radius==0 or not centreX or not centreY then return true end
+    if not centreX or not centreY then return false end
+    if radius==0 then return true end
     if not screen then return false end
     local dx,dy=screen.X-centreX,screen.Y-centreY
     return dx*dx+dy*dy<=radius*radius
@@ -22682,11 +22740,17 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
     if not origin then return nil end
     local started = os.clock()
     local camera = workspace.CurrentCamera
-    -- GetMouseLocation and WorldToViewportPoint both ignore the GUI inset; subtracting it shifted the cursor up.
+    -- Gun target ranking and trigger FOV use the same viewport-space reticle.
     local focusX,focusY
     if kind=="Gun" and onScreenOnly then focusX,focusY=State.TriggerbotScreenPolicy(camera) end
-    local cursor=focusX and Vector2.new(focusX,focusY) or UIS:GetMouseLocation()
-    if camera and not focusX and touchInput() then cursor = camera.ViewportSize / 2 end
+    local cursor
+    if kind=="Gun" then
+        cursor=State.GunSelectionAnchor(camera)
+    else
+        cursor=focusX and Vector2.new(focusX,focusY) or UIS:GetMouseLocation()
+        if camera and not focusX and touchInput() then cursor=camera.ViewportSize*.5 end
+    end
+    if kind=="Gun" and not cursor then return nil end
     local trace=kind=="Gun" and onScreenOnly and {Eligible=0,OnScreen=0,Found=false,
         NoBodyParts=0,Samples=0,VisibleSamples=0,OutsideFOV=0,CoverBlocked=0,CameraBlocked=0,
         NoPrediction=0,PredictedOffscreen=0,PredictedOutsideFOV=0,PredictedCover=0,CrossfireBlocked=0,
@@ -23592,6 +23656,7 @@ local function restoreHandler(item)
     if record.NativeIntercept then
         record.Active = false
         State.WeaponHandlers[item] = nil
+        State.GunControllerStatus="Native gun interception disabled"
         if State.NativeGunHook and State.NativeGunHook.Remotes then
             local remote=item:FindFirstChild("Shoot")
             if remote then State.NativeGunHook.Remotes[remote] = nil end
@@ -23604,6 +23669,9 @@ local function restoreHandler(item)
     stopTracks(record)
     for _, track in pairs(record.Tracks) do pcall(function() track:Destroy() end) end
     State.WeaponHandlers[item] = nil
+    if record.Kind=="Gun" then
+        State.GunControllerStatus="Gun control restore pending"
+    end
     local backup = record.Backup
     if owned(item) and backup then
         local equipped = item.Parent == player.Character
@@ -23656,12 +23724,14 @@ local function restoreHandler(item)
             backup.Enabled = record.NativeEnabled
         end)
         if not restored then
+            if record.Kind=="Gun" then State.GunControllerStatus="Native GunClient restore failed" end
             if State.Stats then
                 State.Stats.WeaponRestoreFailures=(State.Stats.WeaponRestoreFailures or 0)+1
             end
             pcall(function() backup:Destroy() end)
             return
         end
+        if record.Kind=="Gun" then State.GunControllerStatus="Native GunClient restored" end
         if reEquip then
             local char = player.Character
             task.delay(0.15, function()
@@ -23676,7 +23746,14 @@ local function restoreHandler(item)
                 end
             end)
         end
-    elseif backup then backup:Destroy() end
+    elseif backup then
+        backup:Destroy()
+        if record.Kind=="Gun" then
+            State.GunControllerStatus="Gun item no longer owned; native client unavailable"
+        end
+    elseif record.Kind=="Gun" then
+        State.GunControllerStatus="Gun restore unavailable: no saved client"
+    end
 end
 local function ready(record)
     return State.Running and not mobileBlocked() and State.Config.Aim and record.Active
@@ -24152,6 +24229,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         end
     end
     local function skip(message)
+        State.GunSelectionInput=nil
         State.Stats.SkippedGunShots+=1
         local now=os.clock()
         local reasons=State.GunSkipReasons
@@ -24178,6 +24256,13 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         end
         return false
     end
+    local inputAnchor,inputMode=State.GunAimAnchor(workspace.CurrentCamera)
+    State.LastGunInput={At=os.clock(),Anchor=inputAnchor,Mode=inputMode,
+        Request=onScreenOnly and "Trigger" or "ManualOrLocked",
+        Controller=State.GunControllerStatus}
+    if not inputAnchor then return skip("Shot skipped: gun cursor is outside the game viewport") end
+    State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
+        Mode=inputMode,At=os.clock()}
     if not record.Item.Enabled then return skip("Gun is not ready to fire") end
     local ownCharacter=player.Character
     local root=ownCharacter and ownCharacter:FindFirstChild("HumanoidRootPart")
@@ -24197,8 +24282,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local sampledAt=os.clock()
     local sheriffScreenOnly=State.Config.TargetSideShot
         and State.Config.SheriffPScreenOnly==true and not onScreenOnly
+    -- Manual clicks and non-locked trigger shots must use the same eligible
+    -- target scoring; previously manual clicks ranked body quality while
+    -- trigger shots ranked pointer proximity, causing the target to switch.
     local smartNormal=State.Config.SmartNormalShot==true
-        and not State.Config.TargetSideShot and not onScreenOnly and not strict
+        and not State.Config.TargetSideShot and not strict
     local alternateFrame,alternateTarget,alternateName,alternateSolution
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
@@ -24276,7 +24364,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                         scan.OnScreen+=1
                         State.GunPathSnapshot=snapshot
                         local ok,candidate=pcall(chooseTarget,"Gun",muzzleFrame.Position,
-                            record.Item,other,true,false)
+                            record.Item,other,true,onScreenOnly)
                         State.GunPathSnapshot=nil
                         if not ok then scan.SolverErrors+=1 end
                         if ok and candidate and candidate.Player==other
@@ -24517,6 +24605,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local sent,why=pcall(function() remote:FireServer(originFrame,targetFrame) end)
     record.GunSending=false
     if not sent then
+        State.GunSelectionInput=nil
         for i=#State.PendingGun,1,-1 do
             if State.PendingGun[i]==pending then table.remove(State.PendingGun,i); break end
         end
@@ -24529,9 +24618,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         return false
     end
     trimPendingGun()
+    State.GunSelectionInput=nil
     State.Stats.GunRequests+=1
     State.LastRequest={Weapon="Gun",Target=targetName,Position=targetFrame.Position,
         OriginMode=originMode,Origin=origin,
+        GunInputMode=inputMode,GunInputAnchor=inputAnchor,
         Offscreen=solution and solution.Offscreen,Mode=smartNormal and "SmartNormalShot"
             or manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
         ManualFallback=manual,AimPart=solution and solution.AimPart,
@@ -25582,14 +25673,19 @@ local function takeOver(item)
                 NativeIntercept=true,Connections={},Tracks={},ThrowToken=0,
                 LastGun=-math.huge,LastStab=-math.huge,LastThrow=-math.huge}
             State.NativeGunHook.Remotes[remote]=true
+            State.GunControllerStatus="Native GunClient with verified interception"
             return
         end
     end
     local native = item:FindFirstChild(item.Name .. "Client")
-    if not native or not native:IsA("LocalScript") then return end
+    if not native or not native:IsA("LocalScript") then
+        if item.Name=="Gun" then State.GunControllerStatus="Native GunClient missing; assisted mount pending" end
+        return
+    end
     local success, backup = pcall(native.Clone, native)
     if not success or not backup then
         State.AimStatus = "Weapon backup unavailable"
+        if item.Name=="Gun" then State.GunControllerStatus="Native GunClient backup failed; game cursor controls retained" end
         return
     end
     local nativeGui=nil
@@ -25601,6 +25697,7 @@ local function takeOver(item)
             -- dependency it expects. This also handles slow replication.
             backup:Destroy()
             State.AimStatus="Native gun UI not ready; preserving game controls"
+            State.GunControllerStatus="Native GunClient CantShoot dependency pending; game cursor controls retained"
             return
         end
         nativeGui=source
@@ -25633,6 +25730,7 @@ local function takeOver(item)
             if not touchInput() then sendGun(record) end
         else clickKnife(record) end
     end)
+    if record.Kind=="Gun" then State.GunControllerStatus="Assisted gun controller active" end
     recordConnect(record, item.Unequipped, function()
         record.ThrowToken += 1
         record.Charging = false
@@ -31255,7 +31353,8 @@ end
 
 
 do
--- Crosshair mode uses a real central camera ray, not a pixel-radius guess.
+-- Crosshair mode uses a real ray through the active reticle, not a
+-- pixel-radius guess or a forced shift-lock camera-center ray.
 -- Transparent body roots can be skipped; an innocent, wall or accessory stops it.
 local crosshairRayParams=RaycastParams.new()
 crosshairRayParams.FilterType=Enum.RaycastFilterType.Exclude
@@ -31278,7 +31377,11 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
     local muzzle=C.GunOrigin()
     local cameraOrigin=camera.CFrame and camera.CFrame.Position
     if not muzzle or not cameraOrigin then return nil end
-    local cx,cy=view.X*.5,view.Y*.5
+    local anchor
+    if C.AimAnchor then anchor=C.AimAnchor(camera)
+    else anchor=Vector2.new(view.X*.5,view.Y*.5) end
+    if not anchor then return nil end
+    local cx,cy=anchor.X,anchor.Y
     local fov=camera.FieldOfView
     if type(fov)~="number" or fov~=fov or fov<25 or fov>120 then fov=70 end
     local focal=view.Y/(2*math.tan(math.rad(fov*.5)))
@@ -31324,8 +31427,8 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
                                         local nearEdge=(part.Position-cameraOrigin).Magnitude-size.Magnitude*.5
                                         if gap<=padding*padding and (not bestGap or gap<bestGap)
                                             and (not foregroundDistance or nearEdge<foregroundDistance+.25)
-                                            and C.ClearPath(cameraOrigin,part.Position,char)
-                                            and C.ClearPath(muzzle,part.Position,char) then
+                                            and C.ClearPath(cameraOrigin,part.Position,char,true)
+                                            and C.ClearPath(muzzle,part.Position,char,true) then
                                             best,bestGap=other,gap
                                         end
                                     end
@@ -31343,7 +31446,11 @@ local selectCrosshairGunTarget=function(C)
     local camera=C.Camera()
     local view=camera and camera.ViewportSize
     if not view or view.X<=0 or view.Y<=0 then return nil end
-    local ray=camera:ViewportPointToRay(view.X*.5,view.Y*.5)
+    local anchor
+    if C.AimAnchor then anchor=C.AimAnchor(camera)
+    else anchor=Vector2.new(view.X*.5,view.Y*.5) end
+    if not anchor then return nil end
+    local ray=camera:ViewportPointToRay(anchor.X,anchor.Y)
     if not ray or not ray.Origin or not ray.Direction or ray.Direction.Magnitude<.01 then return nil end
     table.clear(crosshairIgnored)
     if C.Player.Character then table.insert(crosshairIgnored,C.Player.Character) end
@@ -31690,6 +31797,7 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
     CrosshairTarget=function()
         return selectCrosshairGunTarget({State=State,Player=player,Players=Players,World=workspace,
             Camera=function() return workspace.CurrentCamera end,Alive=alive,IsTarget=State.IsCombatTarget,
+            AimAnchor=State.GunAimAnchor,
             GunOrigin=function()
                 local item,kind=equippedWeapon()
                 return kind=="Gun" and shotOrigin("Gun",item) or nil
@@ -33348,12 +33456,16 @@ local createMobileUI = function(C)
     canvas.Size = UDim2.fromScale(1, 1)
     canvas.BackgroundTransparency = 1
     canvas.Parent = overlay
-    -- A passive viewport-aligned circle; no render-step bindings, drawing API or input capture.
+    -- This passive FOV circle follows the actual free cursor in ordinary
+    -- third-person and the viewport center while Roblox locks the mouse.
+    -- It never moves or captures real mouse input.
     local gunOverlay=Instance.new("ScreenGui")
     gunOverlay.Name="MM2GunTriggerFOV"
     gunOverlay.ResetOnSpawn=false
     gunOverlay.IgnoreGuiInset=true
-    pcall(function() gunOverlay.ScreenInsets=Enum.ScreenInsets.None end)
+    -- Camera.ViewportSize is device-safe. Keep the overlay in that exact
+    -- space, rather than fullscreen None which shifts under device notches.
+    pcall(function() gunOverlay.ScreenInsets=Enum.ScreenInsets.DeviceSafeInsets end)
     gunOverlay.DisplayOrder=505
     gunOverlay.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
     gunOverlay.Parent=C.Parent
@@ -33379,11 +33491,21 @@ local createMobileUI = function(C)
         local visible=State.Running and State.Config.Triggerbot and State.Config.ShowGunTriggerFOV
             and State.Config.GunTriggerMode=="Center FOV"
             and type(radius)=="number" and radius==radius and radius>0 and radius<=600
-        gunCircle.Visible=visible==true
-        if visible then gunCircle.Size=UDim2.fromOffset(radius*2,radius*2) end
+        local anchor=visible and State.GunAimAnchor(workspace.CurrentCamera) or nil
+        gunCircle.Visible=visible==true and anchor~=nil
+        if gunCircle.Visible then
+            gunCircle.Size=UDim2.fromOffset(radius*2,radius*2)
+            gunCircle.Position=UDim2.fromOffset(anchor.X,anchor.Y)
+        end
         return gunCircle.Visible
     end
     mobile.UpdateGunTriggerOverlay()
+    connect(RunService.RenderStepped,function()
+        if State.Config.Triggerbot and State.Config.ShowGunTriggerFOV
+            and State.Config.GunTriggerMode=="Center FOV" then
+            mobile.UpdateGunTriggerOverlay()
+        end
+    end)
 
     library:SetParent(C.Parent)
     mobile.RootGui=library.ScreenGui
@@ -33664,7 +33786,7 @@ local createMobileUI = function(C)
     mobile.NativeGunInterceptStatus=combat:Paragraph({Title="Native firing mode",
         Desc=State.NativeGunInterceptStatus or "Checking executor compatibility"})
     option(combat, "Smart normal Sheriff shots", "SmartNormalShot",
-        "ON by default. With P-mode OFF, targets only eligible murderers or enemy-team opponents with a validated real-muzzle ray. Does not redirect to innocent players or teammates.")
+        "ON by default. With P-mode OFF, both manual clicks and non-locked trigger shots use the same enemy-only body/quality scoring and validated real-muzzle ray. Never redirects to innocents or teammates.")
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
         Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
     option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
@@ -33686,7 +33808,7 @@ local createMobileUI = function(C)
     option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With experimental target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
         Title="Gun trigger mode",
-        Desc="Center FOV: radius-limited. Crosshair ray: direct body hit only. Expanded hitbox: small projected body margin, still requires exposed actual geometry.",
+        Desc="Center FOV follows your real cursor in free third-person and screen center in mouse lock / first-person. Zero radius means full visible screen. Crosshair ray uses the same reticle; expanded hitbox adds a small margin.",
         Values={"Center FOV","Full screen","Crosshair ray","Expanded hitbox"},Value=State.Config.GunTriggerMode,
         Multi=false,Callback=function(value)
             if mobile.PickerSyncing or syncing or value==State.Config.GunTriggerMode then return end
@@ -33696,7 +33818,7 @@ local createMobileUI = function(C)
             refresh()
         end})}
     option(combat,"Show gun trigger FOV","ShowGunTriggerFOV",
-        "Show a passive center circle for the Center FOV mode. Disabled for crosshair-ray and full-screen modes.")
+        "Show a passive acquisition circle following the same cursor or center that the gun assist uses. Disabled for crosshair-ray and full-screen modes.")
     combat:Button({Title="Lock camera on opponent (;)",Desc="Press ; while holding a gun to track a visible eligible enemy: Murderer, opposite Duel team, or assigned target depending on mode. Press again to release. Manual assisted shots honor this lock; camera tracking does not auto-fire.",
         Callback=function()
             suppressInput()
