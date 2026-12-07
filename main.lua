@@ -22402,7 +22402,11 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                 local exposedSamples, partBest, partBestQuality = 0, nil, 0
                 for _, candidate in ipairs(info.Samples) do
                     local offset, worldOffset, sample, screen = candidate.Offset, candidate.WorldOffset, candidate.Position, candidate.Screen
-                    local sampleClear=clearPath(origin,sample,char)
+                    -- For gun aim, validate walls and other players without
+                    -- treating the murderer's own held knife as map cover.
+                    -- The dedicated body query below still proves this ray
+                    -- intersects the intended character's actual hitbox.
+                    local sampleClear=clearPath(origin,sample,char,kind=="Gun")
                     local sampleVisible=sampleClear and (not onScreenOnly or State.IsAimPointOnScreen(sample,char))
                     if trace then
                         trace.Samples+=1
@@ -22434,7 +22438,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 leadOutsideFOV=visible and not State.TriggerbotInFOV(projected,focusX,focusY,focusRadius)
                                 leadVisible=visible and not leadOutsideFOV
                             end
-                            local leadClear=leadVisible and clearPath(origin,point,char)
+                            local leadClear=leadVisible and clearPath(origin,point,char,kind=="Gun")
                             local pathClear=leadClear and (kind~="Gun" or not State.GunPathClear
                                 or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
                             local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery)
@@ -23767,9 +23771,8 @@ local installGunPathGuard=function(C)
         local lengthSquared=delta:Dot(delta)
         if lengthSquared<.000001 then return false end
         for _,group in ipairs(snapshot.Groups) do
-            -- A target's visible body is intended to be hit, but accessories
-            -- and equipped weapons can intercept the server ray before it
-            -- reaches the body. Check their swept geometry as well.
+            -- Only an unrelated avatar can be the wrong player. Do not
+            -- classify the intended target's own weapon as crossfire.
             if group.Character then
                 local t=math.clamp((group.Centre-origin):Dot(delta)/lengthSquared,0,1)
                 local distance=group.Centre-(origin+delta*t)
@@ -23781,13 +23784,17 @@ local installGunPathGuard=function(C)
                         return false
                     end
                     for _,entry in ipairs(group.Parts) do
-                        if (group.Character~=targetCharacter or entry.Part.Parent~=targetCharacter)
+                        -- This guard protects OTHER players only. The target
+                        -- is intentionally intersected, and their equipped
+                        -- knife/gun handle can overlap every torso ray,
+                        -- incorrectly blocking all assisted shots.
+                        if group.Character~=targetCharacter
                             and entry.Part:IsDescendantOf(group.Character) then
                             local elapsed=math.max(0,now-(entry.Time or snapshot.Time))
                             local horizon=snapshot.Horizon or snapshot.Times[4]
                             if sweptIntersects(origin,point,entry,elapsed,horizon) then
                                 State.LastGunPathBlock={Player=group.Name,Part=entry.Part.Name,
-                                    Kind=group.Character==targetCharacter and "TargetEquipment" or "OtherAvatar",
+                                    Kind="OtherAvatar",
                                     LookAhead=horizon,SnapshotAge=elapsed,Continuous=true}
                                 return false
                             end
@@ -23857,7 +23864,7 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
             -- Reverse ray catches solid geometry even if the candidate
             -- starts inside a wall (which a forward ray could miss).
             if not workspace:Raycast(bodyPosition,-direction*(distance+.25),params)
-                and clearPath(origin,bodyPosition,targetCharacter) then
+                and clearPath(origin,bodyPosition,targetCharacter,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),Studs=distance})
             end
         end
@@ -23927,7 +23934,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     local original=solution.Position
     -- A clear map ray can still collide with another avatar. Search another
     -- point on the SAME intended body if the crossfire snapshot rejects it.
-    if clearPath(origin,original,char) and gunCoverCorridorClear(origin,original,char)
+    if clearPath(origin,original,char,true) and gunCoverCorridorClear(origin,original,char)
         and (not State.GunPathClear or State.GunPathClear(snapshot,origin,original,char))
         and not State.ExcludedPlayerInShotPath(origin,original) then return false end
     State.Stats.HybridGunScans=(State.Stats.HybridGunScans or 0)+1
@@ -23967,7 +23974,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
             local direction=point-origin
             if direction.Magnitude>.001 and direction.Magnitude<COMBAT_QUERY_LIMIT-.25
                 and (not screenOnly or State.IsAimPointOnScreen(point,char))
-                and clearPath(origin,point,char)
+                and clearPath(origin,point,char,true)
                 and gunCoverCorridorClear(origin,point,char)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,origin,point,char))
                 and not State.ExcludedPlayerInShotPath(origin,point) then
@@ -24239,8 +24246,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             end
             return nil,nil,nil
         end
-        -- Manual P-mode should never fall through to cursor-based aim.
-        -- Try an actual clear muzzle ray against each eligible opponent.
+        -- If target-side geometry fails, retain the strict enemy-only
+        -- real-muzzle fallback rather than changing to a random click target.
         if State.Config.TargetSideShot and not onScreenOnly then
             local nearest,nearestRange
             for _,other in ipairs(Players:GetPlayers()) do
@@ -24298,8 +24305,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         targetFrame,targetName,solution,aimError=selectAim()
         if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
     end
-    -- Native cursor shots remain available when P-mode is OFF. While P-mode
-    -- is ON, an unsolved target must not silently become a wall/cursor shot.
+    -- Unrestricted cursor fallback must NEVER fire while an assisted
+    -- enemy-only mode is active: it could shoot innocents and teammates.
     local manual=false
     if not targetFrame and not State.Config.TargetSideShot and not smartNormal
         and not strict and not onScreenOnly then
@@ -24379,7 +24386,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not alternateFrame and head and not clearPath(head.Position,origin,ownCharacter) then
         return skip("Shot skipped: muzzle obstructed")
     end
-    if not manual and not clearPath(origin,targetFrame.Position,targetCharacter) then
+    if not manual and not clearPath(origin,targetFrame.Position,targetCharacter,true) then
         return skip("Shot skipped: firing path became blocked")
     end
     if not manual and not alternateFrame and State.Config.ConservativeGun
@@ -24616,7 +24623,7 @@ local function resolveNativeGunShot(remote,originFrame)
         tryHybridGunRaycast(originFrame.Position,solution,snapshot,State.Config.SmartNormalShot)
         point=solution.Position
     end
-    if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character)
+    if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character,true)
         or State.GunPathClear and not State.GunPathClear(snapshot,originFrame.Position,point,solution.Character)
         or State.ExcludedPlayerInShotPath(originFrame.Position,point) then
         return noRedirect("Native shot held: predicted firing path blocked")
@@ -33485,11 +33492,11 @@ local createMobileUI = function(C)
     mobile.NativeGunInterceptStatus=combat:Paragraph({Title="Native firing mode",
         Desc=State.NativeGunInterceptStatus or "Checking executor compatibility"})
     option(combat, "Smart normal Sheriff shots", "SmartNormalShot",
-        "ON by default. With P-mode OFF, a manual click fires only if an eligible murderer is visibly exposed and a predicted ray passes the normal gun checks. Uses your actual gun muzzle, never a displaced origin. OFF restores ordinary cursor fallback.")
+        "ON by default. With P-mode OFF, targets only eligible murderers or enemy-team opponents with a validated real-muzzle ray. Does not redirect to innocent players or teammates.")
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
         Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
     option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
-        "P: manual clicks anywhere acquire the nearest eligible murderer regardless of cursor position. Clear local target-side geometry is required. The slider controls max origin offset; server hits are unverified.")
+        "P: manual clicks anywhere seek the nearest eligible murderer or opposite-team opponent using target-side geometry or real-muzzle fallback. Never fires a raw cursor shot at an unrelated player.")
     option(combat, "Sheriff P: visibly on screen only", "SheriffPScreenOnly",
         "ON: manual P-mode selects murderers visibly exposed in the camera frame, even when clicking elsewhere. OFF: restores any-angle targeting. Automatic trigger settings remain separate.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
