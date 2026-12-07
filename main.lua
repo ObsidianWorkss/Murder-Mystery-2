@@ -22574,6 +22574,19 @@ local function sampleRayHitsBody(origin, point, params)
     -- into a body much farther down the ray.
     return workspace:Raycast(origin, direction.Unit * (direction.Magnitude + 0.15), params) ~= nil
 end
+-- A moving opponent's edge timing hypotheses are less repeatable than their
+-- nominal body intersection. Keep all five rays for stationary targets, and
+-- require the central three of five when the target has plausible live motion.
+-- The nominal body hit and all map/bystander/final-path checks remain mandatory.
+function State.GunRequiredTimingPasses(root,onScreenOnly)
+    if onScreenOnly then return 3 end
+    if not root then return 5 end
+    local velocity=root.AssemblyLinearVelocity
+    if typeof(velocity)~="Vector3" then return 5 end
+    local speed=velocity.Magnitude
+    if speed~=speed or speed>250 then return 5 end
+    return speed>=10 and 3 or 5
+end
 local function gunTimingCoverage(origin, point, translations, params, minimumPasses)
     if not translations then return 1, 0 end
     local passed = 0
@@ -22595,6 +22608,12 @@ local function gunTimingCoverage(origin, point, translations, params, minimumPas
             -- Abort only when the remaining rays cannot satisfy the gate.
             return 0, passed
         end
+    end
+    -- A moving target's three-sample tolerance must validate the central
+    -- arrival window, not accept the two unreliable extremes plus the middle.
+    if State.Config.ConservativeGun and required==3 and #translations==5
+        and not (hits[2] and hits[3] and hits[4]) then
+        return 0,passed
     end
     -- The nominal ray was already verified. Manual conservative shots need
     -- every additional ray; automatic shots use the bounded minimum above.
@@ -22775,7 +22794,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 local centreWeight = offset == Vector3.zero and 1 or 0.85
                                 if maximumQuality * centreWeight > partBestQuality then
                                 local timingCoverage, timingPassed = gunTimingCoverage(origin, point, timingShifts, bodyQuery,
-                                    onScreenOnly and 3 or nil)
+                                    kind=="Gun" and State.GunRequiredTimingPasses(root,onScreenOnly) or nil)
                                 if trace then
                                     if timingCoverage<=0 then trace.TimingRejected+=1
                                     else trace.TimingPassed+=1 end
@@ -24557,6 +24576,9 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             and math.abs(v.X)<1e8 and math.abs(v.Y)<1e8 and math.abs(v.Z)<1e8
     end
     local muzzleFrame=attachment.WorldCFrame
+    -- The trigger/preview sampler can lag behind a newly moving target.
+    -- Refresh the target motion once at the actual firing input.
+    sampleMotion(os.clock(),true)
     local originFrame=muzzleFrame
     local snapshot=State.CreateGunPathSnapshot and State.CreateGunPathSnapshot()
     local sampledRootFrame=root.CFrame
@@ -24775,7 +24797,9 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     -- Automatic on-screen shots still require a clear body path, but need not
     -- satisfy every speculative timing hypothesis before sending a valid request.
-    local requiredTimingPasses = onScreenOnly and 3 or 5
+    local timingRoot=solution and solution.Character
+        and solution.Character:FindFirstChild("HumanoidRootPart")
+    local requiredTimingPasses=State.GunRequiredTimingPasses(timingRoot,onScreenOnly)
     if not manual and State.Config.ConservativeGun and (not solution
         or (solution.TimingCoverage or 0)<requiredTimingPasses/5
         or (solution.TimingPassed or 0)<requiredTimingPasses) then
@@ -24836,6 +24860,24 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         return skip(blocker and blocker.Kind=="TargetEquipment"
             and "Shot skipped: target equipment may obstruct the body"
             or "Shot skipped: another player may cross the firing path")
+    end
+    if not manual and solution then
+        -- The muzzle may have changed since target selection. Prove that the
+        -- final aim ray, translated back to the target's current body pose,
+        -- still intersects the exact body part selected by the solver.
+        local part=solution.AimPart and targetCharacter:FindFirstChild(solution.AimPart)
+        local body=solution.BodyPoint
+        if not part or not part:IsA("BasePart") or not part.CanQuery
+            or typeof(body)~="Vector3" then
+            return skip("Shot skipped: final target body unavailable")
+        end
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Include
+        params.FilterDescendantsInstances={part}
+        params.IgnoreWater=true
+        if not sampleRayHitsBody(origin-(targetFrame.Position-body),body,params) then
+            return skip("Shot skipped: final predicted ray misses target body")
+        end
     end
     if State.ExcludedPlayerInShotPath(origin,targetFrame.Position) then
         return skip("Shot skipped: excluded player in firing path")
@@ -25210,6 +25252,9 @@ end
 installAuraTouch({State=State,Player=player,Touch=type(firetouchinterest)=="function" and firetouchinterest or nil,Schedule=task.delay})
 end
 local function reportStabContact(record, hit, source)
+    -- Fling physically relocates the local blade. This must not be mistaken
+    -- for a voluntary swing contact against an opponent.
+    if State.Fling and State.Fling.Active then return end
     if not ready(record) or os.clock() > record.StabbingUntil or not hit or not hit:IsA("BasePart") then return end
     if record.AuraStab and (not State.CanAuraContact or not State.CanAuraContact()) then return end
     local burst=source=="KillAllBurst"
@@ -25251,6 +25296,10 @@ local function reportStabContact(record, hit, source)
     end
 end
 local function scanStabContacts(record)
+    if State.Fling and State.Fling.Active then
+        record.BladeFrame,record.BladeTime=nil,nil
+        return
+    end
     if (not State.Config.StabSweep and not record.AuraStab) or record.Kind ~= "Knife" or not ready(record)
         or os.clock() > record.StabbingUntil then record.BladeFrame = nil; return end
     local handle = record.Item:FindFirstChild("Handle")
@@ -25364,6 +25413,7 @@ local function stabKnife(record, preferred)
     end
     record.StabTarget = preferred
     record.AuraStab = false
+    record.AutoSelectedThrow=nil
     State.KnifeFeedback = nil
     record.LastStab = os.clock()
     record.StabbingUntil = os.clock() + 0.85
@@ -25601,8 +25651,9 @@ end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
 -- authoritative. This mode only tests locally clear candidate origins.
 State.KnifeMagicEngine="MovingOrigin-v6-Adaptive"
-local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
+local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budget)
     local maxStuds=targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds)
+    local scanBudget=type(budget)=="number" and math.clamp(budget,.01,.04) or .04
     local invis=State.Invis
     local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
         SolveErrors=0,MovingRefinements=0,MovingShiftStuds=0,FutureCandidates=0,
@@ -25685,7 +25736,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
                 return aFlight<bFlight
             end)
             for i=1,math.min(11,#candidates) do
-                    if scan.Solves>=18 or os.clock()-scan.At>.04 then
+                    if scan.Solves>=18 or os.clock()-scan.At>scanBudget then
                         scan.BudgetExceeded=true
                         break
                     end
@@ -25724,7 +25775,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
                                         valid=false
                                         break
                                     end
-                                    if scan.Solves>=18 or os.clock()-scan.At>.04 then
+                                    if scan.Solves>=18 or os.clock()-scan.At>scanBudget then
                                         scan.BudgetExceeded=true
                                         valid=false
                                         break
@@ -25803,6 +25854,9 @@ local function startThrow(record, preferred, strict, canRelease)
     if State.CanThrowKnife and not State.CanThrowKnife() then knifeFeedback("This role / mode cannot throw knives"); return false end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Knife") then return false end
     if not ready(record) then knifeFeedback("Equip a ready knife to throw"); return false end
+    -- Continuous target movement can invalidate a safe release. Do not
+    -- recharge the automatic throw every Heartbeat after such a cancellation.
+    if strict and os.clock()<(record.ThrowRetryAt or 0) then return false end
     if State.Config.KnifeTargetSideShot and not State.Config.KnifeAim then
         knifeFeedback("Enable knife prediction before using wall-safe throws")
         return false
@@ -25845,7 +25899,10 @@ local function startThrow(record, preferred, strict, canRelease)
     local function cancel(message)
         if record.ThrowToken~=token then return end
         record.Charging=false
-        if not sent then record.LastThrow=-math.huge end
+        if not sent then
+            record.LastThrow=-math.huge
+            if strict then record.ThrowRetryAt=os.clock()+.55 end
+        end
         if magicScan then
             magicScan.DispatchStatus="Cancelled before dispatch"
             magicScan.DispatchReason=message
@@ -25903,6 +25960,9 @@ local function startThrow(record, preferred, strict, canRelease)
                     end
                 end
             end
+            -- A torso/handle can move ~0.5 stud during a single full-body
+            -- solve. Avoid chasing sub-stud drift through repeated scans.
+            local muzzleDriftTolerance=strict and .8 or .55
             -- Manual input chooses a fresh, on-screen candidate at release.
             -- Strict automatic actions keep their explicitly charged target.
             if not usingAlternate and (strict or State.Config.KnifeAim) then
@@ -25911,7 +25971,7 @@ local function startThrow(record, preferred, strict, canRelease)
                 -- A moving/jumping thrower can shift the handle during a costly
                 -- release-time scan. Recompute once from the real new origin,
                 -- never reuse a direction solved for the previous position.
-                if targetFrame and (handle.Position-originFrame.Position).Magnitude>.25 then
+                if targetFrame and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                     originFrame=handle.CFrame
                     targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
                         not strict and not State.Config.KnifeAllDirections)
@@ -25932,7 +25992,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if not targetFrame then
                 State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target no longer clear"); return
             end
-            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                 if strict then
                     -- Movement can be legitimate during the release scan.
                     -- Recompute the intercept from the *current* handle up
@@ -25945,7 +26005,7 @@ local function startThrow(record, preferred, strict, canRelease)
                             originFrame.Position,false)
                         State.Stats.KnifeReleaseRescans=(State.Stats.KnifeReleaseRescans or 0)+1
                         if not targetFrame then break end
-                        if (handle.Position-originFrame.Position).Magnitude<=.25 then
+                        if (handle.Position-originFrame.Position).Magnitude<=muzzleDriftTolerance then
                             settled=true
                             break
                         end
@@ -25962,7 +26022,7 @@ local function startThrow(record, preferred, strict, canRelease)
                     originFrame=handle.CFrame
                     targetFrame,targetName,solution=aimPoint(record,nil,false,originFrame.Position,
                         not State.Config.KnifeAllDirections)
-                    if (handle.Position-originFrame.Position).Magnitude>.25 then
+                    if (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                         originFrame=handle.CFrame
                         targetFrame=nil
                     end
@@ -25981,7 +26041,7 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             -- A final movement check covers the interval after the last
             -- solve, not merely shifts that happened between prior scans.
-            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                 if strict or requireAssistedHandle then
                     State.Stats.SkippedKnifeThrows+=1
                     cancel("Throw cancelled: knife muzzle moved after final aim")
@@ -26008,7 +26068,7 @@ local function startThrow(record, preferred, strict, canRelease)
             -- Re-solve once from the *live* handle if it moved since the
             -- complete solve; retain an explicit strict target if present.
             if not usingAlternate and not manual and solution
-                and (handle.Position-originFrame.Position).Magnitude>.25 then
+                and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                 originFrame=handle.CFrame
                 local refreshed,refreshedName,refreshedSolution=aimPoint(
                     record,chargedTarget,lockTarget,originFrame.Position,
@@ -26036,7 +26096,7 @@ local function startThrow(record, preferred, strict, canRelease)
                     manual=true
                 end
             end
-            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>.25 then
+            if not usingAlternate and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                 if strict or requireAssistedHandle then
                     State.Stats.SkippedKnifeThrows+=1
                     cancel("Throw cancelled: handle moved after final knife prediction")
@@ -26081,6 +26141,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if not ready(record) or record.ThrowToken~=token then cancel(); return end
             remote:FireServer(originFrame,targetFrame)
             sent=true
+            record.ThrowRetryAt=0
             if magicScan then
                 magicScan.DispatchStatus=usingAlternate
                     and "Alternate-origin request sent; server outcome unknown"
@@ -29550,6 +29611,35 @@ local installPlayerFling = function(C)
     return fling
 end
 
+-- A fling must not cut off a live knife slash animation. Disarm any active
+-- touch window and pending throws before moving the local character.
+local function stopWeaponActionsForFling(handlers, now)
+    for _, record in pairs(handlers) do
+        record.ThrowToken += 1
+        local wasCharging=record.Charging
+        record.Charging=false
+        record.AutoSelectedThrow=nil
+        record.BladeFrame,record.BladeTime=nil,nil
+        local swinging=record.Kind=="Knife" and now<(record.StabbingUntil or 0)
+        -- Preserve the playing slash animation, but cancel its contact
+        -- window before physics relocates the blade. This also prevents a
+        -- stale touch from firing after the fling has already stopped.
+        record.StabbingUntil=0
+        record.StabTarget=nil
+        if swinging then
+            if wasCharging then
+                for _,name in ipairs({"ThrowCharge","ThrowHold","ThrowKnife"}) do
+                    local track=record.Tracks and record.Tracks[name]
+                    if track then pcall(function() track:Stop(0.1) end) end
+                end
+            end
+            -- Leave Slash/Downstab playing to their natural completion.
+        else
+            stopTracks(record)
+        end
+    end
+end
+
 installPlayerFling({State = State, Players = Players, Player = player, RunService = RunService,
     Workspace = workspace, Connect = connect, RoleFor = roleFor, IsAlive = alive,ResolveRole=State.GameContext.ResolveRole,
     GetMapBounds=function(position)
@@ -29561,11 +29651,7 @@ installPlayerFling({State = State, Players = Players, Player = player, RunServic
         return data and (data.Dead == true or data.Killed == true) or false
     end,
     StopWeaponActions = function()
-        for _, record in pairs(State.WeaponHandlers) do
-            record.ThrowToken += 1
-            record.Charging, record.StabbingUntil = false, 0
-            stopTracks(record)
-        end
+        stopWeaponActionsForFling(State.WeaponHandlers,os.clock())
     end})
 end
 

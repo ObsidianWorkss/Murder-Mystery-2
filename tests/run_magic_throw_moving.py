@@ -12,7 +12,7 @@ parser.add_argument("--output", type=Path, help="Write a client-executable mock 
 args = parser.parse_args()
 
 source = (ROOT / "main.lua").read_text(encoding="utf-8")
-start = source.index("local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)")
+start = source.index("local function targetSideKnifeThrow(")
 end = source.index("local function startThrow(record, preferred, strict, canRelease)", start)
 fixture = (ROOT / "tests" / "knife_magic_moving.luau").read_text(encoding="utf-8")
 marker = "-- INSERT_MAGIC_THROW_SELECTOR"

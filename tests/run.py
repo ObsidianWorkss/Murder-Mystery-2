@@ -36,7 +36,7 @@ sections = {
     "MOTION": ("local function sampleMotion(", "connect(Players.PlayerRemoving, function(other) State.Motion[other] = nil end)"),
     "PREVIEW": ("function State.GetCachedAimPreview(", "-- This executor cannot hook the live script's module cache."),
     "AIMPOINT": ("local function aimPoint(", "\ndo\n-- Predict only other players' possible ray obstruction"),
-    "TIMING": ("local function gunTimingCoverage(", "local function exposedSolution("),
+    "TIMING": ("function State.GunRequiredTimingPasses(", "local function exposedSolution("),
     "CEILING_JUMP": ("function State.PredictCeilingLimitedJump(", "function State.GunJumpCeilingRise("),
     "JUMP_TRANSITION": ("function State.RecordObservedJump(", "local function sampleMotion("),
     "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
