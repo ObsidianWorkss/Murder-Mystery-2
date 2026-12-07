@@ -32876,6 +32876,16 @@ local installKeybinds=function(C)
         local ok,message=State.SetStreamerMode(not (cfg.StreamerMode or (State.Streamer and State.Streamer.Pending)))
         return cfg.StreamerMode,ok==false and message or nil,ok==false
     end})
+    -- Add after existing bindings so a previously saved M assignment keeps
+    -- priority. Fresh profiles receive M; a conflicting profile can rebind it.
+    table.insert(actions,{Id="KnifeTargetSideShot",Title="Murderer magic throw",Default="M",Group="Combat",Run=function()
+        local enabled,message,refused=toggle("KnifeTargetSideShot")
+        if refused then return enabled,message,refused end
+        if enabled and not cfg.KnifeAim then
+            return enabled,"Murderer magic throw ON; also enable Knife throw prediction to use it"
+        end
+        return enabled
+    end})
     local byId={}
     for _,action in ipairs(actions) do byId[action.Id]=action end
     -- Saved binds survive reloads; anything missing, reserved or duplicated falls back cleanly.
@@ -33613,8 +33623,8 @@ local createMobileUI = function(C)
         "ON by default. At release, test predicted body points across torso, head, arms and legs when the original throw is blocked or aimed at a smaller body part. Keeps the real handle, one KnifeThrown request and wall-width collision checks.")
     mobile.KnifeFullBodyStatus=knife:Paragraph({Title="Full-body knife throw",
         Desc="Ready. Server acceptance and actual hit remain unverified."})
-    option(knife, "Knife magic throw (any angle, experimental)", "KnifeTargetSideShot",
-        "Separate from Sheriff P-mode. Searches targets regardless of screen angle, but requires a locally clear swept knife path. A blocked throw is cancelled. Server acceptance is unverified.")
+    option(knife, "Knife magic throw (M, any angle, experimental)", "KnifeTargetSideShot",
+        "Press M to toggle separately from Sheriff P-mode. Searches eligible targets regardless of screen angle, but needs Knife throw prediction and a locally clear swept path. E or right-click throws as before; server acceptance is unverified.")
     mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
         Desc="3 to 1000 studs; default 10. The actual offset may be shorter to avoid walls. A blocked shot is cancelled.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.KnifeTargetSideStuds},
