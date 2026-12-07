@@ -17768,7 +17768,8 @@ local State = {
         KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
-        SheriffPScreenOnly = true, SmartNormalShot = true,
+        SheriffPScreenOnly = true, SmartNormalShot = true, NativeGunIntercept = true,
+        HybridGunRaycast = true, KnifeFullBodyRaycast = true,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -17777,7 +17778,8 @@ local State = {
         AdaptiveJukeLearning = true, SelfLearningJukes = true, SelfLearningAim = true,
         BehaviorRecording = true, BehaviorSpectate = true, TacticalOverview = false,
         StyleSpeedPreset = "Adaptive"},
-    Stats = {AimCalls = 0, Redirects = 0, KnifeRedirects = 0, GunRequests = 0, KnifeRequests = 0,
+    Stats = {AimCalls = 0, Redirects = 0, KnifeRedirects = 0, GunRequests = 0, NativeGunIntercepts = 0,
+        HybridGunCorrections = 0, KnifeFullBodyCorrections = 0, KnifeRequests = 0,
         StabRequests = 0, StabContactReports = 0, StabSweepErrors = 0,
         PickupAttempts = 0, RepairRequests = 0, GhostRequests = 0, ServerCoinEvents = 0,
         GunReplies = 0, GunTargetHits = 0, GunMisses = 0, GunUnconfirmed = 0,
@@ -17804,6 +17806,7 @@ local function recordUnconfirmedGun(pending,status)
         Target=pending.Target and pending.Target.Name,Confirmed=false,
         Status=status,RequestedPoint=pending.AimPoint,
         Origin=pending.Origin,BodyPoint=pending.BodyPoint,
+        HybridRaycast=pending.HybridRaycast,HybridOffsetStuds=pending.HybridOffsetStuds,
         AimPart=pending.AimPart,VelocitySource=pending.VelocitySource,
         LeadTime=pending.LeadTime,TargetMode=pending.TargetMode,
         TimingCoverage=pending.TimingCoverage,TimingPassed=pending.TimingPassed,
@@ -18081,14 +18084,15 @@ function State.GetSupportSnapshot()
         if connection.Connected ~= false then connections += 1 end
     end
     local flags = {}
-    for _, name in ipairs({"Aim", "MagicBullet", "ConservativeGun", "KnifeAim", "KnifeAllDirections",
+    for _, name in ipairs({"Aim", "MagicBullet", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
         "RequireClearKnifeTarget", "StabAssist", "StabSweep", "ESP", "AutoKnifeDodge", "KillAura", "Triggerbot", "KnifeTriggerbot",
         "SpeedBoost", "JumpBoost", "InfiniteJump", "Noclip", "Fly", "XRay", "AntiFling"}) do
         flags[name] = State.Config[name] == true
     end
     local stats = {}
     flags.KillAll=State.KillAll and State.KillAll.Active==true or false
-    for _, name in ipairs({"GunRequests", "GunReplies", "GunTargetHits", "GunMisses", "GunUnconfirmed",
+    for _, name in ipairs({"GunRequests", "NativeGunIntercepts", "HybridGunCorrections", "GunReplies", "GunTargetHits", "GunMisses", "GunUnconfirmed",
+        "KnifeFullBodyCorrections",
         "SkippedGunShots", "KnifeRequests", "SkippedKnifeThrows", "StabRequests", "StabContactReports",
         "StabSweepErrors", "WeaponRestoreFailures"}) do
         stats[name] = State.Stats[name] or 0
@@ -18437,9 +18441,26 @@ local createGameContext=function(C)
     local context={}
     local scanned,areas,boxes=-math.huge,{},{}
     local margin=Vector3.new(60,60,60)
-    local supported={Classic=true,Infection=true,FreezeTag=true}
+    local supported={Classic=true,Infection=true,FreezeTag=true,Duels=true,
+        Assassin=true,Disguises=true,VampireHunt=true,ScaryMode=true}
+    local function duelDisplay()
+        local gui=C.Player:FindFirstChild("PlayerGui")
+        local cross=gui and gui:FindFirstChild("CrossPlatform")
+        local duels=cross and cross:FindFirstChild("Duels")
+        local roundGui=duels and duels:FindFirstChild("DuelRound")
+        local container=roundGui and roundGui:FindFirstChild("Container")
+        return roundGui and roundGui.Visible and container and container:FindFirstChild("DuelDisplay") or nil
+    end
     function context.Mode()
         local mode=world:GetAttribute("GameMode")
+        -- The browser's Assassin and Disguises entries teleport to different
+        -- places. A Standard private-server duel stays in the Standard place.
+        if C.PlaceId==636649648 then return "Assassin" end
+        if C.PlaceId==335132309 then return "Disguises" end
+        if C.PlaceId==73210641948512 then return "VampireHunt" end
+        if mode=="DuelMode" or mode=="Duel" or mode=="Duels" or duelDisplay() then
+            return "Duels"
+        end
         return type(mode)=="string" and mode or "Unknown"
     end
     function context.Data(p)
@@ -18501,7 +18522,18 @@ local createGameContext=function(C)
         local char=p.Character
         local anchor=char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
             or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
-        return anchor~=nil and char:IsDescendantOf(world) and context.Contains(anchor.Position)
+        if not anchor or not char:IsDescendantOf(world) then return false end
+        if context.Contains(anchor.Position) then return true end
+        -- Alternate places can omit Standard's Spawns-named map containers.
+        -- Require an explicit round role and a real combat tool when the map
+        -- scanner has no supported geometry; never use this in Standard.
+        if C.PlaceId~=142823291 and #context.Areas()==0 then
+            local row=context.Data(p)
+            return row~=nil and type(row.Role)=="string"
+                and row.Role~="Spectator" and row.Role~="Unknown"
+                and (C.ToolFor(p,"Knife")~=nil or C.ToolFor(p,"Gun")~=nil)
+        end
+        return false
     end
     function context.Visible(p)
         local char=p.Character
@@ -18521,6 +18553,36 @@ local createGameContext=function(C)
         return context.Mode()=="FreezeTag" and ((row and row.Frozen==true)
             or (p.Character and p.Character:GetAttribute("Frozen")==true)) or false
     end
+    function context.DuelTeam(p)
+        local row=context.Data(p)
+        local team=row and (row.DuelTeam or row.Team or row.TeamName)
+            or p:GetAttribute("DuelTeam") or p:GetAttribute("Team")
+        if type(team)=="table" then team=team.Name end
+        if not team and p.Team then team=p.Team.Name end
+        if not team and row and (row.Role=="Team1" or row.Role=="Team2") then team=row.Role end
+        if team=="Team1" or team=="Team2" then return team end
+        local display=duelDisplay()
+        if display then
+            local first,second=display:FindFirstChild("Team1"),display:FindFirstChild("Team2")
+            if first and first:FindFirstChild(p.Name) then return "Team1" end
+            if second and second:FindFirstChild(p.Name) then return "Team2" end
+        end
+    end
+    context.AssassinTargetName=nil
+    function context.AssassinTarget()
+        if context.Mode()~="Assassin" then return nil end
+        local gui=C.Player:FindFirstChild("PlayerGui")
+        local main=gui and gui:FindFirstChild("MainGUI")
+        local gameGui=main and main:FindFirstChild("Game")
+        local targetPanel=gameGui and gameGui:FindFirstChild("Target3")
+        if targetPanel then
+            if not targetPanel.Visible then return nil end
+            local label=targetPanel:FindFirstChild("TargetName")
+            if label and C.Players:FindFirstChild(label.Text) then return label.Text end
+        end
+        local target=context.AssassinTargetName
+        return type(target)=="string" and C.Players:FindFirstChild(target) and target or nil
+    end
     function context.Role(p)
         local mode,row=context.Mode(),context.Data(p)
         local role=row and row.Role
@@ -18535,12 +18597,31 @@ local createGameContext=function(C)
             if C.ToolFor(p,"Knife") then return "Murderer" end
             if C.ToolFor(p,"Gun") then return "Sheriff" end
             if role=="Innocent" or role=="Sheriff" or role=="Hero" then return role end
+        elseif mode=="Disguises" or mode=="ScaryMode" then
+            if role=="Murderer" or role=="Sheriff" or role=="Hero" or role=="Innocent" then return role end
+            if C.ToolFor(p,"Knife") then return "Murderer" end
+            if C.ToolFor(p,"Gun") then return "Sheriff" end
+        elseif mode=="Duels" then
+            return context.DuelTeam(p) or "Unknown"
         elseif type(role)=="string" and #role<=32 then return role end
         return "Unknown"
     end
     function context.CanUse(p,kind)
         if context.Frozen(p) then return false end
+        if kind~="Gun" and kind~="Knife" then return false end
         local mode,role=context.Mode(),context.Role(p)
+        if mode=="Duels" then
+            return context.DuelTeam(p)~=nil and C.ToolFor(p,kind)~=nil
+        end
+        if mode=="Assassin" then
+            return C.ToolFor(p,kind)~=nil
+        end
+        if mode=="Disguises" or mode=="ScaryMode" then
+            return kind=="Knife" and role=="Murderer" or kind=="Gun" and (role=="Sheriff" or role=="Hero")
+        end
+        if mode=="VampireHunt" then
+            return C.ToolFor(p,kind)~=nil and (role=="Vampire" or role=="Hunter")
+        end
         if kind=="Knife" then
             return mode=="Classic" and role=="Murderer" or mode=="Infection" and role=="Zombie"
                 or mode=="FreezeTag" and role=="Freezer"
@@ -18555,7 +18636,23 @@ local createGameContext=function(C)
         local mode,role=context.Mode(),context.Role(target)
         if mode=="Classic" then return kind=="Gun" and role=="Murderer" or kind=="Knife" and role~="Murderer" end
         if mode=="Infection" then return kind=="Gun" and role=="Zombie" or kind=="Knife" and role=="Survivor" end
-        return mode=="FreezeTag" and role=="Runner"
+        if mode=="FreezeTag" then return role=="Runner" end
+        if mode=="Duels" then
+            local ownTeam,targetTeam=context.DuelTeam(own),context.DuelTeam(target)
+            return ownTeam~=nil and targetTeam~=nil and ownTeam~=targetTeam
+        end
+        if mode=="Assassin" then return target.Name==context.AssassinTarget() end
+        if mode=="Disguises" or mode=="ScaryMode" then
+            return kind=="Gun" and role=="Murderer"
+                or kind=="Knife" and context.Role(own)=="Murderer"
+                    and (role=="Sheriff" or role=="Hero" or role=="Innocent")
+        end
+        if mode=="VampireHunt" then
+            local ownRole=context.Role(own)
+            return (ownRole=="Vampire" and role=="Hunter")
+                or (ownRole=="Hunter" and role=="Vampire")
+        end
+        return false
     end
     function context.CanThrow(p)
         return context.CanUse(p,"Knife") and context.Mode()~="Infection"
@@ -18565,13 +18662,29 @@ local createGameContext=function(C)
         local mode,role=context.Mode(),context.Role(target)
         if mode=="Classic" then return role=="Murderer" and context.Role(own)~="Murderer" end
         if mode=="Infection" then return role=="Zombie" and context.Role(own)=="Survivor" end
-        return mode=="FreezeTag" and role=="Freezer" and context.Role(own)=="Runner"
+        if mode=="FreezeTag" then return role=="Freezer" and context.Role(own)=="Runner" end
+        if mode=="Duels" then
+            local ownTeam,targetTeam=context.DuelTeam(own),context.DuelTeam(target)
+            return ownTeam~=nil and targetTeam~=nil and ownTeam~=targetTeam
+        end
+        if mode=="Assassin" then return target.Name==context.AssassinTarget() end
+        if mode=="Disguises" or mode=="ScaryMode" then
+            return role=="Murderer" and context.Role(own)~="Murderer"
+        end
+        if mode=="VampireHunt" then
+            return role=="Vampire" and context.Role(own)=="Hunter"
+                or role=="Hunter" and context.Role(own)=="Vampire"
+        end
+        return false
     end
     function context.Groups()
         local mode=context.Mode()
         if mode=="Infection" then return "Zombie","Survivor" end
         if mode=="FreezeTag" then return "Freezer","Runner" end
         if mode=="Classic" then return "Murderer","Sheriff" end
+        if mode=="Duels" then return "Team1","Team2" end
+        if mode=="Disguises" or mode=="ScaryMode" then return "Murderer","Sheriff" end
+        if mode=="VampireHunt" then return "Vampire","Hunter" end
     end
     function context.ResolveRole(role)
         local attacker,defender=context.Groups()
@@ -18584,7 +18697,10 @@ local createGameContext=function(C)
     function context.Snapshot()
         local count=0; for _ in pairs(type(round.PlayerData)=="table" and round.PlayerData or {}) do count+=1 end
         local mode=context.Mode()
-        return {Mode=supported[mode] and mode or "Unknown",Supported=supported[mode]==true,Maps=#context.Maps(),PlayerRows=count,
+        return {Mode=supported[mode] and mode or "Unknown",Supported=supported[mode]==true,
+            PlaceId=C.PlaceId,Maps=#context.Maps(),PlayerRows=count,
+            Team=mode=="Duels" and context.DuelTeam(C.Player) or nil,
+            AssassinTarget=mode=="Assassin" and context.AssassinTarget() or nil,
             InRound=context.InRound(C.Player),Role=supported[mode] and context.Role(C.Player) or "Unknown"}
     end
     return context
@@ -18620,7 +18736,18 @@ local function toolFor(p, name)
     local item = (char and char:FindFirstChild(name)) or (backpack and backpack:FindFirstChild(name))
     return item and item:IsA("Tool") and item or nil
 end
-State.GameContext=createGameContext({World=workspace,Round=round,Player=player,ToolFor=toolFor})
+State.GameContext=createGameContext({World=workspace,Round=round,Player=player,
+    Players=Players,PlaceId=game.PlaceId,ToolFor=toolFor})
+do
+    local remotes=RS:FindFirstChild("Remotes")
+    local gameplay=remotes and remotes:FindFirstChild("Gameplay")
+    local changed=gameplay and gameplay:FindFirstChild("ChangeTarget")
+    if changed and changed:IsA("RemoteEvent") then
+        connect(changed.OnClientEvent,function(name)
+            State.GameContext.AssassinTargetName=type(name)=="string" and name or nil
+        end)
+    end
+end
 State.FeatureGuard=createFeatureGuard({Clock=os.clock,Warn=warn})
 local function dataFor(p) return State.GameContext.Data(p) end
 local function alive(p)
@@ -22356,6 +22483,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                                 and State.LastAimMotionPolicy.CeilingRise or nil,
                                             TimingCoverage = kind == "Gun" and timingCoverage or nil,
                                             TimingPassed = kind == "Gun" and timingPassed or nil,
+                                            TimingShifts = kind == "Gun" and timingShifts or nil,
                                             CursorScore = candidate.CursorScore, Offscreen = not candidate.Visible,
                                             Screen = screen, ClearShot = true, ExposureQuality = quality, ClearNeighbours = clearNeighbours}
                                     end
@@ -23239,7 +23367,9 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         end
         table.insert(State.ShotLog, {Target = pending.Target and pending.Target.Name, TargetHit = hitTarget, Confirmed = false, Correlation = correlation, ShotId = pending.ShotId,
             RequestedPoint = pending.AimPoint, BodyPoint = pending.BodyPoint, Endpoint = endpoint,
-            Outcome=outcome,ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
+            Outcome=outcome,OriginMode=pending.OriginMode,ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
+            HybridRaycast=pending.HybridRaycast,HybridOffsetStuds=pending.HybridOffsetStuds,
+            HybridAlternatePart=pending.HybridAlternatePart,
             TargetSpeedAtFire=pending.TargetSpeedAtFire,SelectionMs=pending.SelectionMs,
             TargetTravel=targetRoot and pending.TargetRootAtFire
                 and (targetRoot.Position-pending.TargetRootAtFire).Magnitude or nil,
@@ -23259,7 +23389,8 @@ end
 -- Recent server-reported ray feedback, not a measured probability of hitting.
 -- Missing/ambiguous replies remain unknown rather than inflating the miss rate.
 function State.GetGunMissDiagnostics()
-    local summary={Recent={},Hits=0,Misses=0,Unknown=0,OtherAvatar=0,CoverOrObject=0,
+    local summary={Recent={},Hits=0,Misses=0,Unknown=0,HybridHits=0,HybridMisses=0,
+        HybridUnknown=0,OtherAvatar=0,CoverOrObject=0,
         NoReportedHit=0,TargetEquipment=0,MissesWhileMoving=0,Responses=0,MeanResponseMs=0}
     local totalResponse=0
     for _,shot in ipairs(State.ShotLog) do
@@ -23272,6 +23403,11 @@ function State.GetGunMissDiagnostics()
                 summary.MissesWhileMoving+=1
             end
         else summary.Unknown+=1 end
+        if shot.HybridRaycast then
+            if shot.TargetHit==true then summary.HybridHits+=1
+            elseif shot.TargetHit==false then summary.HybridMisses+=1
+            else summary.HybridUnknown+=1 end
+        end
         if summary[outcome]~=nil and outcome~="Unknown" and outcome~="TargetHit" then
             summary[outcome]+=1
         end
@@ -23280,6 +23416,11 @@ function State.GetGunMissDiagnostics()
             totalResponse+=shot.ResponseSeconds*1000
         end
         table.insert(summary.Recent,{Outcome=outcome,ShotId=shot.ShotId,
+            OriginMode=shot.OriginMode,HitPath=shot.HitPath,AimPart=shot.AimPart,
+            HybridRaycast=shot.HybridRaycast,HybridOffsetStuds=shot.HybridOffsetStuds,
+            HybridAlternatePart=shot.HybridAlternatePart,
+            RayAngleErrorDegrees=shot.RayAngleErrorDegrees,
+            TimingCoverage=shot.TimingCoverage,ClearNeighbours=shot.ClearNeighbours,
             ShooterSpeed=shot.ShooterSpeedAtFire,TargetSpeed=shot.TargetSpeedAtFire,
             TargetTravel=shot.TargetTravel,SelectionMs=shot.SelectionMs,
             JumpPhase=shot.JumpPhase,JumpRepeats=shot.JumpRepeats,CeilingRise=shot.CeilingRise,
@@ -23369,6 +23510,15 @@ end
 local function restoreHandler(item)
     local record = State.WeaponHandlers[item]
     if not record then return end
+    if record.NativeIntercept then
+        record.Active = false
+        State.WeaponHandlers[item] = nil
+        if State.NativeGunHook and State.NativeGunHook.Remotes then
+            local remote=item:FindFirstChild("Shoot")
+            if remote then State.NativeGunHook.Remotes[remote] = nil end
+        end
+        return
+    end
     record.Active = false
     record.ThrowToken += 1
     for _, connection in ipairs(record.Connections) do connection:Disconnect() end
@@ -23720,6 +23870,176 @@ local function targetSideSheriffVisible(char,torso)
     local head=char:FindFirstChild("Head")
     return head~=nil and State.IsAimPointOnScreen(head.Position,char) or false
 end
+local function gunCoverCorridorClear(origin,point,character)
+    local travel=point-origin
+    if travel.Magnitude<.001 then return false end
+    local right=travel.Unit:Cross(Vector3.yAxis)
+    if right.Magnitude<.001 then right=travel.Unit:Cross(Vector3.xAxis) end
+    right=right.Unit*.16
+    local up=travel.Unit:Cross(right.Unit)*.16
+    for _,offset in ipairs({right,-right,up,-up}) do
+        if not clearPath(origin+offset,point+offset,character,true) then return false end
+    end
+    return true
+end
+-- These fractions cover the full useful body cross-section, regardless of
+-- avatar scale. Search deeper only when the first surface has no valid ray.
+local hybridGunRings={0,.36,.70,.92}
+local hybridGunAlternateParts={"UpperTorso","Torso","LowerTorso","HumanoidRootPart","Head"}
+local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
+    if not State.Config.HybridGunRaycast or not solution
+        or typeof(origin)~="Vector3" or typeof(solution.Position)~="Vector3"
+        or typeof(solution.BodyPoint)~="Vector3" then return false end
+    local char=solution.Character
+    if not char then return false end
+    local originalPart=char:FindFirstChild(solution.AimPart or "")
+    local original=solution.Position
+    -- Keep already-safe body rays unchanged; correction only rescues marginal shots.
+    if clearPath(origin,original,char) and gunCoverCorridorClear(origin,original,char) then return false end
+    State.Stats.HybridGunScans=(State.Stats.HybridGunScans or 0)+1
+    local shift=original-solution.BodyPoint
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.IgnoreWater=true
+    local bestPoint,bestBody,bestOffset,bestPart,bestCoverage,bestPassed
+    local candidates,timingChecks,partsTried=0,0,0
+    local started=os.clock()
+    local maxCandidates=256
+    local maxSeconds=.012
+    local function eligible(part)
+        return part and part:IsA("BasePart") and part.Parent==char
+            and (reliableGunPart(part.Name) or bodyPartSet[part.Name])
+            and part.Transparency<1 and part.CanQuery
+    end
+    local function scanPart(part,isOriginal,deep)
+        if not eligible(part) then return end
+        if candidates>=maxCandidates or os.clock()-started>=maxSeconds then return end
+        partsTried+=1
+        params.FilterDescendantsInstances={part}
+        local baseBody=isOriginal and solution.BodyPoint or part.Position
+        local basePoint=isOriginal and original or part.Position+shift
+        local half=part.Size*.5-Vector3.new(.06,.06,.06)
+        if half.X<=.02 or half.Y<=.02 or half.Z<=.02 then return end
+        local bodyLocal=part.CFrame:PointToObjectSpace(baseBody)
+        local bestScore
+        local function testPoint(x,y,z)
+            if candidates>=maxCandidates or os.clock()-started>=maxSeconds then return end
+            local localPoint=Vector3.new(x*half.X,y*half.Y,z)
+            local offset=localPoint-bodyLocal
+            if offset.Magnitude<.015 then return end
+            candidates+=1
+            local delta=part.CFrame:VectorToWorldSpace(offset)
+            local point=basePoint+delta
+            local direction=point-origin
+            if direction.Magnitude>.001 and direction.Magnitude<COMBAT_QUERY_LIMIT-.25
+                and (not screenOnly or State.IsAimPointOnScreen(point,char))
+                and clearPath(origin,point,char)
+                and gunCoverCorridorClear(origin,point,char)
+                and (not State.GunPathClear or State.GunPathClear(snapshot,origin,point,char))
+                and not State.ExcludedPlayerInShotPath(origin,point) then
+                -- The translated validation ray must hit the actual body, while
+                -- the outgoing shot uses the unmodified muzzle and one request.
+                local ray=workspace:Raycast(origin-shift,direction.Unit*(direction.Magnitude+.15),params)
+                if ray and ray.Instance==part then
+                    local margin=math.min(half.X-math.abs(localPoint.X),
+                        half.Y-math.abs(localPoint.Y),half.Z-math.abs(localPoint.Z))
+                    local score=margin/math.min(half.X,half.Y,half.Z)-offset.Magnitude*.06
+                    if not bestScore or score>bestScore then
+                        local coverage,passed
+                        local shifts=solution.TimingShifts
+                        if State.Config.ConservativeGun and shifts and #shifts>0 then
+                            if timingChecks>=32 then return end
+                            timingChecks+=1
+                            local required=math.max(3,math.min(#shifts,solution.TimingPassed or #shifts))
+                            coverage,passed=gunTimingCoverage(origin,point,shifts,params,required)
+                            if coverage<=0 or passed<required then return end
+                        end
+                        bestPoint,bestBody,bestOffset,bestPart=point,baseBody+delta,offset,part
+                        bestCoverage,bestPassed=coverage,passed
+                        bestScore=score
+                    end
+                end
+            end
+        end
+        local function scanLayer(z,maxRing)
+            testPoint(0,0,z)
+            for ring=2,maxRing do
+                local fraction=hybridGunRings[ring]
+                for x=-1,1 do
+                    for y=-1,1 do
+                        if x~=0 or y~=0 then testPoint(x*fraction,y*fraction,z) end
+                    end
+                end
+            end
+        end
+        scanLayer(math.clamp(bodyLocal.Z,-half.Z,half.Z),deep and 4 or 2)
+        if deep and not bestPoint then scanLayer(0,3) end
+        if deep and not bestPoint then scanLayer(-half.Z*.6,2) end
+        if deep and not bestPoint then scanLayer(half.Z*.6,2) end
+    end
+    -- Check each body part's central cross-section first; don't exhaust the
+    -- budget on a fully covered torso when a head or lower torso is exposed.
+    scanPart(originalPart,true,false)
+    if not bestPoint then
+        for _,name in ipairs(hybridGunAlternateParts) do
+            local part=char:FindFirstChild(name)
+            if part~=originalPart then scanPart(part,false,false) end
+            if bestPoint or candidates>=maxCandidates or os.clock()-started>=maxSeconds then break end
+        end
+    end
+    if not bestPoint then
+        -- Fall back to every queryable limb, arm and leg after the larger core
+        -- parts. Each still has to pass the same real-muzzle collision checks.
+        for _,name in ipairs(hitPartNames.Gun) do
+            if not reliableGunPart(name) then scanPart(char:FindFirstChild(name),false,false) end
+            if bestPoint or candidates>=maxCandidates or os.clock()-started>=maxSeconds then break end
+        end
+    end
+    if not bestPoint then
+        scanPart(originalPart,true,true)
+        for _,name in ipairs(hybridGunAlternateParts) do
+            local part=char:FindFirstChild(name)
+            if not bestPoint and part~=originalPart then scanPart(part,false,true) end
+            if bestPoint or candidates>=maxCandidates or os.clock()-started>=maxSeconds then break end
+        end
+    end
+    State.Stats.HybridGunCandidates=(State.Stats.HybridGunCandidates or 0)+candidates
+    State.Stats.HybridGunPartsTried=(State.Stats.HybridGunPartsTried or 0)+partsTried
+    if not bestPoint then return false end
+    solution.Position=bestPoint
+    solution.BodyPoint=bestBody
+    local scaledOffset=Vector3.new(bestOffset.X/bestPart.Size.X,
+        bestOffset.Y/bestPart.Size.Y,bestOffset.Z/bestPart.Size.Z)
+    if bestPart==originalPart and typeof(solution.SampleOffset)=="Vector3" then
+        solution.SampleOffset+=scaledOffset
+    else
+        solution.SampleOffset=scaledOffset
+    end
+    local alternate=bestPart~=originalPart
+    if alternate then State.Stats.HybridGunPartSwitches=(State.Stats.HybridGunPartSwitches or 0)+1 end
+    solution.AimPart=bestPart.Name
+    if bestCoverage then
+        solution.TimingCoverage=bestCoverage
+        solution.TimingPassed=bestPassed
+    end
+    solution.HybridRaycast=true
+    solution.HybridAlternatePart=alternate
+    solution.HybridOffsetStuds=(bestPoint-original).Magnitude
+    State.Stats.HybridGunCorrections=(State.Stats.HybridGunCorrections or 0)+1
+    State.LastHybridGunCorrection={At=os.clock(),Offset=solution.HybridOffsetStuds,
+        Samples=candidates,PartsTried=partsTried,AlternatePart=alternate,AimPart=bestPart.Name,
+        Status="Adjusted aim within body bounds; server hit unverified"}
+    return true
+end
+function State.GetHybridGunSnapshot()
+    return {Enabled=State.Config.HybridGunRaycast==true,
+        Scans=State.Stats.HybridGunScans or 0,
+        Candidates=State.Stats.HybridGunCandidates or 0,
+        PartsTried=State.Stats.HybridGunPartsTried or 0,
+        PartSwitches=State.Stats.HybridGunPartSwitches or 0,
+        Corrections=State.Stats.HybridGunCorrections or 0,
+        Last=State.LastHybridGunCorrection}
+end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
@@ -24011,11 +24331,20 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not finite(origin) or (targetFrame.Position-origin).Magnitude<.001 then
         return skip("Shot skipped: invalid shot geometry")
     end
+    if not manual and not alternateFrame and solution and State.Config.HybridGunRaycast then
+        if tryHybridGunRaycast(origin,solution,snapshot,onScreenOnly or smartNormal) then
+            targetFrame=CFrame.new(solution.Position)
+        end
+    end
     if not alternateFrame and head and not clearPath(head.Position,origin,ownCharacter) then
         return skip("Shot skipped: muzzle obstructed")
     end
     if not manual and not clearPath(origin,targetFrame.Position,targetCharacter) then
         return skip("Shot skipped: firing path became blocked")
+    end
+    if not manual and not alternateFrame and State.Config.ConservativeGun
+        and not gunCoverCorridorClear(origin,targetFrame.Position,targetCharacter) then
+        return skip("Shot skipped: trajectory grazes map cover")
     end
     if not manual and State.GunPathClear and not State.GunPathClear(snapshot,origin,targetFrame.Position,targetCharacter) then
         local blocker=State.LastGunPathBlock
@@ -24051,6 +24380,9 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         TargetSpeedAtFire=targetRoot and targetRoot.AssemblyLinearVelocity.Magnitude,
         TargetRootAtFire=targetRoot and targetRoot.Position,SelectionMs=State.Performance.LastSelectionMs,
         BodyPoint=solution and solution.BodyPoint,Velocity=solution and solution.Velocity,
+        HybridRaycast=solution and solution.HybridRaycast,
+        HybridOffsetStuds=solution and solution.HybridOffsetStuds,
+        HybridAlternatePart=solution and solution.HybridAlternatePart,
         LeadTime=solution and solution.LeadTime,Airborne=solution and solution.Airborne,
         Latency=solution and solution.Latency,
         JumpPhase=solution and solution.JumpPhase,
@@ -24085,8 +24417,212 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         Offscreen=solution and solution.Offscreen,Mode=smartNormal and "SmartNormalShot"
             or manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
         ManualFallback=manual,AimPart=solution and solution.AimPart,
+        HybridRaycast=solution and solution.HybridRaycast,
         TargetMode=solution and solution.TargetMode}
     return true
+end
+
+-- Native GunClient interception is an alternative to replacing GunClient.
+-- Only registered Shoot remotes are touched; every other namecall is forwarded unchanged.
+local nativeGunHook = env.MM2NativeGunHook
+local function ensureNativeGunHook()
+    if nativeGunHook and nativeGunHook.ProbePassed and nativeGunHook.Original and nativeGunHook.Remotes then
+        State.NativeGunHook = nativeGunHook
+        return true
+    end
+    if type(getnamecallmethod) ~= "function" or type(checkcaller) ~= "function" then
+        return false, "Executor cannot identify native remote calls"
+    end
+    local hook = {Remotes=setmetatable({}, {__mode="k"}), Enabled=false}
+    local originalNamecall
+    local function intercepted(remote,...)
+        if hook.Probing then hook.ProbeHits=(hook.ProbeHits or 0)+1 end
+        if hook.Enabled and hook.Remotes[remote] and not checkcaller()
+            and getnamecallmethod()=="FireServer" then
+            local source,destination=...
+            if typeof(source)=="CFrame" and typeof(destination)=="CFrame" and hook.Resolve then
+                local ok,redirected=pcall(hook.Resolve,remote,source,destination)
+                if ok and typeof(redirected)=="CFrame" then
+                    return originalNamecall(remote,source,redirected,select(3,...))
+                end
+                if ok and redirected==false then
+                    hook.Held=(hook.Held or 0)+1
+                    return nil
+                end
+                if not ok then hook.Errors=(hook.Errors or 0)+1 end
+            end
+        end
+        return originalNamecall(remote,...)
+    end
+    local closure=type(newcclosure)=="function" and newcclosure(intercepted) or intercepted
+    if type(hookmetamethod)=="function" then
+        local ok,previous=pcall(hookmetamethod,game,"__namecall",closure)
+        if ok and type(previous)=="function" then
+            originalNamecall=previous
+            hook.HookMetamethod=true
+        end
+    end
+    if not originalNamecall and type(getrawmetatable)=="function" and type(setreadonly)=="function" then
+        local ok,meta=pcall(getrawmetatable,game)
+        if ok and type(meta)=="table" and type(meta.__namecall)=="function" then
+            local previous=meta.__namecall
+            local installed=pcall(function()
+                setreadonly(meta,false)
+                meta.__namecall=closure
+            end)
+            pcall(setreadonly,meta,true)
+            if installed then
+                originalNamecall=previous
+                hook.RawMetatable=meta
+            end
+        end
+    end
+    if not originalNamecall then return false,"Executor cannot install a supported namecall hook" end
+    -- Some executors accept __namecall assignments but never invoke them.
+    -- A harmless real Instance call must traverse the wrapper before using native GunClient.
+    hook.Probing=true
+    local probeOk=pcall(function() game:GetService("Players") end)
+    hook.Probing=false
+    if not probeOk or (hook.ProbeHits or 0)<1 then
+        if hook.RawMetatable then
+            local meta=hook.RawMetatable
+            pcall(function()
+                setreadonly(meta,false)
+                if meta.__namecall==closure then meta.__namecall=originalNamecall end
+            end)
+            pcall(setreadonly,meta,true)
+        elseif hook.HookMetamethod then
+            pcall(hookmetamethod,game,"__namecall",originalNamecall)
+        end
+        return false,"Executor namecall hook did not observe a real Instance method call"
+    end
+    hook.Original=originalNamecall
+    hook.Wrapper=closure
+    hook.ProbePassed=true
+    nativeGunHook=hook
+    env.MM2NativeGunHook=hook
+    State.NativeGunHook=hook
+    return true
+end
+
+local function disableNativeGunHook()
+    local hook=State.NativeGunHook
+    if not hook then return end
+    hook.Enabled=false
+    hook.Resolve=nil
+    table.clear(hook.Remotes)
+    if hook.RawMetatable and type(setreadonly)=="function" then
+        local meta=hook.RawMetatable
+        local restored=false
+        pcall(function()
+            setreadonly(meta,false)
+            if meta.__namecall==hook.Wrapper then
+                meta.__namecall=hook.Original
+                restored=true
+            end
+        end)
+        pcall(setreadonly,meta,true)
+        if restored then
+            if env.MM2NativeGunHook==hook then env.MM2NativeGunHook=nil end
+            nativeGunHook=nil
+            State.NativeGunHook=nil
+        end
+    end
+end
+
+local function resolveNativeGunShot(remote,originFrame)
+    if not State.Running or not State.Config.Aim or not State.Config.MagicBullet
+        or not State.Config.NativeGunIntercept or State.Config.TargetSideShot then return nil end
+    local character=player.Character
+    local tool=character and character:FindFirstChild("Gun")
+    local record=tool and State.WeaponHandlers[tool]
+    if not record or not record.NativeIntercept or tool:FindFirstChild("Shoot")~=remote
+        or not ready(record) or not tool.Enabled then return nil end
+    local root=character:FindFirstChild("HumanoidRootPart")
+    local attachment=root and root:FindFirstChild("GunRaycastAttachment")
+    if not attachment or (attachment.WorldPosition-originFrame.Position).Magnitude>.5 then return nil end
+    sampleMotion(os.clock(),true)
+    State.Stats.AimCalls+=1
+    local function noRedirect(reason)
+        State.NativeGunInterceptStatus=reason
+        if State.Config.SmartNormalShot then
+            State.Stats.SkippedGunShots+=1
+            State.LastGunSkip={Message=reason,At=os.clock()}
+            return false
+        end
+        return nil
+    end
+    local snapshot=State.CreateGunPathSnapshot and State.CreateGunPathSnapshot()
+    State.GunPathSnapshot=snapshot
+    -- Smart normal mode must filter on-screen candidates *before* selecting the best.
+    -- Selecting an off-screen target and rejecting it later can miss an exposed opponent.
+    local ok,solution=pcall(chooseTarget,"Gun",originFrame.Position,tool,nil,false,
+        State.Config.SmartNormalShot==true)
+    State.GunPathSnapshot=nil
+    if not ok then error(solution) end
+    local target=solution and solution.Player
+    if not target or not alive(target) or State.IsPlayerExcluded(target)
+        or not State.IsCombatTarget("Gun",target) or target.Character~=solution.Character then
+        return noRedirect("Native shot held: no eligible predicted target")
+    end
+    local point=solution.Position
+    if State.Config.HybridGunRaycast then
+        tryHybridGunRaycast(originFrame.Position,solution,snapshot,State.Config.SmartNormalShot)
+        point=solution.Position
+    end
+    if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character)
+        or State.GunPathClear and not State.GunPathClear(snapshot,originFrame.Position,point,solution.Character)
+        or State.ExcludedPlayerInShotPath(originFrame.Position,point) then
+        return noRedirect("Native shot held: predicted firing path blocked")
+    end
+    if State.Config.ConservativeGun and not gunCoverCorridorClear(originFrame.Position,point,solution.Character) then
+        return noRedirect("Native shot held: trajectory grazes map cover")
+    end
+    if State.Config.SmartNormalShot and not (State.IsAimPointOnScreen(solution.BodyPoint,solution.Character)
+        or State.IsAimPointOnScreen(point,solution.Character)) then
+        return noRedirect("Native shot held: no visible target")
+    end
+    if State.Config.ConservativeGun and (solution.TimingPassed or 0)<5 then
+        return noRedirect("Native shot held: timing samples not reliable")
+    end
+    local now=os.clock()
+    local targetRoot=solution.Character:FindFirstChild("HumanoidRootPart")
+    State.GunShotSequence=(State.GunShotSequence or 0)+1
+    local shotId=State.GunShotSequence
+    table.insert(State.PendingGun,{
+        Item=tool,Record=record,Target=target,ShotId=shotId,
+        OwnCharacter=character,TargetCharacter=solution.Character,
+        Origin=originFrame.Position,OriginMode="NativeIntercept",
+        MuzzlePosition=originFrame.Position,SentAt=now,AimPoint=point,
+        ShooterSpeedAtFire=root.AssemblyLinearVelocity.Magnitude,
+        TargetSpeedAtFire=targetRoot and targetRoot.AssemblyLinearVelocity.Magnitude,
+        TargetRootAtFire=targetRoot and targetRoot.Position,
+        SelectionMs=State.Performance.LastSelectionMs,
+        BodyPoint=solution.BodyPoint,Velocity=solution.Velocity,LeadTime=solution.LeadTime,
+        HybridRaycast=solution.HybridRaycast,HybridOffsetStuds=solution.HybridOffsetStuds,
+        HybridAlternatePart=solution.HybridAlternatePart,
+        Airborne=solution.Airborne,Latency=solution.Latency,JumpPhase=solution.JumpPhase,
+        JumpRepeats=solution.JumpRepeats,CeilingRise=solution.CeilingRise,
+        AimPart=solution.AimPart,SampleOffset=solution.SampleOffset,
+        AimLearningAction=solution.AimLearningAction,AimLearningContext=solution.AimLearningContext,
+        VelocitySource=solution.VelocitySource,TargetMode=solution.TargetMode,
+        ExposureQuality=solution.ExposureQuality,ClearNeighbours=solution.ClearNeighbours,
+        TimingCoverage=solution.TimingCoverage,TimingPassed=solution.TimingPassed
+    })
+    trimPendingGun()
+    record.LastGun=now
+    State.LastGunSentAt=now
+    State.LastGunFeedback={ShotId=shotId,SentAt=now,UpdatedAt=now,
+        OriginMode="NativeIntercept",Message="Native shot redirected; waiting for server feedback"}
+    State.Stats.GunRequests+=1
+    State.Stats.Redirects+=1
+    State.Stats.NativeGunIntercepts=(State.Stats.NativeGunIntercepts or 0)+1
+    State.LastRequest={Weapon="Gun",Target=target.Name,Position=point,
+        OriginMode="NativeIntercept",Origin=originFrame.Position,
+        Mode="NativeIntercept",AimPart=solution.AimPart,TargetMode=solution.TargetMode,
+        HybridRaycast=solution.HybridRaycast}
+    State.NativeGunInterceptStatus="Native shot redirected; server hit not yet verified"
+    return CFrame.new(point)
 end
 
 
@@ -24402,6 +24938,109 @@ local function knifeProjectilePathClear(origin,point,targetCharacter)
     if reverseHit then return false,"Knife origin touches cover" end
     return true
 end
+-- When the original knife lead points into cover or onto a tiny moving limb,
+-- search the target's actual queryable body geometry before releasing the
+-- original single KnifeThrown request. No alternative origin or extra throw.
+local knifeBodyFractions={
+    Vector3.new(0,0,0),Vector3.new(.55,0,0),Vector3.new(-.55,0,0),
+    Vector3.new(0,.55,0),Vector3.new(0,-.55,0),
+    Vector3.new(.45,.45,0),Vector3.new(-.45,.45,0),
+    Vector3.new(.45,-.45,0),Vector3.new(-.45,-.45,0),
+    Vector3.new(0,0,.45),Vector3.new(0,0,-.45),
+    Vector3.new(.60,0,.30),Vector3.new(-.60,0,.30),
+    Vector3.new(0,.60,-.30),Vector3.new(0,-.60,-.30),
+}
+local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
+    if not State.Config.KnifeFullBodyRaycast or not State.Config.KnifeAim or not solution
+        or typeof(origin)~="Vector3" or typeof(solution.Position)~="Vector3"
+        or typeof(solution.BodyPoint)~="Vector3" then return false end
+    local char=solution.Character
+    if not char or not char.Parent then return false end
+    local originalPart=char:FindFirstChild(solution.AimPart or "")
+    local original=solution.Position
+    local originalClear=knifeProjectilePathClear(origin,original,char)
+    -- Preserve reliable, already-clear torso/head throws unchanged.
+    if originalClear and originalPart and reliableGunPart(originalPart.Name) then return false end
+    State.Stats.KnifeFullBodyScans=(State.Stats.KnifeFullBodyScans or 0)+1
+    local shift=original-solution.BodyPoint
+    local maxRange=State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or 1200
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.IgnoreWater=true
+    local started=os.clock()
+    local candidates,partsTried=0,0
+    local bestPoint,bestPart,bestBody,bestOffset
+    local maxCandidates,maxSeconds=144,.012
+    local function scanPart(part)
+        if not part or not part:IsA("BasePart") or part.Parent~=char
+            or not part.CanQuery or part.Transparency>=.95 then return end
+        local half=part.Size*.5-Vector3.new(.07,.07,.07)
+        if half.X<=.05 or half.Y<=.05 or half.Z<=.05 then return end
+        partsTried+=1
+        params.FilterDescendantsInstances={part}
+        for _,fraction in ipairs(knifeBodyFractions) do
+            if candidates>=maxCandidates or os.clock()-started>=maxSeconds then return end
+            candidates+=1
+            local offset=Vector3.new(half.X*fraction.X,half.Y*fraction.Y,half.Z*fraction.Z)
+            local delta=part.CFrame:VectorToWorldSpace(offset)
+            local body=part.Position+delta
+            local point=body+shift
+            local direction=point-origin
+            if direction.Magnitude>=1 and direction.Magnitude<maxRange-.2
+                and (not onScreenOnly or State.IsAimPointOnScreen(point,char))
+                and clearPath(origin,point,char)
+                and not State.ExcludedPlayerInShotPath(origin,point) then
+                -- Confirm the predicted ray's current-body translation actually
+                -- intersects the candidate collision part, not an empty box edge.
+                local hit=workspace:Raycast(origin-shift,
+                    direction.Unit*(direction.Magnitude+.15),params)
+                if hit and hit.Instance==part
+                    and knifeProjectilePathClear(origin,point,char) then
+                    bestPoint,bestBody,bestPart,bestOffset=point,body,part,offset
+                    return
+                end
+            end
+        end
+    end
+    -- Bigger, safer torso regions first; fall back to the complete R6/R15
+    -- part list when only an arm/leg region is exposed.
+    local preferredParts={"UpperTorso","Torso","LowerTorso","HumanoidRootPart","Head"}
+    for _,name in ipairs(preferredParts) do
+        scanPart(char:FindFirstChild(name))
+        if bestPoint or candidates>=maxCandidates or os.clock()-started>=maxSeconds then break end
+    end
+    if not bestPoint then
+        for _,name in ipairs(hitPartNames.Knife) do
+            if not reliableGunPart(name) then scanPart(char:FindFirstChild(name)) end
+            if bestPoint or candidates>=maxCandidates or os.clock()-started>=maxSeconds then break end
+        end
+    end
+    State.Stats.KnifeFullBodyCandidates=(State.Stats.KnifeFullBodyCandidates or 0)+candidates
+    if not bestPoint then return false end
+    local switched=bestPart~=originalPart
+    solution.Position,solution.BodyPoint,solution.AimPart=bestPoint,bestBody,bestPart.Name
+    solution.SampleOffset=Vector3.new(bestOffset.X/bestPart.Size.X,
+        bestOffset.Y/bestPart.Size.Y,bestOffset.Z/bestPart.Size.Z)
+    solution.KnifeFullBodyRaycast=true
+    solution.KnifeAlternatePart=switched
+    solution.KnifeBodyOffsetStuds=(bestPoint-original).Magnitude
+    State.Stats.KnifeFullBodyCorrections=(State.Stats.KnifeFullBodyCorrections or 0)+1
+    if switched then
+        State.Stats.KnifeFullBodyPartSwitches=(State.Stats.KnifeFullBodyPartSwitches or 0)+1
+    end
+    State.LastKnifeFullBodyScan={At=os.clock(),Candidates=candidates,PartsTried=partsTried,
+        AimPart=bestPart.Name,Switched=switched,Offset=solution.KnifeBodyOffsetStuds,
+        Message="Body trajectory selected; server hit still unverified"}
+    return true
+end
+function State.GetKnifeFullBodySnapshot()
+    return {Enabled=State.Config.KnifeFullBodyRaycast==true,
+        Scans=State.Stats.KnifeFullBodyScans or 0,
+        Candidates=State.Stats.KnifeFullBodyCandidates or 0,
+        Corrections=State.Stats.KnifeFullBodyCorrections or 0,
+        PartSwitches=State.Stats.KnifeFullBodyPartSwitches or 0,
+        Last=State.LastKnifeFullBodyScan}
+end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
 -- authoritative. This mode only tests locally clear candidate origins.
 local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
@@ -24639,6 +25278,18 @@ local function startThrow(record, preferred, strict, canRelease)
                 targetName,solution=nil,nil
                 manual=true
             end
+            -- The experimental target-side mode owns its distinct origin policy.
+            -- Ordinary assisted throws keep the actual equipped handle source.
+            if solution and State.Config.KnifeFullBodyRaycast and not manual and not usingAlternate then
+                local ok,corrected=pcall(tryFullBodyKnifeRaycast,
+                    originFrame.Position,solution,not strict)
+                if ok and corrected then
+                    targetFrame=CFrame.new(solution.Position)
+                elseif not ok then
+                    State.Stats.KnifeFullBodyErrors=(State.Stats.KnifeFullBodyErrors or 0)+1
+                    State.LastKnifeFullBodyError=tostring(corrected)
+                end
+            end
             if solution and (not alive(solution.Player) or solution.Player.Character~=solution.Character
                 or State.IsPlayerExcluded(solution.Player)
                 or not clearPath(originFrame.Position,targetFrame.Position,solution.Character)) then
@@ -24676,6 +25327,8 @@ local function startThrow(record, preferred, strict, canRelease)
             State.Stats.KnifeRequests+=1
             State.LastRequest={Weapon="Knife",Target=targetName,Position=targetFrame.Position,
                 LeadTime=solution and solution.LeadTime,AimPart=solution and solution.AimPart,
+                KnifeFullBodyRaycast=solution and solution.KnifeFullBodyRaycast,
+                KnifeAlternatePart=solution and solution.KnifeAlternatePart,
                 VelocitySource=solution and solution.VelocitySource,ManualFallback=manual,
                 FloorCorrected=manualLift,OriginMode=sourceMode,OriginStuds=sourceStuds,
                 SentAt=os.clock()}
@@ -24706,6 +25359,18 @@ local function takeOver(item)
     if State.WeaponHandlers[item] or not State.Config.Aim or not owned(item)
         or not item:IsA("Tool") or (item.Name ~= "Gun" and item.Name ~= "Knife") or not State.CanUseCombatWeapon(item.Name) then return end
     if item.Name == "Gun" and not State.Config.MagicBullet then return end
+    if item.Name=="Gun" and State.Config.NativeGunIntercept
+        and State.GunInterceptHookInstalled and not State.Config.TargetSideShot then
+        local original=item:FindFirstChild("GunClient")
+        local remote=item:FindFirstChild("Shoot")
+        if original and original:IsA("LocalScript") and remote and remote:IsA("RemoteEvent") then
+            State.WeaponHandlers[item]={Item=item,Kind="Gun",Active=true,
+                NativeIntercept=true,Connections={},Tracks={},ThrowToken=0,
+                LastGun=-math.huge,LastStab=-math.huge,LastThrow=-math.huge}
+            State.NativeGunHook.Remotes[remote]=true
+            return
+        end
+    end
     local native = item:FindFirstChild(item.Name .. "Client")
     if not native or not native:IsA("LocalScript") then return end
     local success, backup = pcall(native.Clone, native)
@@ -24789,7 +25454,11 @@ end
 local function syncWeapons()
     local remove = {}
     for item, record in pairs(State.WeaponHandlers) do
-        if not State.Config.Aim or not owned(item) or not State.CanUseCombatWeapon(record.Kind) or (record.Kind == "Gun" and not State.Config.MagicBullet) then
+        local nativeMode=State.Config.NativeGunIntercept and State.GunInterceptHookInstalled
+            and not State.Config.TargetSideShot
+        if not State.Config.Aim or not owned(item) or not State.CanUseCombatWeapon(record.Kind)
+            or (record.Kind == "Gun" and (not State.Config.MagicBullet
+                or (record.NativeIntercept==true)~=nativeMode)) then
             table.insert(remove, item)
         end
     end
@@ -24966,6 +25635,35 @@ function State.SetMagicBullet(enabled)
     if refreshButtons.Aim then refreshButtons.Aim() end
     syncWeapons()
 end
+function State.SetNativeGunIntercept(enabled)
+    enabled=enabled==true
+    if enabled then
+        local ok,reason=ensureNativeGunHook()
+        if not ok then
+            State.Config.NativeGunIntercept=false
+            State.GunInterceptHookInstalled=false
+            State.NativeGunInterceptStatus=reason
+            syncWeapons()
+            return false,reason
+        end
+    end
+    State.Config.NativeGunIntercept=enabled
+    State.GunInterceptHookInstalled=enabled
+    if not enabled then disableNativeGunHook()
+    elseif nativeGunHook then nativeGunHook.Enabled=true; nativeGunHook.Resolve=resolveNativeGunShot end
+    State.NativeGunInterceptStatus=enabled and "Native GunClient requests intercepted" or "Custom gun controller"
+    syncWeapons()
+    return true,State.NativeGunInterceptStatus
+end
+function State.GetNativeGunInterceptSnapshot()
+    return {Enabled=State.Config.NativeGunIntercept==true,
+        Installed=State.GunInterceptHookInstalled==true,
+        Status=State.NativeGunInterceptStatus,
+        Redirected=State.Stats.NativeGunIntercepts or 0,
+        Held=nativeGunHook and nativeGunHook.Held or 0,
+        Errors=nativeGunHook and nativeGunHook.Errors or 0}
+end
+if State.Config.NativeGunIntercept then State.SetNativeGunIntercept(true) end
 connect(UIS.InputBegan, function(input, processed)
     local rightClick = input.UserInputType == Enum.UserInputType.MouseButton2
     -- Camera consumption must not swallow an explicit right-button throw.
@@ -24981,7 +25679,7 @@ connect(UIS.TouchTapInWorld, function(_, processed)
     if processed or mobileBlocked() then return end
     local item = equippedWeapon()
     local record = item and State.WeaponHandlers[item]
-    if record and record.Kind == "Gun" then sendGun(record) end
+    if record and record.Kind == "Gun" and not record.NativeIntercept then sendGun(record) end
 end)
 local inputContext = player.PlayerGui:FindFirstChild("InputContext")
 local gameplay = inputContext and inputContext:FindFirstChild("GameplayContext")
@@ -26652,6 +27350,7 @@ function State.Destroy()
     -- requests before disconnecting their server-reply listener.
     drainPendingGun("InterruptedByUnload")
     State.Running = false
+    disableNativeGunHook()
     if State.StopScreenESP then State.StopScreenESP() end
     if State.DestroyTacticalGuide then State.DestroyTacticalGuide() end
     if State.StopAutoAttack then State.StopAutoAttack("Unloaded") end
@@ -26898,6 +27597,7 @@ local installPlayerFling = function(C)
             "Button accepted: " .. tostring(request and request.Accepted),
             "Requests: " .. tostring(fling.Requests), "Target ID: " .. tostring(fling.Target or last.Target),
             "Contact writes: " .. tostring(fling.ContactSteps or 0),
+            "Spin contact pulses: " .. tostring(fling.SpinPulses or 0),
             "Contact path: " .. tostring(fling.ContactPath or "not checked"),
             "Tracked root: " .. tostring(fling.RootName or "none"),
             "Contact body: " .. tostring(fling.ContactPartName or "none"),
@@ -27275,15 +27975,15 @@ local installPlayerFling = function(C)
         clearSpinner(record)
         record.Humanoid.AutoRotate = record.Mode == "Spin" and record.AutoRotate or false
         record.Humanoid.PlatformStand = record.Mode ~= "Spin"
-        record.Root.CanCollide = record.Mode ~= "Spin"
+        record.Root.CanCollide = true
         record.Root.CollisionGroup = "Default"
         record.Root.CustomPhysicalProperties = PhysicalProperties.new(record.Mode == "Spin" and 100 or 35, 0.3, 0.2)
         if record.Mode == "Spin" then
             for _, item in ipairs(record.BodyProperties or {}) do
                 if item.Part.Parent then
-                    item.Part.Massless = true
+                    item.Part.Massless = item.Part ~= record.Root
                     item.Part.CustomPhysicalProperties = PhysicalProperties.new(100,0.3,0.5)
-                    item.Part.CanCollide = false
+                    item.Part.CanCollide = item.Part == record.Root
                 end
             end
         end
@@ -27311,6 +28011,7 @@ local installPlayerFling = function(C)
             spinner.Parent = record.Root
         end
         record.Phase, record.BurstStarted = "Launch", now
+        record.NextSpinPulse = nil
         record.RecoveryReason, record.RetryAt, fling.BlockedReason = nil, nil, nil
         record.Bursts = (record.Bursts or 0) + 1
         fling.Phase = "Launch"
@@ -27329,21 +28030,23 @@ local installPlayerFling = function(C)
         if inherited.Magnitude > 360 then inherited = inherited.Unit * 360 end
         if record.Mode == "Spin" then
             -- Follow a collidable body part rather than an invisible root offset.
-            -- Direct character children exclude hats, tools and their handles.
+            -- Prefer body colliders, including single-collider rigs; ignore equipped tools.
             local contact = record.ContactPart
             if targetRoot ~= record.ContactRoot or now >= (record.NextBodyCheck or 0)
-                or not contact or contact.Parent ~= record.TargetCharacter or not contact.CanCollide
+                or not contact or not contact:IsDescendantOf(record.TargetCharacter) or not contact.CanCollide
                 or anchored(contact) then
                 record.ContactRoot, record.NextBodyCheck = targetRoot, now + 0.2
                 contact = nil
                 local bestScore = -math.huge
-                local priorities = {Torso=40, UpperTorso=40, LowerTorso=30, HumanoidRootPart=20, Head=10}
-                for _, part in ipairs(record.TargetCharacter:GetChildren()) do
+                local priorities = {CollisionPart=60, Torso=50, UpperTorso=50, LowerTorso=40, Head=30, HumanoidRootPart=20}
+                for _, part in ipairs(record.TargetCharacter:GetDescendants()) do
                     if part:IsA("BasePart") and part.CanCollide and not anchored(part)
+                        and not part:FindFirstAncestorOfClass("Tool")
                         and finite(part.Position) and finite(part.Size) and (adaptive(record) or finite(part.AssemblyLinearVelocity))
                         and (part.Position - targetRoot.Position).Magnitude <= 22
                         and math.min(part.Size.X,part.Size.Y,part.Size.Z) > 0 then
-                        local score = priorities[part.Name] or 0
+                        local score = priorities[part.Name] or 10
+                        if part:FindFirstAncestorOfClass("Accessory") then score -= 20 end
                         if score > bestScore then contact, bestScore = part, score end
                     end
                 end
@@ -27358,14 +28061,36 @@ local installPlayerFling = function(C)
                 recover(record, now, "Waiting: target body physics unavailable | Stop remains available", 0.2, "NoContact")
                 return
             end
+            if contact ~= record.CheckedCollisionPart or contact.CollisionGroup ~= record.CheckedCollisionGroup then
+                record.CheckedCollisionPart, record.CheckedCollisionGroup = contact, contact.CollisionGroup
+                local defaultOk, defaultCollides = pcall(C.Workspace.CollisionGroupsAreCollidable, C.Workspace, "Default", contact.CollisionGroup)
+                local ownOk, ownCollides = pcall(C.Workspace.CollisionGroupsAreCollidable, C.Workspace, record.CollisionGroup, contact.CollisionGroup)
+                if defaultOk and defaultCollides then
+                    record.ContactCollisionGroup = "Default"
+                elseif ownOk and ownCollides or (not defaultOk and not ownOk) then
+                    record.ContactCollisionGroup = record.CollisionGroup
+                else
+                    record.ContactCollisionGroup = nil
+                end
+            end
+            if not record.ContactCollisionGroup then
+                fling.ContactPath = "target collision group does not collide with your character"
+                recover(record, now, "Waiting: collision groups prevent physical contact | Stop remains available", 0.3, "CollisionGroup")
+                return
+            end
+            if record.Root.CollisionGroup ~= record.ContactCollisionGroup then
+                record.Root.CollisionGroup = record.ContactCollisionGroup
+            end
             local width = math.min(contact.Size.X, record.Root.Size.X)
             local offset = math.clamp(width * 0.4, 0.05, 1.2)
-            local center = contact.CFrame:PointToWorldSpace(Vector3.new(offset,0,0))
+            local phase = math.floor(elapsed * 12) % 4
+            local verticalOffset = math.min(contact.Size.Y * 0.3, 0.65)
+            local center = contact.Position - direction * offset + side * (phase == 3 and offset * 0.5 or 0)
+                + Vector3.new(0, phase == 1 and verticalOffset or (phase == 2 and -verticalOffset or 0), 0)
             local dt = math.clamp(now - (record.LastContactAt or now), 0, 1/30)
             local velocity = finite(contact.AssemblyLinearVelocity) and contact.AssemblyLinearVelocity or Vector3.zero
-            local matched = Vector3.zero
             if adaptive(record) and record.Motion and record.Motion.Samples > 0 then
-                velocity, matched = record.Motion.Velocity, record.Motion.Velocity
+                velocity = record.Motion.Velocity
             elseif velocity.Magnitude > 120 then velocity = Vector3.zero end
             local lead = velocity * dt
             local maxLead = math.clamp(width * 0.75, 0.05, 1.5)
@@ -27381,15 +28106,23 @@ local installPlayerFling = function(C)
             record.LastContactAt = now
             for _, item in ipairs(record.BodyProperties or {}) do
                 if item.Part.Parent then
-                    if item.Part.CanCollide then item.Part.CanCollide = false end
-                    if not item.Part.Massless then item.Part.Massless = true end
+                    local contactRoot = item.Part == record.Root
+                    if item.Part.CanCollide ~= contactRoot then item.Part.CanCollide = contactRoot end
+                    if item.Part.Massless == contactRoot then item.Part.Massless = not contactRoot end
                 end
             end
             -- Recenter without replacing the orientation produced by the physics solver.
             record.Root.CFrame = CFrame.new(position) * record.Root.CFrame.Rotation
             local spin = elapsed % 0.3 < 0.2 and Vector3.new(0,99999,0) or Vector3.zero
             record.Spinner.AngularVelocity = spin
-            record.Root.AssemblyLinearVelocity = matched
+            -- Short forward pulses preserve the solver response between writes, unlike a zero-velocity reset.
+            if not record.NextSpinPulse or now >= record.NextSpinPulse then
+                record.NextSpinPulse = now + 0.12
+                record.Root.AssemblyLinearVelocity = velocity + direction * math.min(fling.LaunchSpeed, 650)
+                    + Vector3.new(0, math.min(fling.LiftSpeed, 150), 0)
+                record.SpinPulses = (record.SpinPulses or 0) + 1
+                fling.SpinPulses = record.SpinPulses
+            end
         else
             record.Root.CFrame = CFrame.new(position) * CFrame.Angles(elapsed * 24, elapsed * 31, elapsed * 15)
             record.Root.AssemblyAngularVelocity = record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160)
@@ -27493,7 +28226,7 @@ local installPlayerFling = function(C)
                     if saved == record then
                         rememberBodyPart(record,part)
                         if part:IsA("BasePart") and record.Phase == "Launch" then
-                            part.CanCollide, part.Massless = false, true
+                            part.CanCollide, part.Massless = part == record.Root, part ~= record.Root
                             part.CustomPhysicalProperties = PhysicalProperties.new(100,0.3,0.5)
                         end
                     end
@@ -27501,7 +28234,7 @@ local installPlayerFling = function(C)
             end
         end
         fling.Active, fling.Target = true, target.UserId
-        fling.ContactSteps, fling.TargetDisplacement, fling.MaxTargetSpeed = 0, 0, 0
+        fling.ContactSteps, fling.TargetDisplacement, fling.MaxTargetSpeed, fling.SpinPulses = 0, 0, 0, 0
         fling.ContactPath = "not checked"
         fling.RootName, fling.ContactPartName = targetRoot.Name, nil
         if not adaptive(saved) then fling.MotionSource, fling.MeasuredSpeed = "legacy tracking", 0 end
@@ -31422,14 +32155,43 @@ end
 do
 -- Optional Murderer-only sheriff dodge. Reuses the existing floor/wall-checked
 -- Juke controller; does not fabricate gunshot events or alter player physics.
+local function evaluateGunDangerLane(origin,direction,target,velocity,maxRange)
+    if typeof(origin)~="Vector3" or typeof(direction)~="Vector3"
+        or typeof(target)~="Vector3" or direction.Magnitude<.2 then return nil end
+    local axis=direction.Unit
+    local motion=typeof(velocity)=="Vector3" and velocity*.13 or Vector3.zero
+    if motion.Magnitude>2 then motion=motion.Unit*2 end
+    local best
+    -- Test body center and the near-future torso/head, not merely root yaw.
+    for _,point in ipairs({target+Vector3.new(0,1.25,0),
+        target+Vector3.new(0,2.1,0),
+        target+motion+Vector3.new(0,1.25,0)}) do
+        local delta=point-origin
+        local range=delta.Magnitude
+        if range>=2 and range<=maxRange+.5 then
+            local along=delta:Dot(axis)
+            if along>0 then
+                local lateral=(delta-axis*along).Magnitude
+                local tolerance=math.clamp(1.5+range*.105,2.1,7.25)
+                local alignment=along/range
+                if lateral<=tolerance and alignment>=.87
+                    and (not best or lateral/tolerance<best.Risk) then
+                    best={Distance=range,Lateral=lateral,Alignment=alignment,
+                        Risk=lateral/tolerance,Point=point}
+                end
+            end
+        end
+    end
+    return best
+end
 local installSheriffShotDodge=function(C)
     local State,player,Players=C.State,C.Player,C.Players
     local savedRange=tonumber(State.Config.SheriffDodgeRange)
     if not savedRange or savedRange~=savedRange or math.abs(savedRange)==math.huge then savedRange=100 end
     State.Config.SheriffDodgeRange=math.clamp(savedRange,12,250)
     local dodge={Enabled=State.Config.SheriffShotDodge==true,
-        Status=State.Config.SheriffShotDodge and "Armed: waiting for a Sheriff aiming at you" or "Off",
-        Checks=0,Attempts=0,LastAt=-math.huge,Cooldown=2.2,MaxRange=State.Config.SheriffDodgeRange}
+        Status=State.Config.SheriffShotDodge and "Armed: checking incoming gun lanes" or "Off",
+        Checks=0,Attempts=0,LastAt=-math.huge,Cooldown=1.1,MaxRange=State.Config.SheriffDodgeRange}
     State.SheriffShotDodge=dodge
     local focused=true
     local elapsed=0
@@ -31437,6 +32199,7 @@ local installSheriffShotDodge=function(C)
         return gunEquipped==true and clear==true and distance>=3
             and distance<=dodge.MaxRange and alignment>=0.78
     end
+    dodge.EvaluateLane=evaluateGunDangerLane
     function dodge.SetEnabled(enabled,skipSave)
         if not State.Running then return false,"Hub is unloaded" end
         dodge.Enabled=enabled==true
@@ -31448,7 +32211,7 @@ local installSheriffShotDodge=function(C)
             end
             dodge.Status="Off"
         else
-            dodge.Status="Armed: waiting for a Sheriff aiming at you"
+            dodge.Status="Armed: checking incoming gun lanes"
         end
         if not skipSave and State.SaveSettings then State.SaveSettings() end
         return true
@@ -31473,9 +32236,12 @@ local installSheriffShotDodge=function(C)
         local ownChar=player.Character
         local hum=ownChar and ownChar:FindFirstChildOfClass("Humanoid")
         local ownRoot=ownChar and ownChar:FindFirstChild("HumanoidRootPart")
-        if C.Role(player)~="Murderer" or not State.GameContext.InRound(player)
-            or State.GameContext.Mode()~="Classic" then
-            dodge.Status="Waiting for a Classic Murderer round"
+        local mode=State.GameContext.Mode()
+        local permitted=(mode=="Classic" or mode=="Disguises") and C.Role(player)=="Murderer"
+            or mode=="Duels" and State.GameContext.DuelTeam(player)~=nil
+            or mode=="Assassin" or mode=="VampireHunt"
+        if not permitted or not State.GameContext.InRound(player) then
+            dodge.Status="Waiting for an eligible armed-opponent round"
             return
         end
         if not hum or hum.Health<=0 or hum.Sit or hum.PlatformStand or not ownRoot then
@@ -31495,9 +32261,16 @@ local installSheriffShotDodge=function(C)
             dodge.Status="Dodge cooling down"
             return
         end
-        local bestRoot,bestDist=nil,math.huge
+        if now-(dodge.LastFailedAt or -math.huge)<.35 then return end
+        local bestRoot,bestDist,bestPlayer,bestLane=nil,math.huge,nil,nil
         for _,other in ipairs(Players:GetPlayers()) do
-            if other~=player and (C.Role(other)=="Sheriff" or C.Role(other)=="Hero")
+            local opposing=(mode=="Classic" or mode=="Disguises")
+                and (C.Role(other)=="Sheriff" or C.Role(other)=="Hero")
+                or mode=="Duels" and State.GameContext.DuelTeam(other)~=nil
+                    and State.GameContext.DuelTeam(other)~=State.GameContext.DuelTeam(player)
+                or mode=="Assassin"
+                or mode=="VampireHunt" and State.GameContext.Threat(player,other)
+            if other~=player and opposing
                 and not State.IsPlayerExcluded(other) then
                 local char=other.Character
                 local gun=char and char:FindFirstChild("Gun")
@@ -31505,46 +32278,63 @@ local installSheriffShotDodge=function(C)
                 local root=char and char:FindFirstChild("HumanoidRootPart")
                 if gun and gun:IsA("Tool") and theirHum and theirHum.Health>0 and root then
                     local separation=ownRoot.Position-root.Position
-                    local horizontal=Vector3.new(separation.X,0,separation.Z)
-                    -- The actual gun muzzle can point away from the
-                    -- character's root during first person or shift lock.
-                    local muzzle=root:FindFirstChild("GunRaycastAttachment")
-                    local facing=(muzzle and muzzle:IsA("Attachment")
-                        and muzzle.WorldCFrame.LookVector) or root.CFrame.LookVector
-                    local flatFacing=Vector3.new(facing.X,0,facing.Z)
-                    local distance=horizontal.Magnitude
-                    if distance>=3 and distance<=dodge.MaxRange and flatFacing.Magnitude>0.1 then
-                        local alignment=flatFacing.Unit:Dot(horizontal.Unit)
-                        if alignment>=0.78 and distance<bestDist
-                            and C.ClearShotLine(char,root,ownChar,ownRoot)
-                            and dodge.IsThreat(distance,alignment,true,true) then
-                            bestRoot,bestDist=root,distance
+                    local distance=separation.Magnitude
+                    if distance>=3 and distance<=dodge.MaxRange then
+                        local handle=gun:FindFirstChild("Handle")
+                        local muzzle=gun:FindFirstChild("GunRaycastAttachment",true)
+                            or root:FindFirstChild("GunRaycastAttachment")
+                        local source=muzzle and muzzle:IsA("Attachment")
+                            and muzzle.WorldPosition or handle and handle:IsA("BasePart")
+                                and handle.Position or root.Position+Vector3.new(0,1.25,0)
+                        local rootFacing=root.CFrame.LookVector
+                        local horizontal=Vector3.new(rootFacing.X,0,rootFacing.Z)
+                        local facing=horizontal.Magnitude>.2 and
+                            (horizontal.Unit+Vector3.new(0,
+                                (ownRoot.Position.Y-source.Y)/(distance+.01),0)).Unit
+                            or rootFacing
+                        local lane=dodge.EvaluateLane(source,facing,ownRoot.Position,
+                            ownRoot.AssemblyLinearVelocity,dodge.MaxRange)
+                        if muzzle and muzzle:IsA("Attachment") then
+                            local actual=dodge.EvaluateLane(source,muzzle.WorldCFrame.LookVector,
+                                ownRoot.Position,ownRoot.AssemblyLinearVelocity,dodge.MaxRange)
+                            if actual and (not lane or actual.Risk<lane.Risk) then lane=actual end
+                        end
+                        if lane and distance<bestDist
+                            and C.ClearShotLine(char,root,ownChar,ownRoot,source,lane.Point) then
+                            bestRoot,bestDist,bestPlayer,bestLane=root,distance,other,lane
                         end
                     end
                 end
             end
         end
         if not bestRoot then
-            dodge.Status="No equipped Sheriff gun aimed toward you"
+            dodge.Status="No clear enemy gun lane toward your body"
             return
         end
-        dodge.LastAt=now
-        local accepted,reason=State.StartJuke(true,bestRoot)
+        dodge.LastLane={At=now,Player=bestPlayer and bestPlayer.Name,
+            Distance=bestDist,Lateral=bestLane.Lateral,Alignment=bestLane.Alignment}
+        -- Explicit threat data also permits the same safe juke in Duel and
+        -- Assassin modes, whose classic-only threat scanner returns no rows.
+        local threat={{Root=bestRoot,Player=bestPlayer,Distance=bestDist,
+            Closing=0,Speed=0,Score=1}}
+        local accepted,reason=State.StartJuke(true,bestRoot,threat)
         if accepted then
+            dodge.LastAt=now
             dodge.Attempts+=1
             local style=State.StyleMoves
             if style and style.Active and style.Active.Kind=="Juke" then
                 style.Active.SheriffDodge=true
             end
-            dodge.Status=("Anticipatory juke (%.0f studs from gun)"):format(bestDist)
+            dodge.Status=("Gun-lane juke (%.0f studs; ray gap %.1f)"):format(bestDist,bestLane.Lateral)
         else
+            dodge.LastFailedAt=now
             dodge.Status="Juke unavailable: "..tostring(reason)
         end
     end
     C.Connect(C.Heartbeat,function(dt)
         if not dodge.Enabled then return end
         elapsed+=type(dt)=="number" and dt or 0.2
-        if elapsed<0.15 then return end
+        if elapsed<0.075 then return end
         elapsed=0
         local ok,reason=pcall(dodge.Step)
         if not ok then dodge.SetEnabled(false); dodge.Status="Dodge stopped: "..tostring(reason):sub(1,120) end
@@ -31574,10 +32364,10 @@ installSheriffShotDodge({State=State,Player=player,Players=Players,
             or State.SpotShuttle and State.SpotShuttle.Flight~=nil
             or false
     end,
-    ClearShotLine=function(shooterChar,shooterRoot,ownChar,ownRoot)
+    ClearShotLine=function(shooterChar,shooterRoot,ownChar,ownRoot,source,point)
         params.FilterDescendantsInstances={shooterChar}
-        local origin=shooterRoot.Position+Vector3.new(0,1.25,0)
-        local target=ownRoot.Position+Vector3.new(0,1.25,0)
+        local origin=source or shooterRoot.Position+Vector3.new(0,1.25,0)
+        local target=point or ownRoot.Position+Vector3.new(0,1.25,0)
         local hit=workspace:Raycast(origin,target-origin,params)
         return not hit or hit.Instance:IsDescendantOf(ownChar)
     end})
@@ -32519,6 +33309,7 @@ local createMobileUI = function(C)
         -- Setters that refuse return false and a reason; the toast shows that reason.
         local accepted,reason=true,nil
         if key == "MagicBullet" then accepted,reason=State.SetMagicBullet(enabled)
+        elseif key == "NativeGunIntercept" then accepted,reason=State.SetNativeGunIntercept(enabled)
         elseif key == "WeaponEquipRecovery" then accepted,reason=State.SetWeaponEquipRecovery(enabled)
         elseif key == "MapVoteRepeat" then accepted,reason=State.SetMapVoteRepeat(enabled)
         elseif key == "Triggerbot" then accepted,reason=State.SetTriggerbot(enabled)
@@ -32625,6 +33416,14 @@ local createMobileUI = function(C)
         mobile.SpotShuttleStatus=spots:Paragraph({Title="Status",Desc=State.SpotShuttle.Status})
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
+    option(combat, "Hybrid Magic Bullet raycast", "HybridGunRaycast",
+        "ON by default. Marginal shots search up to 256 samples across torso, head, arms and legs. Real muzzle, one shot, bounded computation, and solid-cover checks remain.")
+    mobile.HybridGunStatus=combat:Paragraph({Title="Hybrid raycast",
+        Desc="Adaptive whole-body sampling. Waiting for a marginal firing path."})
+    option(combat, "Native gun shot interception", "NativeGunIntercept",
+        "Redirect the original GunClient Shoot request without replacing native gun controls. Falls back to the custom controller if the executor cannot install the hook. P-mode keeps its existing controller.")
+    mobile.NativeGunInterceptStatus=combat:Paragraph({Title="Native firing mode",
+        Desc=State.NativeGunInterceptStatus or "Checking executor compatibility"})
     option(combat, "Smart normal Sheriff shots", "SmartNormalShot",
         "ON by default. With P-mode OFF, a manual click fires only if an eligible murderer is visibly exposed and a predicted ray passes the normal gun checks. Uses your actual gun muzzle, never a displaced origin. OFF restores ordinary cursor fallback.")
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
@@ -32716,6 +33515,10 @@ local createMobileUI = function(C)
     option(knife,"Knife triggerbot","KnifeTriggerbot","Fast assisted stabs at clear on-screen opponents within 6.5 studs. Cursor contact is not required.")
     mobile.KnifeTriggerbotStatus=knife:Paragraph({Title="Triggerbot status",Desc="Off"})
     option(knife, "Knife throw prediction", "KnifeAim", "Leads throws to where players will be.")
+    option(knife, "Full-body knife throw raycast", "KnifeFullBodyRaycast",
+        "ON by default. At release, test predicted body points across torso, head, arms and legs when the original throw is blocked or aimed at a smaller body part. Keeps the real handle, one KnifeThrown request and wall-width collision checks.")
+    mobile.KnifeFullBodyStatus=knife:Paragraph({Title="Full-body knife throw",
+        Desc="Ready. Server acceptance and actual hit remain unverified."})
     option(knife, "Knife magic throw (any angle, experimental)", "KnifeTargetSideShot",
         "Separate from Sheriff P-mode. Searches targets regardless of screen angle, but requires a locally clear swept knife path. A blocked throw is cancelled. Server acceptance is unverified.")
     mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
@@ -32884,18 +33687,18 @@ local createMobileUI = function(C)
         end})
     mobile.FakeDeathStatus=dodgeTab:Paragraph({Title="Fake death status",
         Desc="Available with the combined.lua launcher. F3 also toggles the pose."})
-    mobile.SheriffShotDodgeToggle=option(sheriffDefense,"Sheriff shot dodge (F1)","SheriffShotDodge",
-        "Murderer only: anticipates a nearby equipped Sheriff's aimed muzzle and uses the safe juke controller. Automatically saves your choice.")
+    mobile.SheriffShotDodgeToggle=option(sheriffDefense,"Enemy gun-lane dodge (F1)","SheriffShotDodge",
+        "Predicts gun firing lanes toward your body and moves using the wall-checked juke controller. Classic Murderer, Duel and Assassin support. Does not cancel server-registered bullets.")
     mobile.Sliders.SheriffDodgeRange=sheriffDefense:Slider({
-        Title="Sheriff dodge reaction range",
-        Desc="12-250 studs. A larger radius checks distant Sheriff/Hero muzzle aim; juke requires clear sight and a movable character.",
+        Title="Gun-lane reaction range",
+        Desc="12-250 studs. Looks for a clear enemy gun lane; dodges only if movement, floor and cover checks allow it.",
         Step=1,Value={Min=12,Max=250,Default=State.Config.SheriffDodgeRange},
         Callback=function(value)
             if syncing or not State.Running then return end
             local ok,message=State.SheriffShotDodge.SetRange(value)
             if not ok and mobile.Toast then mobile.Toast(message,"warn") end
         end})
-    mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Sheriff dodge status",
+    mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Enemy gun-lane dodge",
         Desc=State.SheriffShotDodge.Status})
     option(dodgeTab,"Auto juke","AutoJuke",
         "Checks walls, corridors, floor edges, nearby players and five escape routes before moving. Does not boost walk speed.")
@@ -34244,6 +35047,31 @@ local createMobileUI = function(C)
                 or "ON. Manual gun clicks require a visible, eligible target with a clear predicted body ray."
             updateDescription(mobile.SmartNormalShotStatus,"SmartNormalShot",summary)
         end
+        if mobile.NativeGunInterceptStatus then
+            updateDescription(mobile.NativeGunInterceptStatus,"NativeGunIntercept",
+                (State.NativeGunInterceptStatus or "Native interception unavailable")
+                ..(" | Active: %s | Redirected: %d | Held: %d")
+                    :format(State.GunInterceptHookInstalled and not State.Config.TargetSideShot and "YES" or "NO",
+                        State.Stats.NativeGunIntercepts or 0,
+                        State.NativeGunHook and State.NativeGunHook.Held or 0))
+        end
+        if mobile.HybridGunStatus then
+            local hybrid=State.GetHybridGunSnapshot()
+            local feedback=State.GetGunMissDiagnostics()
+            local summary=hybrid.Enabled
+                and ("ON | Scans: %d | Rays sampled: %d | Part switches: %d | Adjusted: %d")
+                    :format(hybrid.Scans,hybrid.Candidates,hybrid.PartSwitches,hybrid.Corrections)
+                or "OFF | Existing normal gun aiming only"
+            if hybrid.Enabled then
+                summary..=("\nServer-reported rays: %d hit, %d missed, %d unknown")
+                    :format(feedback.HybridHits,feedback.HybridMisses,feedback.HybridUnknown)
+                if hybrid.Last and type(hybrid.Last.Offset)=="number" then
+                    summary..=("\nLast body correction: %.2f studs; real muzzle preserved")
+                        :format(hybrid.Last.Offset)
+                end
+            end
+            updateDescription(mobile.HybridGunStatus,"HybridGunRaycast",summary)
+        end
         if mobile.KnifeTargetSideStatus then
             local scan=State.LastKnifeTargetSideScan
             local feedback=State.KnifeFeedback
@@ -34255,6 +35083,18 @@ local createMobileUI = function(C)
                 or feedback and os.clock()<(feedback.Until or 0) and feedback.Message
                 or "ON. Aimed knife throws check wall geometry; server hits remain unverified."
             updateDescription(mobile.KnifeTargetSideStatus,"KnifeTargetSide",summary)
+        end
+        if mobile.KnifeFullBodyStatus then
+            local scan=State.GetKnifeFullBodySnapshot()
+            local summary=scan.Enabled
+                and ("ON | Scans: %d | Body samples: %d | Corrected: %d | Part switches: %d")
+                    :format(scan.Scans,scan.Candidates,scan.Corrections,scan.PartSwitches)
+                or "OFF | Original knife throw prediction only"
+            if scan.Last then
+                summary..=("\nLast: %s (%.2f studs), server hit unverified")
+                    :format(scan.Last.AimPart or "Unknown",scan.Last.Offset or 0)
+            end
+            updateDescription(mobile.KnifeFullBodyStatus,"KnifeFullBodyRaycast",summary)
         end
         if mobile.MapVoteStatus then
             local r=State.MapVote
