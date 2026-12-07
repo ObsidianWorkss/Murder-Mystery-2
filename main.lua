@@ -17783,6 +17783,7 @@ local State = {
         StabRequests = 0, StabContactReports = 0, StabSweepErrors = 0,
         PickupAttempts = 0, RepairRequests = 0, GhostRequests = 0, ServerCoinEvents = 0,
         GunReplies = 0, GunTargetHits = 0, GunMisses = 0, GunUnconfirmed = 0,
+        GunOtherAvatarContacts = 0,
         SkippedGunShots = 0, SkippedKnifeThrows = 0},
     PendingGun = {}, Motion = {}, ServerBlockers = previousBlockers or setmetatable({}, {__mode = "k"}),
     TargetReceiveStats = setmetatable({}, {__mode = "k"}),
@@ -23338,6 +23339,22 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         local hitPath = typeof(hitPart) == "Instance" and hitPart:GetFullName() or nil
         local outcome=State.ClassifyGunServerHit(hitPart,targetChar)
         local hitTarget=outcome=="TargetHit"
+        local otherHitPlayer
+        if outcome=="OtherAvatar" and typeof(hitPart)=="Instance" then
+            local node=hitPart.Parent
+            while node and node~=workspace do
+                if node:IsA("Model") then
+                    otherHitPlayer=Players:GetPlayerFromCharacter(node)
+                    if otherHitPlayer then break end
+                end
+                node=node.Parent
+            end
+            State.LastWrongPlayerGunRay={Intended=pending.Target and pending.Target.Name,
+                Actual=otherHitPlayer and otherHitPlayer.Name or "Unidentified avatar",
+                Part=hitPart.Name,At=now,ShotId=pending.ShotId,
+                Status="Server ray contact, not a confirmed kill"}
+            State.Stats.GunOtherAvatarContacts=(State.Stats.GunOtherAvatarContacts or 0)+1
+        end
         -- A reported contact with another avatar is not a lead-prediction miss.
         -- Keep the server-reported contact type separate from our guess at why.
         if pending.Target and targetChar and pending.Target.Character==targetChar then
@@ -23354,8 +23371,11 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         State.LastGunFeedback = {Target = pending.Target and pending.Target.Name,
             TargetHit = hitTarget, Correlation = correlation, ShotId = pending.ShotId, Endpoint = endpoint, HitPart = typeof(hitPart) == "Instance" and hitPart.Name or nil,
             SentAt = pending.SentAt,UpdatedAt=now,
+            ActualHitPlayer=otherHitPlayer and otherHitPlayer.Name,
             Message = hitTarget and "Reported ray hit target (heuristic match)"
-                or pending.Target and (hitPath and ("Reported ray hit " .. hitPart.Name .. " instead of target (heuristic match)")
+                or pending.Target and (otherHitPlayer and ("Reported ray struck "..otherHitPlayer.Name..
+                    " instead of "..pending.Target.Name.." (heuristic match)")
+                or hitPath and ("Reported ray hit " .. hitPart.Name .. " instead of target (heuristic match)")
                 or "Reported ray missed target (heuristic match)") or "Server shot received"}
         end
         local angle
@@ -23367,7 +23387,8 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         end
         table.insert(State.ShotLog, {Target = pending.Target and pending.Target.Name, TargetHit = hitTarget, Confirmed = false, Correlation = correlation, ShotId = pending.ShotId,
             RequestedPoint = pending.AimPoint, BodyPoint = pending.BodyPoint, Endpoint = endpoint,
-            Outcome=outcome,OriginMode=pending.OriginMode,ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
+            Outcome=outcome,ActualHitPlayer=otherHitPlayer and otherHitPlayer.Name,
+            OriginMode=pending.OriginMode,ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
             HybridRaycast=pending.HybridRaycast,HybridOffsetStuds=pending.HybridOffsetStuds,
             HybridAlternatePart=pending.HybridAlternatePart,
             TargetSpeedAtFire=pending.TargetSpeedAtFire,SelectionMs=pending.SelectionMs,
@@ -23678,7 +23699,12 @@ local installGunPathGuard=function(C)
         local delay=State.AimNetworkDelay()
         local margin=math.clamp(delay*.25,.012,.035)
         local times={0,math.max(0,delay-margin),delay,math.min(.185,delay+margin)}
-        local snapshot={Time=clock(),Groups={},Times=times,Horizon=times[4],Parts=0}
+        -- Reported off-target gun rays have hit nearby moving avatars even
+        -- after a short nominal travel window. Guard through a slightly
+        -- longer receive/replication interval without changing aim lead.
+        local crossfireHorizon=math.clamp(delay+.09,.20,.27)
+        local snapshot={Time=clock(),Groups={},Times=times,
+            Horizon=math.max(times[4],crossfireHorizon),Parts=0}
         local ignored={}
         for _,o in ipairs(C.GetPassthrough()) do ignored[o]=true end
         local function passthrough(part)
@@ -23696,7 +23722,12 @@ local installGunPathGuard=function(C)
                 local group={Character=char,Name=p.Name,Centre=root.Position,Radius=0,MaxSpeed=0,Parts={}}
                 for _,part in ipairs(char:GetDescendants()) do
                     if part:IsA("BasePart") and (part.CanQuery or part.CanCollide or State.ServerBlockers[part])
-                        and (part.Transparency<1 or State.ServerBlockers[part]) and not passthrough(part)
+                        -- Transparent HRPs are not eligible aim points, but
+                        -- server gun feedback has reported contacts with
+                        -- another player's HRP. Guard it as possible cover.
+                        and (part.Transparency<1 or State.ServerBlockers[part]
+                            or part.Parent==char and part.Name=="HumanoidRootPart")
+                        and not passthrough(part)
                         and finite(part.Position) and finite(part.Size) then
                         if snapshot.Parts>=512 then snapshot.Truncated=true; break end
                         local ok,velocity=pcall(function() return root:GetVelocityAtPosition(part.Position) end)
@@ -23894,8 +23925,11 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     if not char then return false end
     local originalPart=char:FindFirstChild(solution.AimPart or "")
     local original=solution.Position
-    -- Keep already-safe body rays unchanged; correction only rescues marginal shots.
-    if clearPath(origin,original,char) and gunCoverCorridorClear(origin,original,char) then return false end
+    -- A clear map ray can still collide with another avatar. Search another
+    -- point on the SAME intended body if the crossfire snapshot rejects it.
+    if clearPath(origin,original,char) and gunCoverCorridorClear(origin,original,char)
+        and (not State.GunPathClear or State.GunPathClear(snapshot,origin,original,char))
+        and not State.ExcludedPlayerInShotPath(origin,original) then return false end
     State.Stats.HybridGunScans=(State.Stats.HybridGunScans or 0)+1
     local shift=original-solution.BodyPoint
     local params=RaycastParams.new()
@@ -24331,6 +24365,12 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not finite(origin) or (targetFrame.Position-origin).Magnitude<.001 then
         return skip("Shot skipped: invalid shot geometry")
     end
+    -- Resample current player geometry just before firing. The initial
+    -- snapshot was taken before target selection and may already be stale
+    -- when two players cross the same lane during a long candidate scan.
+    if not manual and State.CreateGunPathSnapshot then
+        snapshot=State.CreateGunPathSnapshot()
+    end
     if not manual and not alternateFrame and solution and State.Config.HybridGunRaycast then
         if tryHybridGunRaycast(origin,solution,snapshot,onScreenOnly or smartNormal) then
             targetFrame=CFrame.new(solution.Position)
@@ -24360,6 +24400,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         or not State.IsAimPointOnScreen(solution.BodyPoint,cameraLosCharacter)
         or not State.IsAimPointOnScreen(targetFrame.Position,cameraLosCharacter)) then
         return skip("Shot skipped: assisted target left the screen")
+    end
+    if not manual and (not targetPlayer or targetPlayer.Character~=targetCharacter
+        or not alive(targetPlayer) or State.IsPlayerExcluded(targetPlayer)
+        or not State.IsCombatTarget("Gun",targetPlayer)) then
+        return skip("Shot cancelled: target identity or role changed before firing")
     end
     local previousLastGun,previousSentAt=record.LastGun,State.LastGunSentAt
     local now=os.clock()
@@ -24565,6 +24610,7 @@ local function resolveNativeGunShot(remote,originFrame)
         or not State.IsCombatTarget("Gun",target) or target.Character~=solution.Character then
         return noRedirect("Native shot held: no eligible predicted target")
     end
+    if State.CreateGunPathSnapshot then snapshot=State.CreateGunPathSnapshot() end
     local point=solution.Position
     if State.Config.HybridGunRaycast then
         tryHybridGunRaycast(originFrame.Position,solution,snapshot,State.Config.SmartNormalShot)
