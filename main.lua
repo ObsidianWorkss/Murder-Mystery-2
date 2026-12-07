@@ -20980,10 +20980,28 @@ end
 local function isCharacterEquipmentPart(part)
     local ancestor = part and part.Parent
     while ancestor and ancestor ~= workspace do
-        if ancestor:IsA("Model") and ancestor:FindFirstChildOfClass("Humanoid") then return true end
+        -- Character models can temporarily lose their Humanoid while the
+        -- player's Character still points at them during respawn/streaming.
+        if ancestor:IsA("Model") and (ancestor:FindFirstChildOfClass("Humanoid")
+            or Players:GetPlayerFromCharacter(ancestor)) then return true end
         ancestor = ancestor.Parent
     end
     return false
+end
+local function isTransparentGunMapHitbox(part)
+    if not part or not part:IsA("BasePart") or part.Transparency<1
+        or isCharacterEquipmentPart(part) then return false end
+    if not part.CanCollide then return true end
+    -- Only large collision shells get the new solid-transparent exemption.
+    -- Small collidable dropped tools and pickups keep their old obstruction
+    -- behavior, and their tool/accessory ancestry is never treated as map.
+    local ancestor=part.Parent
+    while ancestor and ancestor~=workspace do
+        if ancestor:IsA("Tool") or ancestor:IsA("Accessory") then return false end
+        ancestor=ancestor.Parent
+    end
+    local size=part.Size
+    return size and math.max(size.X,size.Y,size.Z)>=6 or false
 end
 function State.ClassifyGunServerHit(hitPart,targetChar)
     if isDirectBodyHit(hitPart,targetChar) then return "TargetHit" end
@@ -21044,10 +21062,9 @@ clearPath = function(origin, position, char, ignoreTarget, gunInvisibleHitboxes)
             if result.Instance.Transparency < 1 then return true end
             table.insert(ignored,result.Instance)
         elseif result.Instance:IsA("BasePart") and result.Instance.Transparency >= 1
-            and (gunInvisibleHitboxes or not result.Instance.CanCollide)
             and not State.ServerBlockers[result.Instance]
-            and (not gunInvisibleHitboxes
-                or not isCharacterEquipmentPart(result.Instance)) then
+            and (gunInvisibleHitboxes and isTransparentGunMapHitbox(result.Instance)
+                or not gunInvisibleHitboxes and not result.Instance.CanCollide) then
             table.insert(ignored, result.Instance)
         else
             return false
@@ -31581,7 +31598,7 @@ local selectCrosshairGunTarget=function(C)
                 or (equipment and not part.CanCollide) then
                 table.insert(crosshairIgnored,part)
             else return nil end
-        elseif not owner and part.Transparency>=1
+        elseif not owner and isTransparentGunMapHitbox(part)
             and not C.State.ServerBlockers[part] then
                 table.insert(crosshairIgnored,part)
         else
