@@ -18469,6 +18469,11 @@ local createGameContext=function(C)
         local row=all[p.Name] or all[tostring(p.UserId)] or all[p.UserId]
         return type(row)=="table" and row or nil
     end
+    function context.Perk(p)
+        local row=context.Data(p)
+        local perk=row and row.Perk
+        return type(perk)=="string" and #perk<=32 and perk or nil
+    end
     local function finite(v)
         return v and v.X==v.X and v.Y==v.Y and v.Z==v.Z
             and math.abs(v.X)<1e7 and math.abs(v.Y)<1e7 and math.abs(v.Z)<1e7
@@ -18594,10 +18599,21 @@ local createGameContext=function(C)
         elseif mode=="FreezeTag" then
             if role=="Freezer" or role=="Runner" then return role end
         elseif mode=="Classic" then
-            if role=="Murderer" then return role end
+            -- Fake Gun and replicated Tool names are not role authority.
+            -- The current round's explicit role wins over weapon appearance;
+            -- only use actual equipped tools while role data is missing.
+            if role=="Innocent" then
+                -- A genuine dropped Sheriff's gun turns an Innocent into a
+                -- playable Hero. Unlike a Fake Gun prop, it has the real
+                -- Shoot RemoteEvent; preserve Hero gun assistance.
+                local gun=C.ToolFor(p,"Gun")
+                local shoot=gun and gun:FindFirstChild("Shoot")
+                if shoot and shoot:IsA("RemoteEvent") then return "Hero" end
+            end
+            if role=="Murderer" or role=="Innocent" or role=="Sheriff"
+                or role=="Hero" then return role end
             if C.ToolFor(p,"Knife") then return "Murderer" end
             if C.ToolFor(p,"Gun") then return "Sheriff" end
-            if role=="Innocent" or role=="Sheriff" or role=="Hero" then return role end
         elseif mode=="Disguises" or mode=="ScaryMode" then
             if role=="Murderer" or role=="Sheriff" or role=="Hero" or role=="Innocent" then return role end
             if C.ToolFor(p,"Knife") then return "Murderer" end
@@ -18761,6 +18777,21 @@ function State.IsCombatTarget(kind,p) return State.GameContext.Target(player,p,k
 function State.CanUseCombatWeapon(kind) return State.GameContext.CanUse(player,kind) end
 function State.CanThrowKnife() return State.GameContext.CanThrow(player) end
 function State.GetGameModeSnapshot() return State.GameContext.Snapshot() end
+function State.GetOpponentAbilitySnapshot()
+    local opponents={}
+    for _,other in ipairs(Players:GetPlayers()) do
+        local row=other~=player and dataFor(other)
+        if row and row.Role=="Murderer" and alive(other) then
+            local root=other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+            local velocity=root and root.AssemblyLinearVelocity
+            table.insert(opponents,{Name=other.Name,Role=row.Role,
+                Perk=State.GameContext.Perk(other),
+                ObservedSpeed=velocity and velocity.Magnitude or nil,
+                GhostActive=State.IsGhostMurderer and State.IsGhostMurderer(other.Character) or false})
+        end
+    end
+    return {Mode=State.GameContext.Mode(),Opponents=opponents}
+end
 local function styleOpponentRole(ownRole,otherRole)
     if ownRole=="Murderer" then return otherRole=="Sheriff" or otherRole=="Hero" end
     return (ownRole=="Sheriff" or ownRole=="Hero" or ownRole=="Innocent") and otherRole=="Murderer"
@@ -24758,13 +24789,26 @@ end
 local nativeGunHook = env.MM2NativeGunHook
 local function ensureNativeGunHook()
     if nativeGunHook and nativeGunHook.ProbePassed and nativeGunHook.Original and nativeGunHook.Remotes then
-        State.NativeGunHook = nativeGunHook
-        return true
+        if nativeGunHook.SafeOwnerPolicy==true then
+            -- This wrapper survives script reloads. Read the CURRENT run's
+            -- settings/diagnostics, not a stale State captured by the closure.
+            nativeGunHook.OwnerState=State
+            State.NativeGunHook = nativeGunHook
+            return true
+        end
+        -- Old installed wrappers do not hold resolver failures safely and
+        -- cannot be patched in place. Disarm them before installing a
+        -- compatible wrapper; any leftover __namecall layer is inert.
+        nativeGunHook.Enabled=false
+        nativeGunHook.Resolve=nil
+        table.clear(nativeGunHook.Remotes)
+        if env.MM2NativeGunHook==nativeGunHook then env.MM2NativeGunHook=nil end
+        nativeGunHook=nil
     end
     if type(getnamecallmethod) ~= "function" or type(checkcaller) ~= "function" then
         return false, "Executor cannot identify native remote calls"
     end
-    local hook = {Remotes=setmetatable({}, {__mode="k"}), Enabled=false}
+    local hook = {Remotes=setmetatable({}, {__mode="k"}), Enabled=false,OwnerState=State}
     local originalNamecall
     local function intercepted(remote,...)
         if hook.Probing then hook.ProbeHits=(hook.ProbeHits or 0)+1 end
@@ -24780,7 +24824,19 @@ local function ensureNativeGunHook()
                     hook.Held=(hook.Held or 0)+1
                     return nil
                 end
-                if not ok then hook.Errors=(hook.Errors or 0)+1 end
+                if not ok then
+                    hook.Errors=(hook.Errors or 0)+1
+                    -- A failed SmartNormal resolver must not silently send
+                    -- the original unvalidated shot at an innocent/decoy.
+                    -- When SmartNormal is disabled, keep native manual fire.
+                    local active=hook.OwnerState or State
+                    if active.Config and active.Config.SmartNormalShot then
+                        hook.Held=(hook.Held or 0)+1
+                        active.NativeGunInterceptStatus="Assisted shot held: resolver error"
+                        active.LastGunSkip={Message=active.NativeGunInterceptStatus,At=os.clock()}
+                        return nil
+                    end
+                end
             end
         end
         return originalNamecall(remote,...)
@@ -24830,6 +24886,7 @@ local function ensureNativeGunHook()
     hook.Original=originalNamecall
     hook.Wrapper=closure
     hook.ProbePassed=true
+    hook.SafeOwnerPolicy=true
     nativeGunHook=hook
     env.MM2NativeGunHook=hook
     State.NativeGunHook=hook
@@ -26644,6 +26701,12 @@ local function updateESP()
                 .. (distance and ("  ·  " .. math.floor(distance + 0.5) .. " studs") or "")
             local labelSize = UDim2.fromOffset(280,44)
             if State.Config.CleanVisuals then labelText, labelSize = "@"..p.Name, UDim2.fromOffset(190,24) end
+            local roleRow=role=="Murderer" and State.GameContext.Data(p)
+            local perk=roleRow and roleRow.Role=="Murderer" and State.GameContext.Perk(p)
+            if perk and perk:match("^[%a%s]+$") then
+                labelText="@"..p.Name.." · "..perk:upper()
+                labelSize=UDim2.fromOffset(280,28)
+            end
             if visual.GhostMurderer then
                 -- Keep the Ghost warning visible even when Clean Visuals
                 -- suppresses other labels. This uses verified round role;
