@@ -22217,6 +22217,37 @@ local function reliableGunPart(name)
     return name=="UpperTorso" or name=="Torso" or name=="LowerTorso"
         or name=="Head" or name=="HumanoidRootPart"
 end
+-- Ghost/Invisibility can set the Murderer's entire visible rig to Transparency
+-- 1 without removing its real, queryable body. The normal invisible HRP alone
+-- is never evidence of Ghost. Verify the *round role* before using hidden
+-- torso/head geometry, so an invisible innocent cannot become a gun target.
+function State.IsGhostMurderer(char)
+    if not char then return false end
+    local owner=Players:GetPlayerFromCharacter(char)
+    if not owner or owner==player or State.IsPlayerExcluded(owner)
+        or not alive(owner) or roleFor(owner)~="Murderer" then return false end
+    -- A hidden Knife alone is not authoritative: it can be stale or belong
+    -- to a locally spoofed character. Require this round's explicit role
+    -- record before identifying an otherwise unseen player as Murderer.
+    local row=State.GameContext.Data(owner)
+    if not row or row.Role~="Murderer" then return false end
+    local mode=State.GameContext.Mode()
+    if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode" then return false end
+    local hidden,visible=0,0
+    for _,name in ipairs({"UpperTorso","Torso","LowerTorso","Head"}) do
+        local part=char:FindFirstChild(name)
+        if part and part:IsA("BasePart") and part.Parent==char and part.CanQuery then
+            if part.Transparency>=1 then hidden+=1 else visible+=1 end
+        end
+    end
+    return hidden>=2 and visible==0
+end
+function State.GunTargetBodyEligible(char,part,ghost)
+    return part~=nil and part:IsA("BasePart") and part.Parent==char
+        and part.CanQuery and reliableGunPart(part.Name)
+        and (part.Transparency<1
+            or ghost==true and part.Name~="HumanoidRootPart")
+end
 local function hiddenBodyPart(part)
     return part.Transparency >= 0.95 or part.LocalTransparencyModifier >= 0.95
 end
@@ -22386,6 +22417,8 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
         focusX,focusY,focusRadius=State.TriggerbotScreenPolicy(camera)
     end
     local names = hitPartNames[kind]
+    local ghost=kind=="Gun" and State.IsGhostMurderer(char)
+    if kind=="Gun" then body._GhostMurderer=ghost end
     if kind == "Gun" then
         local root = char:FindFirstChild("HumanoidRootPart")
         local ownRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -22398,7 +22431,7 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
         -- Native WeaponService's WeaponRaycast ignores Transparency == 1.
         -- An invisible, queryable HRP must not be accepted by our hit tests.
         if part and part:IsA("BasePart") and (kind~="Gun"
-            or (reliableGunPart(name) and part.Transparency<1 and part.CanQuery)) then
+            or State.GunTargetBodyEligible(char,part,ghost)) then
             local frame, size = part.CFrame, part.Size
             local offsets = hitOffsets
             if kind == "Gun" and body._GunProfile and body._GunProfile.Stationary and not clearPath(origin, frame.Position, char, true, true) then
@@ -22677,6 +22710,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                             TimingCoverage = kind == "Gun" and timingCoverage or nil,
                                             TimingPassed = kind == "Gun" and timingPassed or nil,
                                             TimingShifts = kind == "Gun" and timingShifts or nil,
+                                            GhostMurderer = kind=="Gun" and bodySamples._GhostMurderer or nil,
                                             -- Keep the short-lived motion model for
                                             -- re-solving a *different* knife body
                                             -- point at release. Never send these
@@ -24144,6 +24178,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
         or typeof(solution.BodyPoint)~="Vector3" then return false end
     local char=solution.Character
     if not char then return false end
+    local ghost=State.IsGhostMurderer(char)
     local originalPart=char:FindFirstChild(solution.AimPart or "")
     local original=solution.Position
     -- A clear map ray can still collide with another avatar. Search another
@@ -24164,7 +24199,9 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     local function eligible(part)
         return part and part:IsA("BasePart") and part.Parent==char
             and (reliableGunPart(part.Name) or bodyPartSet[part.Name])
-            and part.Transparency<1 and part.CanQuery
+            and part.CanQuery
+            and (part.Transparency<1 or ghost and reliableGunPart(part.Name)
+                and part.Name~="HumanoidRootPart")
     end
     local function scanPart(part,isOriginal,deep)
         if not eligible(part) then return end
@@ -24710,6 +24747,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         Offscreen=solution and solution.Offscreen,Mode=smartNormal and "SmartNormalShot"
             or manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
         ManualFallback=manual,AimPart=solution and solution.AimPart,
+        GhostMurderer=solution and solution.GhostMurderer==true,
         HybridRaycast=solution and solution.HybridRaycast,
         TargetMode=solution and solution.TargetMode}
     return true
@@ -26462,7 +26500,7 @@ local function removeVisual(p)
 end
 -- Only replicated invisible geometry needs a native adornment fallback.
 -- Uses existing body geometry; does not resize, move or change character parts.
-local function updateHiddenBoxes(visual, char, color)
+local function updateHiddenBoxes(visual, char, color,confirmedGhost)
     local hidden,total=0,0
     for part,box in pairs(visual.HiddenBoxes) do
         if not box.Parent or part.Parent~=char then
@@ -26501,7 +26539,8 @@ local function updateHiddenBoxes(visual, char, color)
         end
     end
     local root=char:FindFirstChild("HumanoidRootPart")
-    local invisible=bodyCount>0 and bodyHidden>=math.max(1,math.ceil(bodyCount*.75))
+    local invisible=confirmedGhost==true or bodyCount>0
+        and bodyHidden>=math.max(1,math.ceil(bodyCount*.75))
         or bodyCount==0 and root~=nil
     visual.Hidden=invisible
     if invisible and root then
@@ -26596,7 +26635,8 @@ local function updateESP()
             if not highlight.Enabled then highlight.Enabled = true end
             local anchor = char:FindFirstChild("Head") or char:FindFirstChild("HumanoidRootPart")
             if visual.Label.Adornee ~= anchor then visual.Label.Adornee = anchor end
-            updateHiddenBoxes(visual, char, colors[role])
+            visual.GhostMurderer=State.IsGhostMurderer(char)
+            updateHiddenBoxes(visual, char, colors[role],visual.GhostMurderer)
             local targetRoot = char:FindFirstChild("HumanoidRootPart")
             local distance = ownRoot and targetRoot and (targetRoot.Position - ownRoot.Position).Magnitude
             local labelText = "@" .. p.Name
@@ -26604,6 +26644,13 @@ local function updateESP()
                 .. (distance and ("  ·  " .. math.floor(distance + 0.5) .. " studs") or "")
             local labelSize = UDim2.fromOffset(280,44)
             if State.Config.CleanVisuals then labelText, labelSize = "@"..p.Name, UDim2.fromOffset(190,24) end
+            if visual.GhostMurderer then
+                -- Keep the Ghost warning visible even when Clean Visuals
+                -- suppresses other labels. This uses verified round role;
+                -- invisible innocent players retain their normal identity.
+                labelText="@"..p.Name.." · GHOST MURDERER"
+                labelSize=UDim2.fromOffset(280,28)
+            end
             if State.GameContext.Mode()~="Classic" then
                 labelText=labelText.." · "..role..(State.GameContext.Frozen(p) and " (frozen)" or "")
             end
@@ -26616,13 +26663,16 @@ local function updateESP()
 end
 connect(Players.PlayerRemoving, removeVisual)
 function State.GetESPSnapshot()
-    local eligible,drawn=0,0
+    local eligible,drawn,ghostMurderers=0,0,0
     for _,p in ipairs(Players:GetPlayers()) do if p~=player and visualCharacterReady(p) then eligible+=1 end end
     for _,visual in pairs(State.Visuals) do
         if visual.Highlight.Parent==visualFolder and visual.Highlight.Enabled and visual.Label.Enabled then drawn+=1 end
     end
+    for p,visual in pairs(State.Visuals) do
+        if visual.GhostMurderer then ghostMurderers+=1 end
+    end
     return {Enabled=State.Config.ESP==true,Streamer=State.StreamerActive==true,ViewerInMap=espViewerAtRound()==true,
-        Maps=#State.GameContext.Maps(),Eligible=eligible,Drawn=drawn}
+        Maps=#State.GameContext.Maps(),Eligible=eligible,Drawn=drawn,GhostMurderers=ghostMurderers}
 end
 
 local threatDirections = {"AHEAD", "FRONT-RIGHT", "RIGHT", "BACK-RIGHT", "BEHIND", "BACK-LEFT", "LEFT", "FRONT-LEFT"}
@@ -31478,13 +31528,18 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance,lockedTar
             and C.IsTarget("Gun",other) then
             local char=other.Character
             if char then
+                local ghost=C.State.IsGhostMurderer and C.State.IsGhostMurderer(char)
                 for _,name in ipairs(virtualHitboxParts) do
                     local part=char:FindFirstChild(name)
                     -- LocalTransparencyModifier changes only this client's
                     -- rendering. A hidden *locally* torso may still be a real
                     -- opaque server hitbox, unlike Transparency == 1.
-                    if part and part.Parent==char and part:IsA("BasePart")
-                        and part.Transparency<1 and part.CanQuery then
+                    local eligiblePart=C.State.GunTargetBodyEligible
+                        and C.State.GunTargetBodyEligible(char,part,ghost)
+                        or not C.State.GunTargetBodyEligible and part
+                            and part.Parent==char and part:IsA("BasePart")
+                            and part.Transparency<1 and part.CanQuery
+                    if eligiblePart then
                         local size=part.Size
                         if size and size.X>0 and size.Y>0 and size.Z>0
                             and size.X<=6 and size.Y<=6 and size.Z<=6 then
@@ -31578,8 +31633,12 @@ local selectCrosshairGunTarget=function(C)
                 or not C.IsTarget("Gun",owner)
                 or (firstAvatar and firstAvatar~=owner) then return nil end
             firstAvatar=owner
-            if part.Parent==owner.Character and reliableGunPart(part.Name)
-                and part.Transparency<1 and part.CanQuery then
+            local ghost=C.State.IsGhostMurderer and C.State.IsGhostMurderer(owner.Character)
+            local accepted=C.State.GunTargetBodyEligible
+                and C.State.GunTargetBodyEligible(owner.Character,part,ghost)
+                or not C.State.GunTargetBodyEligible and part.Parent==owner.Character
+                    and reliableGunPart(part.Name) and part.Transparency<1 and part.CanQuery
+            if accepted then
                 if C.ClearPath and not C.ClearPath(ray.Origin,
                     result.Position or (ray.Origin+ray.Direction*(result.Distance or range)),
                     owner.Character,true,true) then return nil end
@@ -32418,15 +32477,19 @@ local installGunCameraLock=function(C)
         if not C.HasGun() then return false,"Equip a gun usable by your role / team" end
         return true
     end
-    local function targetPoint(char,cameraOrigin,requireScreen)
+    local function targetPoint(char,cameraOrigin,requireScreen,camera,radius)
         if not char then return nil,"Missing" end
         local hasPart=false
+        local ghost=C.IsGhostMurderer and C.IsGhostMurderer(char)
         -- The first torso may be invisible, streamed out or hidden by cover.
         -- Try actual opaque body geometry before deciding the target is lost.
         for _,name in ipairs(aimParts) do
             local part=char:FindFirstChild(name)
-            if part and part.Parent==char and part:IsA("BasePart")
-                and part.Transparency<1 and part.CanQuery then
+            local allowed=C.GunBodyEligible
+                and C.GunBodyEligible(char,part,ghost)
+                or not C.GunBodyEligible and part and part.Parent==char
+                    and part:IsA("BasePart") and part.Transparency<1 and part.CanQuery
+            if allowed then
                 local point=part.Position
                 if point and point.X==point.X and point.Y==point.Y and point.Z==point.Z
                     and math.abs(point.X)<1e7 and math.abs(point.Y)<1e7 and math.abs(point.Z)<1e7 then
@@ -32434,7 +32497,17 @@ local installGunCameraLock=function(C)
                     -- Camera acquisition requires visible map geometry, not
                     -- an already-clear gun muzzle. The gun controller checks
                     -- its own shot path independently at fire time.
-                    if (not requireScreen or C.CanSee(point,char))
+                    local insideFOV=true
+                    if camera and radius and radius>0 then
+                        local screen,onscreen=camera:WorldToViewportPoint(point)
+                        local view=camera.ViewportSize
+                        if not onscreen or screen.Z<=0 then insideFOV=false
+                        else
+                            local dx,dy=screen.X-view.X*.5,screen.Y-view.Y*.5
+                            insideFOV=dx*dx+dy*dy<=radius*radius
+                        end
+                    end
+                    if insideFOV and (not requireScreen or C.CanSee(point,char))
                         and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true,true)) then
                         return point,nil
                     end
@@ -32456,7 +32529,7 @@ local installGunCameraLock=function(C)
         for _,candidate in ipairs(C.Players:GetPlayers()) do
             local char=candidate.Character
             if validTarget(candidate,char) then
-                local point=targetPoint(char,cameraOrigin,true)
+                local point=targetPoint(char,cameraOrigin,true,camera,radius)
                 if point then
                     local screen,visible=camera:WorldToViewportPoint(point)
                     if visible and screen.Z>0 and screen.X>=0 and screen.Y>=0
@@ -32597,6 +32670,7 @@ installGunCameraLock({State=State,Player=player,Players=Players,
         return kind=="Gun" and shotOrigin("Gun",item) or nil
     end,
     Alive=alive,IsTarget=State.IsCombatTarget,
+    IsGhostMurderer=State.IsGhostMurderer,GunBodyEligible=State.GunTargetBodyEligible,
     -- Pixel visibility and actual camera cover are tested separately. A
     -- target's own knife/accessory must not hide their visible torso.
     CanSee=function(point,char) return State.IsAimPointOnScreen(point) end,
