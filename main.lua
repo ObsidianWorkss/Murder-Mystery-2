@@ -21011,13 +21011,13 @@ params.IgnoreWater = true
 -- RaycastParams copies its filter on assignment. This non-yielding helper can
 -- reuse the scratch array without sharing filters between separate queries.
 local ignored = {}
-clearPath = function(origin, position, char, ignoreTarget)
+clearPath = function(origin, position, char, ignoreTarget, gunInvisibleHitboxes)
     for blocker in pairs(State.ServerBlockers) do
         if not blocker:IsDescendantOf(workspace) then
             State.ServerBlockers[blocker] = nil
         elseif not blocker:IsDescendantOf(char)
             and not (player.Character and blocker:IsDescendantOf(player.Character))
-            and (blocker.Transparency >= 1 or not blocker.CanQuery)
+            and (gunInvisibleHitboxes or blocker.Transparency >= 1 or not blocker.CanQuery)
             and segmentHitsBox(origin, position, blocker.CFrame, blocker.Size) then
             return false
         end
@@ -21028,7 +21028,10 @@ clearPath = function(origin, position, char, ignoreTarget)
     for instance in pairs(passthrough) do
         if not State.ServerBlockers[instance] then table.insert(ignored, instance) end
     end
-    for _ = 1, 12 do
+    -- Assisted gun aim may pass fully invisible map hitboxes, including
+    -- collidable ones. Keep a bounded iteration budget for stacked hitboxes.
+    -- This does not change the server's own raycast or collision policy.
+    for _ = 1, gunInvisibleHitboxes and 32 or 12 do
         params.FilterDescendantsInstances = ignored
         local result = workspace:Raycast(origin, position - origin, params)
         if not result then return true end
@@ -21041,8 +21044,10 @@ clearPath = function(origin, position, char, ignoreTarget)
             if result.Instance.Transparency < 1 then return true end
             table.insert(ignored,result.Instance)
         elseif result.Instance:IsA("BasePart") and result.Instance.Transparency >= 1
-            and not result.Instance.CanCollide
-            and not State.ServerBlockers[result.Instance] then
+            and (gunInvisibleHitboxes or not result.Instance.CanCollide)
+            and not State.ServerBlockers[result.Instance]
+            and (not gunInvisibleHitboxes
+                or not isCharacterEquipmentPart(result.Instance)) then
             table.insert(ignored, result.Instance)
         else
             return false
@@ -21050,6 +21055,67 @@ clearPath = function(origin, position, char, ignoreTarget)
     end
     return false
 end
+end
+-- Local-only geometry probe for the gun's optional transparent-hitbox rule.
+-- This runs only when requested; all temporary parts are destroyed before return.
+function State.TestGunInvisibleGeometry()
+    local ownRoot=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    if not ownRoot then return {OK=false,Error="Character unavailable"} end
+    local folder=Instance.new("Folder")
+    folder.Name="MM2GunInvisibleGeometryProbe"
+    folder.Parent=workspace
+    local blocker
+    local result={}
+    local ok,why=pcall(function()
+        local origin=ownRoot.Position+Vector3.new(80,500,0)
+        local target=Instance.new("Model")
+        target.Name="InvisibleAimTargetProbe"
+        target.Parent=folder
+        local torso=Instance.new("Part")
+        torso.Name="UpperTorso"
+        torso.Size=Vector3.new(2,3,2)
+        torso.Anchored=true
+        torso.CanCollide=false
+        torso.Position=origin+Vector3.new(0,0,-24)
+        torso.Parent=target
+        blocker=Instance.new("Part")
+        blocker.Name="InvisibleCoverProbe"
+        -- Large invisible collision shell, not merely a thin decoration.
+        blocker.Size=Vector3.new(30,30,20)
+        blocker.Anchored=true
+        blocker.CanCollide=true
+        blocker.Transparency=1
+        blocker.Position=origin+Vector3.new(0,0,-12)
+        blocker.Parent=folder
+        local destination=torso.Position
+        result.NormalSolidBlocked=not clearPath(origin,destination,target,true)
+        result.GunTransparentPassed=clearPath(origin,destination,target,true,true)
+        State.ServerBlockers[blocker]=true
+        result.LearnedBlockerHeld=not clearPath(origin,destination,target,true,true)
+        State.ServerBlockers[blocker]=nil
+        blocker.Transparency=0
+        result.VisibleWallHeld=not clearPath(origin,destination,target,true,true)
+        blocker:Destroy()
+        blocker=nil
+        local innocent=Instance.new("Model")
+        innocent.Name="ForegroundAvatarProbe"
+        innocent.Parent=folder
+        local body=Instance.new("Part")
+        body.Name="UpperTorso"
+        body.Anchored=true
+        body.CanCollide=false
+        body.Size=Vector3.new(2,3,2)
+        body.Position=origin+Vector3.new(0,0,-10)
+        body.Parent=innocent
+        result.OtherBodyHeld=not clearPath(origin,destination,target,true,true)
+        result.OK=result.NormalSolidBlocked and result.GunTransparentPassed
+            and result.LearnedBlockerHeld and result.VisibleWallHeld
+            and result.OtherBodyHeld
+    end)
+    if blocker then State.ServerBlockers[blocker]=nil end
+    folder:Destroy()
+    if not ok then result.OK,result.Error=false,tostring(why) end
+    return result
 end
 function State.TestCoverChecks()
     local ownRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -22217,7 +22283,8 @@ function State.IsAimPointOnScreen(position,char,ignoreTargetEquipment)
     -- gun selection, an opaque weapon handle or accessory on the *intended*
     -- target must not make a visible torso look hidden. Map cover is still
     -- raycasted, and the outgoing shot separately checks other avatars.
-    return not char or clearPath(camera.CFrame.Position,position,char,ignoreTargetEquipment)
+    return not char or clearPath(camera.CFrame.Position,position,char,
+        ignoreTargetEquipment,ignoreTargetEquipment)
 end
 -- Convert fullscreen mouse coordinates to Camera.ViewportSize's DEVICE-safe
 -- coordinates. GetGuiInset also includes the Roblox top bar, which must NOT
@@ -22317,7 +22384,7 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
             or (reliableGunPart(name) and part.Transparency<1 and part.CanQuery)) then
             local frame, size = part.CFrame, part.Size
             local offsets = hitOffsets
-            if kind == "Gun" and body._GunProfile and body._GunProfile.Stationary and not clearPath(origin, frame.Position, char, true) then
+            if kind == "Gun" and body._GunProfile and body._GunProfile.Stationary and not clearPath(origin, frame.Position, char, true, true) then
                 offsets = table.clone(hitOffsets)
                 for _, offset in State.CamperPeekOffsets do table.insert(offsets, offset) end
             end
@@ -22506,7 +22573,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                     -- treating the murderer's own held knife as map cover.
                     -- The dedicated body query below still proves this ray
                     -- intersects the intended character's actual hitbox.
-                    local sampleClear=clearPath(origin,sample,char,kind=="Gun")
+                    local sampleClear=clearPath(origin,sample,char,kind=="Gun",kind=="Gun")
                     local sampleVisible=sampleClear and (not onScreenOnly or State.IsAimPointOnScreen(sample,char,kind=="Gun"))
                     if trace then
                         trace.Samples+=1
@@ -22542,7 +22609,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 leadOutsideFOV=visible and not State.TriggerbotInFOV(projected,focusX,focusY,focusRadius)
                                 leadVisible=visible and not leadOutsideFOV
                             end
-                            local leadClear=leadVisible and clearPath(origin,point,char,kind=="Gun")
+                            local leadClear=leadVisible and clearPath(origin,point,char,kind=="Gun",kind=="Gun")
                             local pathClear=leadClear and (kind~="Gun" or not State.GunPathClear
                                 or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
                             local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery)
@@ -22572,7 +22639,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 local clearNeighbours = 0
                                 for _, neighbour in ipairs(clearanceOffsets) do
                                     local delta = info.Frame:VectorToWorldSpace(info.Size * neighbour)
-                                    if clearPath(origin, point + delta, char, kind=="Gun") then clearNeighbours += 1 end
+                                    if clearPath(origin, point + delta, char, kind=="Gun", kind=="Gun") then clearNeighbours += 1 end
                                 end
                                     local quality = maximumQuality * ((1 + clearNeighbours) / (1 + #clearanceOffsets))
                                         * centreWeight * timingCoverage
@@ -23961,10 +24028,6 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
     -- Never send multiple requests just to probe server acceptance.
     local side=Vector3.new(-travel.Z,0,travel.X)
     side=side.Magnitude>.001 and side.Unit or Vector3.new(1,0,0)
-    local params=RaycastParams.new()
-    params.FilterType=Enum.RaycastFilterType.Exclude
-    params.FilterDescendantsInstances={targetCharacter,player.Character}
-    params.IgnoreWater=true
     -- Avoid placing a source thousands of studs sideways for a nearby
     -- opponent. Start with short, reliable offsets even in unlimited mode.
     if uncapped then
@@ -23992,10 +24055,13 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
             math.floor(origin.Y*100+.5),math.floor(origin.Z*100+.5))
         if not seen[key] and (direction~=travel.Unit or distance<travel.Magnitude-1) then
             seen[key]=true
-            -- Reverse ray catches solid geometry even if the candidate
-            -- starts inside a wall (which a forward ray could miss).
-            if not workspace:Raycast(bodyPosition,-direction*(distance+.25),params)
-                and clearPath(origin,bodyPosition,targetCharacter,true) then
+            -- Reverse ray catches visible geometry even when an alternate
+            -- origin would start inside cover. Use the SAME invisible-hitbox
+            -- rule as the forward assisted gun ray, not raw Workspace:Raycast
+            -- (which otherwise rejects fully transparent collidable parts).
+            if clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
+                and clearPath(bodyPosition,origin-direction*.25,targetCharacter,true,true)
+                and clearPath(origin,bodyPosition,targetCharacter,true,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),Studs=distance})
             end
         end
@@ -24047,7 +24113,7 @@ local function gunCoverCorridorClear(origin,point,character)
     right=right.Unit*.16
     local up=travel.Unit:Cross(right.Unit)*.16
     for _,offset in ipairs({right,-right,up,-up}) do
-        if not clearPath(origin+offset,point+offset,character,true) then return false end
+        if not clearPath(origin+offset,point+offset,character,true,true) then return false end
     end
     return true
 end
@@ -24065,7 +24131,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     local original=solution.Position
     -- A clear map ray can still collide with another avatar. Search another
     -- point on the SAME intended body if the crossfire snapshot rejects it.
-    if clearPath(origin,original,char,true) and gunCoverCorridorClear(origin,original,char)
+    if clearPath(origin,original,char,true,true) and gunCoverCorridorClear(origin,original,char)
         and (not State.GunPathClear or State.GunPathClear(snapshot,origin,original,char))
         and not State.ExcludedPlayerInShotPath(origin,original) then return false end
     State.Stats.HybridGunScans=(State.Stats.HybridGunScans or 0)+1
@@ -24105,7 +24171,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
             local direction=point-origin
             if direction.Magnitude>.001 and direction.Magnitude<COMBAT_QUERY_LIMIT-.25
                 and (not screenOnly or State.IsAimPointOnScreen(point,char,true))
-                and clearPath(origin,point,char,true)
+                and clearPath(origin,point,char,true,true)
                 and gunCoverCorridorClear(origin,point,char)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,origin,point,char))
                 and not State.ExcludedPlayerInShotPath(origin,point) then
@@ -24537,10 +24603,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             targetFrame=CFrame.new(solution.Position)
         end
     end
-    if not alternateFrame and head and not clearPath(head.Position,origin,ownCharacter) then
+    if not alternateFrame and head and not clearPath(head.Position,origin,
+        ownCharacter,false,not manual) then
         return skip("Shot skipped: muzzle obstructed")
     end
-    if not manual and not clearPath(origin,targetFrame.Position,targetCharacter,true) then
+    if not manual and not clearPath(origin,targetFrame.Position,targetCharacter,true,true) then
         return skip("Shot skipped: firing path became blocked")
     end
     if not manual and not alternateFrame and State.Config.ConservativeGun
@@ -24780,7 +24847,7 @@ local function resolveNativeGunShot(remote,originFrame)
         tryHybridGunRaycast(originFrame.Position,solution,snapshot,State.Config.SmartNormalShot)
         point=solution.Position
     end
-    if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character,true)
+    if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character,true,true)
         or State.GunPathClear and not State.GunPathClear(snapshot,originFrame.Position,point,solution.Character)
         or State.ExcludedPlayerInShotPath(originFrame.Position,point) then
         return noRedirect("Native shot held: predicted firing path blocked")
@@ -26604,8 +26671,8 @@ local function markerScreenPoint()
     local now = os.clock()
     if now - sight.At >= 0.066 or sight.Part ~= part or sight.Character ~= player.Character then
         local head = player.Character:FindFirstChild("Head")
-        sight.Clear = not ((head and not clearPath(head.Position, origin, player.Character))
-            or not clearPath(origin, point, preview.Character))
+        sight.Clear = not ((head and not clearPath(head.Position, origin, player.Character,false,true))
+            or not clearPath(origin, point, preview.Character,true,true))
         sight.At, sight.Part, sight.Character = now, part, player.Character
     end
     if not sight.Clear then return end
@@ -27760,7 +27827,7 @@ function State.PreviewGunShot()
     local solution = chooseTarget("Gun", origin, item)
     if not solution then return {Enabled = true, ClearShot = false, Status = "No clear eligible opponent"} end
     local head = player.Character and player.Character:FindFirstChild("Head")
-    local clearMuzzle = not head or clearPath(head.Position, origin, player.Character)
+    local clearMuzzle = not head or clearPath(head.Position, origin, player.Character,false,true)
     return {Enabled = true, ClearShot = clearMuzzle, Target = solution.Player.Name,
         Role = roleFor(solution.Player), AimPart = solution.AimPart, Position = solution.Position,
         Offscreen = solution.Offscreen, LeadTime = solution.LeadTime, Airborne = solution.Airborne, TargetMode = solution.TargetMode,
@@ -31369,7 +31436,7 @@ for _,x in ipairs({-.5,.5}) do
         end
     end
 end
-local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
+local function virtualGunHitboxTarget(C,camera,view,foregroundDistance,lockedTarget)
     local padding=C.State.Config.SheriffHitboxPadding
     if type(padding)~="number" or padding~=padding or math.abs(padding)==math.huge then return nil end
     padding=math.clamp(padding,0,48)
@@ -31389,15 +31456,18 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
     -- Project actual body geometry. Padding widens acquisition only; the
     -- shot is still solved against a real body sample and checked by the server.
     for _,other in ipairs(C.Players:GetPlayers()) do
-        if other~=C.Player and C.Alive(other) and not C.State.IsPlayerExcluded(other)
+        if other~=C.Player and (not lockedTarget or other==lockedTarget)
+            and C.Alive(other) and not C.State.IsPlayerExcluded(other)
             and C.IsTarget("Gun",other) then
             local char=other.Character
             if char then
                 for _,name in ipairs(virtualHitboxParts) do
                     local part=char:FindFirstChild(name)
+                    -- LocalTransparencyModifier changes only this client's
+                    -- rendering. A hidden *locally* torso may still be a real
+                    -- opaque server hitbox, unlike Transparency == 1.
                     if part and part.Parent==char and part:IsA("BasePart")
-                        and part.Transparency<1 and part.CanQuery
-                        and part.LocalTransparencyModifier<.95 then
+                        and part.Transparency<1 and part.CanQuery then
                         local size=part.Size
                         if size and size.X>0 and size.Y>0 and size.Z>0
                             and size.X<=6 and size.Y<=6 and size.Z<=6 then
@@ -31427,8 +31497,8 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance)
                                         local nearEdge=(part.Position-cameraOrigin).Magnitude-size.Magnitude*.5
                                         if gap<=padding*padding and (not bestGap or gap<bestGap)
                                             and (not foregroundDistance or nearEdge<foregroundDistance+.25)
-                                            and C.ClearPath(cameraOrigin,part.Position,char,true)
-                                            and C.ClearPath(muzzle,part.Position,char,true) then
+                                            and C.ClearPath(cameraOrigin,part.Position,char,true,true)
+                                            and C.ClearPath(muzzle,part.Position,char,true,true) then
                                             best,bestGap=other,gap
                                         end
                                     end
@@ -31454,41 +31524,75 @@ local selectCrosshairGunTarget=function(C)
     if not ray or not ray.Origin or not ray.Direction or ray.Direction.Magnitude<.01 then return nil end
     table.clear(crosshairIgnored)
     if C.Player.Character then table.insert(crosshairIgnored,C.Player.Character) end
+    local firstAvatar
     local range=C.State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or C.State.Config.MaxRange
     if type(range)~="number" or range~=range or math.abs(range)==math.huge then range=1000 end
     range=math.clamp(range,1,C.State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or 1000)
-    for _=1,12 do
+    for _=1,32 do
         crosshairRayParams.FilterDescendantsInstances=crosshairIgnored
         local result=C.World:Raycast(ray.Origin,ray.Direction*range,crosshairRayParams)
         if not result then
             if C.State.Config.GunTriggerMode=="Expanded hitbox" then
-                local target=virtualGunHitboxTarget(C,camera,view)
+                local target=virtualGunHitboxTarget(C,camera,view,nil,firstAvatar)
                 return target,target~=nil
             end
             return nil
         end
         local part=result.Instance
         if not part or not part:IsA("BasePart") then return nil end
-        local character=part.Parent
-        local target=C.Players:GetPlayerFromCharacter(character)
-        if target and target~=C.Player and C.Alive(target)
-            and not C.State.IsPlayerExcluded(target) and C.IsTarget("Gun",target) then
-            if part.Transparency<1 and part.CanQuery and part.LocalTransparencyModifier<.95
-                and reliableGunPart(part.Name) then return target end
-            if part.Transparency>=1 and part.Parent==target.Character then
+        -- Learned server-side blockers take precedence even if a visual
+        -- effect, avatar root or normal body name suggests a passthrough.
+        if C.State.ServerBlockers[part] then return nil end
+        -- A Handle's direct parent is a Tool/Accessory, not a Character.
+        -- Walk to the actual player model before deciding whether to skip
+        -- a non-solid accessory or an invisible HumanoidRootPart. This must
+        -- NEVER skip another player's invisible body to hit someone behind.
+        local owner
+        local ancestor=part.Parent
+        while ancestor and ancestor~=C.World do
+            if ancestor:IsA("Model") then
+                owner=C.Players:GetPlayerFromCharacter(ancestor)
+                if owner then break end
+            end
+            ancestor=ancestor.Parent
+        end
+        if owner and owner~=C.Player then
+            if not C.Alive(owner) or C.State.IsPlayerExcluded(owner)
+                or not C.IsTarget("Gun",owner)
+                or (firstAvatar and firstAvatar~=owner) then return nil end
+            firstAvatar=owner
+            if part.Parent==owner.Character and reliableGunPart(part.Name)
+                and part.Transparency<1 and part.CanQuery then
+                if C.ClearPath and not C.ClearPath(ray.Origin,
+                    result.Position or (ray.Origin+ray.Direction*(result.Distance or range)),
+                    owner.Character,true,true) then return nil end
+                return owner
+            end
+            local equipment=false
+            local parent=part.Parent
+            while parent and parent~=owner.Character do
+                if parent:IsA("Tool") or parent:IsA("Accessory") then
+                    equipment=true
+                    break
+                end
+                parent=parent.Parent
+            end
+            if part.Transparency>=1
+                or (equipment and not part.CanCollide) then
                 table.insert(crosshairIgnored,part)
             else return nil end
-        elseif part.Transparency>=1 and not part.CanCollide
+        elseif not owner and part.Transparency>=1
             and not C.State.ServerBlockers[part] then
-            table.insert(crosshairIgnored,part)
+                table.insert(crosshairIgnored,part)
         else
             -- A background map surface is usually behind a visible near-miss
             -- torso. Only treat it as a possible backdrop, never an innocent
             -- avatar or a foreground wall.
-            if not target and C.State.Config.GunTriggerMode=="Expanded hitbox"
+            if not owner and not (part.Transparency>=1 and part.CanCollide)
+                and C.State.Config.GunTriggerMode=="Expanded hitbox"
                 and type(result.Distance)=="number" and result.Distance>0
                 and result.Distance==result.Distance and result.Distance<math.huge then
-                local virtualTarget=virtualGunHitboxTarget(C,camera,view,result.Distance)
+                local virtualTarget=virtualGunHitboxTarget(C,camera,view,result.Distance,firstAvatar)
                 return virtualTarget,virtualTarget~=nil
             end
             return nil
@@ -32314,7 +32418,7 @@ local installGunCameraLock=function(C)
                     -- an already-clear gun muzzle. The gun controller checks
                     -- its own shot path independently at fire time.
                     if (not requireScreen or C.CanSee(point,char))
-                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true)) then
+                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true,true)) then
                         return point,nil
                     end
                 end
@@ -32387,8 +32491,8 @@ local installGunCameraLock=function(C)
         local lead=point+delta
         -- Never track a predicted point hidden by a wall or obstructed from
         -- the gun. Use the visible current body instead of aiming through it.
-        if not C.ClearPath(cameraOrigin,lead,char,true)
-            or gunOrigin and not C.ClearPath(gunOrigin,lead,char,true) then
+        if not C.ClearPath(cameraOrigin,lead,char,true,true)
+            or gunOrigin and not C.ClearPath(gunOrigin,lead,char,true,true) then
             lock.PredictionFallbacks+=1
             return point
         end
@@ -33806,6 +33910,8 @@ local createMobileUI = function(C)
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
     option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With experimental target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
+    combat:Paragraph({Title="Invisible geometry",
+        Desc="Assisted gun paths can skip fully transparent geometry, including invisible collision shells, but preserve learned blockers and other-player protection. Server hit acceptance is unverified. Client-only invisible torsos remain valid when their server Transparency is below 1."})
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
         Title="Gun trigger mode",
         Desc="Center FOV follows your real cursor in free third-person and screen center in mouse lock / first-person. Zero radius means full visible screen. Crosshair ray uses the same reticle; expanded hitbox adds a small margin.",
