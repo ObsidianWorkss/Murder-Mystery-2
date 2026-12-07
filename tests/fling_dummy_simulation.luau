@@ -72,7 +72,8 @@ floor.CanCollide = true
 floor.CanTouch = false
 floor.Parent = folder
 
-local function run_case(name, mode, rig_type, can_collide, anchored, moving_velocity, simulate_respawn, fail_actions)
+local function run_case(name, mode, rig_type, can_collide, anchored, moving_velocity,
+    simulate_respawn, fail_actions, adaptive_pursuit)
     local own_character, own_humanoid, own_root = create_dummy(
         name .. "Own", Vector3.new(29993, 1005, 40000), Enum.HumanoidRigType.R6, true)
     local target_character, target_humanoid, target_root = create_dummy(
@@ -102,7 +103,7 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
         Config = {
             FlingSpinContact = mode == "Spin",
             FlingDownward = mode == "Downward",
-            FlingAdaptivePursuit = false
+            FlingAdaptivePursuit = adaptive_pursuit == true
         },
         IsPlayerExcluded = function() return false end
     }
@@ -141,12 +142,14 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     local maximum_displacement = 0
     local maximum_contact_steps = 0
     local observed_phase = state.Fling.Phase
+    local observed_tracking = false
     for _ = 1, 45 do
         run_service.Heartbeat:Wait()
         maximum_speed = math.max(maximum_speed, target_root.AssemblyLinearVelocity.Magnitude)
         maximum_displacement = math.max(maximum_displacement, (target_root.Position - start_target).Magnitude)
         maximum_contact_steps = math.max(maximum_contact_steps, state.Fling.ContactSteps or 0)
         if state.Fling.Phase == "Launch" then observed_phase = "Launch" end
+        observed_tracking = observed_tracking or state.Fling.MotionSource == "observed 3D position changes"
     end
     local before_stop = state.GetFlingReport()
     local replacement
@@ -178,6 +181,8 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
         TargetRootCollision = target_root.CanCollide,
         TargetTorsoCollision = actual_target_collider and actual_target_collider.CanCollide,
         Report = before_stop,
+        AdaptivePursuit=state.Fling.AdaptivePursuit,
+        ObservedTracking=observed_tracking,
         FinalReportedDisplacement = state.Fling.LastResult and state.Fling.LastResult.Displacement,
     }
     state.Running = false
@@ -206,6 +211,9 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     else
         assert(accepted and observed_phase == "Launch" and maximum_contact_steps >= 3,
             name .. ": attack never entered repeated physical contact")
+        if adaptive_pursuit then
+            assert(observed_tracking, name .. ": adaptive pursuit did not sample moving target displacement")
+        end
         assert(maximum_displacement > 8 and maximum_speed > 50,
             name .. ": target received no measurable physics impulse")
         assert(return_error < 1, name .. ": attacker did not return safely")
@@ -316,6 +324,12 @@ local success, failure = xpcall(function()
     run_case("R15Spin", "Spin", Enum.HumanoidRigType.R15, true, false)
     run_case("MovingR15Spin", "Spin", Enum.HumanoidRigType.R15, true, false, Vector3.new(0, 0, 45))
     run_case("FastMovingR6Spin", "Spin", Enum.HumanoidRigType.R6, true, false, Vector3.new(0, 0, 120))
+    run_case("AdaptiveMovingR15Spin", "Spin", Enum.HumanoidRigType.R15,
+        true, false, Vector3.new(0, 0, 45), nil, nil, true)
+    run_case("AdaptiveFastR6Spin", "Spin", Enum.HumanoidRigType.R6,
+        true, false, Vector3.new(0, 0, 120), nil, nil, true)
+    run_case("AdaptiveJumpingR6Spin", "Spin", Enum.HumanoidRigType.R6,
+        true, false, Vector3.new(15, 36, 0), nil, nil, true)
     run_case("RespawnTelemetry", "Spin", Enum.HumanoidRigType.R6, true, false, nil, true)
     run_case("SetupFailure", "Spin", Enum.HumanoidRigType.R6, true, false, nil, false, true)
     run_case("NoncollidableSpin", "Spin", Enum.HumanoidRigType.R6, false, false)

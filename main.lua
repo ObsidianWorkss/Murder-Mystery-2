@@ -17759,6 +17759,7 @@ local State = {
     RepairRequired = repairRequired,
     Config = {ESPStyleVersion = "", InvisibleKnife = true, AuraEquipKnife = true, AuraExtendedReach = true, AuraReachRange = 1000, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, StableBodyESP = false, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingDownward = false, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
+        TradeValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
@@ -28155,6 +28156,7 @@ function State.Destroy()
     if State.StopAutoAttack then State.StopAutoAttack("Unloaded") end
     if State.StopFling then State.StopFling("Unloaded; position restored") end
     if State.MobileUI and State.MobileUI.Destroy then State.MobileUI.Destroy() end
+    if State.TradeValues and State.TradeValues.Destroy then State.TradeValues.Destroy() end
     if State.DestroyKnifeDodge then State.DestroyKnifeDodge() elseif State.StopKnifeDodge then State.StopKnifeDodge() end
     if State.SetExperimentalInvisibility then State.SetExperimentalInvisibility(false) end
     if State.StopPose then State.StopPose(true) end
@@ -28360,6 +28362,304 @@ end)
 State.RefreshVisuals()
 State.FeatureGuard.Run("Weapons",syncWeapons)
 
+-- Read only the two visible trade-offer grids. Never inspect an inventory
+-- list as an offer, invoke trade remotes, or treat an unknown price as zero.
+local function tradeValueKey(name)
+    if type(name)~="string" then return nil end
+    local key=name:lower():gsub("&","and"):gsub("[^%w]","")
+    return key~="" and key or nil
+end
+local function tradeValueIndex(feed)
+    if type(feed)~="table" or type(feed.items)~="table"
+        or #feed.items<100 or #feed.items>2000 then return nil,"Invalid item feed" end
+    local prices,conflicts,count={},{},0
+    for _,item in ipairs(feed.items) do
+        if type(item)=="table" then
+            local key=tradeValueKey(item.name)
+            local value=tonumber(item.value)
+            -- Trophy and award-only values can be enormous and are not a
+            -- comparable liquid trade price.
+            if key and value and value==value and value>=0 and value<10000000 then
+                if prices[key]~=nil and prices[key]~=value then
+                    conflicts[key]=true
+                elseif prices[key]==nil then
+                    prices[key]=value
+                    count+=1
+                end
+            end
+        end
+    end
+    for key in pairs(conflicts) do
+        if prices[key]~=nil then prices[key]=nil; count-=1 end
+    end
+    if count<100 then return nil,"No trustworthy item prices" end
+    local stamp=type(feed.updatedAt)=="string" and feed.updatedAt:match("^%d%d%d%d%-%d%d%-%d%d")
+        or "unknown date"
+    return prices,count,stamp
+end
+local function tradeOfferItems(offer)
+    local items={}
+    local grid=offer and offer:FindFirstChild("Container")
+    if not grid then return nil end
+    local seenSlots={}
+    for _,slot in ipairs(grid:GetChildren()) do
+        local slotIndex=slot.Name:match("^NewItem(%d+)$")
+        if slot:IsA("Frame") and slot.Visible and slotIndex and not seenSlots[slotIndex] then
+            seenSlots[slotIndex]=true
+            local nameFrame=slot:FindFirstChild("ItemName")
+            local label=nameFrame and nameFrame:FindFirstChild("Label")
+            local colored=nameFrame and nameFrame:FindFirstChild("ColoredName")
+            local name=label and label:IsA("TextLabel") and label.Text or ""
+            name=name:gsub("^%s+",""):gsub("%s+$","")
+            if name=="" or name=="..." then
+                name=colored and colored:IsA("TextLabel") and colored.Text or ""
+                name=name:gsub("^%s+",""):gsub("%s+$","")
+            end
+            if name=="" or name=="..." then name="Unknown item" end
+            local itemContainer=slot:FindFirstChild("Container")
+            local amountLabel=itemContainer and itemContainer:FindFirstChild("Amount")
+            local amountText=amountLabel and amountLabel:IsA("TextLabel") and amountLabel.Text or "?"
+            local digits=amountText:match("^%s*[xX]?%s*(%d+)%s*$")
+            local count=amountText=="" and 1 or tonumber(digits)
+            if count and (count<1 or count>9999) then count=nil end
+            items[#items+1]={Name=name,Quantity=count}
+        end
+    end
+    table.sort(items,function(a,b)
+        if a.Name==b.Name then return (a.Quantity or 0)<(b.Quantity or 0) end
+        return a.Name<b.Name
+    end)
+    return items
+end
+local function tradeOfferSummary(items,prices)
+    local result={Total=0,Unknown=0,Lines={},Count=0}
+    for _,item in ipairs(items) do
+        local quantity=item.Quantity
+        local name=item.Name
+        local key=tradeValueKey(name)
+        local value=prices and key and prices[key] or nil
+        local total=value and quantity and value*quantity or nil
+        result.Count+=1
+        if total then result.Total+=total else result.Unknown+=1 end
+        result.Lines[#result.Lines+1]={Name=name,Quantity=quantity,Value=value,Total=total}
+    end
+    return result
+end
+local function tradeValueNumber(value)
+    local text=("%.2f"):format(value or 0):gsub("%.00$",""):gsub("(%..-)0+$","%1")
+    local whole,decimal=text:match("^(%-?%d+)(.*)$")
+    if not whole then return text end
+    local sign=whole:sub(1,1)=="-" and "-" or ""
+    whole=whole:gsub("^%-","")
+    return sign..whole:reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")..decimal
+end
+
+local function createTradeValueOverlay()
+    local trade={Status="Waiting for trade",Engine="TradeValues-v1",
+        Source="BloxUltra MM2 values",UpdatedAt="unavailable",
+        Prices=nil,PriceCount=0,Loading=false,LastFetch=0,PriceFetchedAt=0,
+        PricesFresh=false,Destroyed=false,Offered=nil}
+    State.TradeValues=trade
+    local guiParent=player:FindFirstChild("PlayerGui")
+    if not guiParent and player.WaitForChild then guiParent=player:WaitForChild("PlayerGui",2) end
+    if not guiParent then return end
+    local old=guiParent:FindFirstChild("MM2TradeValueOverlay")
+    if old then old:Destroy() end
+    local screen=Instance.new("ScreenGui")
+    screen.Name="MM2TradeValueOverlay"
+    screen.ResetOnSpawn=false
+    screen.DisplayOrder=40
+    screen.IgnoreGuiInset=true
+    screen.Enabled=false
+    screen.Parent=guiParent
+    local panel=Instance.new("Frame")
+    panel.Name="ValuePanel"
+    panel.AnchorPoint=Vector2.new(0,0.5)
+    panel.Position=UDim2.new(0,10,.5,0)
+    panel.Size=UDim2.fromOffset(276,346)
+    panel.BackgroundColor3=Color3.fromRGB(18,22,32)
+    panel.BackgroundTransparency=.06
+    panel.BorderSizePixel=0
+    panel.Active=false
+    panel.Parent=screen
+    local corner=Instance.new("UICorner")
+    corner.CornerRadius=UDim.new(0,10)
+    corner.Parent=panel
+    local outline=Instance.new("UIStroke")
+    outline.Thickness=1
+    outline.Color=Color3.fromRGB(75,96,127)
+    outline.Parent=panel
+    local function addLabel(name,y,height,font,size,color)
+        local label=Instance.new("TextLabel")
+        label.Name=name
+        label.BackgroundTransparency=1
+        label.Position=UDim2.fromOffset(12,y)
+        label.Size=UDim2.new(1,-24,0,height)
+        label.TextColor3=color
+        label.Font=font
+        label.TextSize=size
+        label.TextXAlignment=Enum.TextXAlignment.Left
+        label.TextYAlignment=Enum.TextYAlignment.Top
+        label.TextWrapped=false
+        label.Text=""
+        label.Parent=panel
+        return label
+    end
+    local header=addLabel("Header",10,22,Enum.Font.GothamBold,16,Color3.fromRGB(225,235,255))
+    header.Text="MM2 TRADE VALUES"
+    local body=addLabel("Offers",42,265,Enum.Font.Code,13,Color3.fromRGB(231,238,251))
+    local footer=addLabel("Source",310,34,Enum.Font.Gotham,11,Color3.fromRGB(151,168,189))
+    footer.TextWrapped=true
+    local http=game:GetService("HttpService")
+    local function feedDateFresh(stamp)
+        local y,m,d
+        if type(stamp)=="string" then
+            y,m,d=stamp:match("^(%d%d%d%d)%-(%d%d)%-(%d%d)")
+        end
+        if not y then return false end
+        local sourceTime=os.time({year=tonumber(y),month=tonumber(m),day=tonumber(d),hour=12})
+        return sourceTime and math.abs(os.time()-sourceTime)<7*86400 or false
+    end
+    local function refreshFreshness()
+        trade.PricesFresh=trade.Prices~=nil and trade.PriceFetchedAt>0
+            and os.time()-trade.PriceFetchedAt<7200 and feedDateFresh(trade.UpdatedAt)
+        return trade.PricesFresh
+    end
+    local function restoreCache()
+        local cached=env.MM2TradeValuesCache
+        if type(cached)~="table" then return end
+        local index,count,stamp=tradeValueIndex(cached.Feed)
+        if index then
+            trade.Prices,trade.PriceCount,trade.UpdatedAt=index,count,stamp
+            trade.PriceFetchedAt=type(cached.At)=="number" and cached.At or 0
+            trade.Status=refreshFreshness() and "Cached values ready" or "Cached values stale"
+        end
+    end
+    restoreCache()
+    function trade.RefreshValues(force)
+        if trade.Destroyed or not State.Running or not State.Config.TradeValuesEnabled
+            or trade.Loading or (not force and os.time()-trade.LastFetch<1800) then return false end
+        trade.Loading=true
+        trade.LastFetch=os.time()
+        trade.Status="Downloading trade values"
+        local ok,response=pcall(function()
+            local text=game:HttpGet("https://bloxultra.com/api/values/mm2")
+            if type(text)~="string" or #text>500000 then error("Invalid feed size") end
+            return http:JSONDecode(text)
+        end)
+        if trade.Destroyed or not State.Running or State.TradeValues~=trade then
+            trade.Loading=false
+            return false
+        end
+        if ok then
+            local prices,count,stamp=tradeValueIndex(response)
+            if prices then
+                trade.Prices,trade.PriceCount,trade.UpdatedAt=prices,count,stamp
+                trade.PriceFetchedAt=os.time()
+                trade.Status=refreshFreshness() and "Prices updated" or "Price source is stale"
+                env.MM2TradeValuesCache={Feed=response,At=trade.PriceFetchedAt}
+            else
+                trade.Status="Feed rejected: "..tostring(count)
+            end
+        else
+            trade.Status="Price download unavailable"
+        end
+        refreshFreshness()
+        trade.Loading=false
+        return trade.PricesFresh
+    end
+    local function offerText(label,summary)
+        local result={label.."  ("..summary.Count.." items)"}
+        for index,item in ipairs(summary.Lines) do
+            if index>5 then result[#result+1]="  + more items";break end
+            local name=item.Name
+            if #name>15 then name=name:sub(1,14).."~" end
+            local amount=item.Quantity and "x"..item.Quantity or "x?"
+            local displayed=item.Total~=nil and tradeValueNumber(item.Total) or "?"
+            if item.Total~=nil and item.Quantity and item.Quantity>1 then
+                displayed=tradeValueNumber(item.Value).."ea="..displayed
+            end
+            result[#result+1]=("  %-15s %3s  %s"):format(name,amount,
+                displayed)
+        end
+        result[#result+1]="Known: "..tradeValueNumber(summary.Total)
+            ..(summary.Unknown>0 and ("  + %d unknown"):format(summary.Unknown) or "")
+        return table.concat(result,"\n")
+    end
+    local function activeOffer()
+        for _,name in ipairs({"TradeGUI","TradeGUI_Phone"}) do
+            local gui=guiParent:FindFirstChild(name)
+            local container=gui and gui:FindFirstChild("Container")
+            local frame=container and container:FindFirstChild("Trade")
+            local yours=frame and frame:FindFirstChild("YourOffer")
+            local theirs=frame and frame:FindFirstChild("TheirOffer")
+            local yourGrid=yours and yours:FindFirstChild("Container")
+            local theirGrid=theirs and theirs:FindFirstChild("Container")
+            if gui and gui.Enabled and container and container.Visible
+                and frame and frame.Visible and yours and yours.Visible
+                and theirs and theirs.Visible and yourGrid and yourGrid.Visible
+                and theirGrid and theirGrid.Visible then
+                return gui,frame
+            end
+        end
+    end
+    function trade.RefreshDisplay()
+        if not State.Running or not State.Config.TradeValuesEnabled then
+            screen.Enabled=false
+            return
+        end
+        local sourceGui,tradeFrame=activeOffer()
+        if not tradeFrame then screen.Enabled=false;trade.Offered=nil;return end
+        refreshFreshness()
+        screen.Enabled=true
+        panel.Position=sourceGui.Name=="TradeGUI_Phone"
+            and UDim2.new(1,-286,.5,0) or UDim2.new(0,10,.5,0)
+        local yourItems=tradeOfferItems(tradeFrame.YourOffer)
+        local theirItems=tradeOfferItems(tradeFrame.TheirOffer)
+        if not yourItems or not theirItems then screen.Enabled=false;trade.Offered=nil;return end
+        local ours=tradeOfferSummary(yourItems,trade.Prices)
+        local theirs=tradeOfferSummary(theirItems,trade.Prices)
+        trade.Offered={Ours=ours,Theirs=theirs}
+        local difference="Difference: incomplete (unknown values)"
+        if ours.Unknown==0 and theirs.Unknown==0 and trade.PricesFresh then
+            local delta=theirs.Total-ours.Total
+            difference=("Received - given: %s%s"):format(delta>0 and "+" or "",
+                tradeValueNumber(delta))
+        end
+        local text=offerText("YOU GIVE",ours).."\n\n"
+            ..offerText("THEY GIVE",theirs).."\n\n"..difference
+        if body.Text~=text then body.Text=text end
+        local sourceText=("BloxUltra | %s | %s\nCommunity points, not Robux"):format(
+            trade.UpdatedAt,trade.PricesFresh and trade.Status or "Stale/unavailable")
+        if footer.Text~=sourceText then footer.Text=sourceText end
+    end
+    function trade.Destroy()
+        trade.Destroyed=true
+        screen:Destroy()
+        trade.Offered=nil
+        if State.TradeValues==trade then State.TradeValues=nil end
+    end
+    task.spawn(function()
+        if State.Running and State.Config.TradeValuesEnabled and not trade.Prices then
+            trade.RefreshValues(false)
+        end
+    end)
+    task.spawn(function()
+        local nextUpdate=0
+        while State.Running and screen.Parent and not trade.Destroyed do
+            trade.RefreshDisplay()
+            if State.Config.TradeValuesEnabled and os.time()>=nextUpdate then
+                nextUpdate=os.time()+1800
+                if os.time()-trade.LastFetch>=1800 then
+                    task.spawn(function() if State.Running then trade.RefreshValues(false) end end)
+                end
+            end
+            task.wait(.2)
+        end
+    end)
+end
+createTradeValueOverlay()
+
 State.CancelExcludedWeaponActions = function(id)
     for _, record in pairs(State.WeaponHandlers) do
         if record.Charging and record.ThrowTargetUserId == id then
@@ -28378,7 +28678,7 @@ do
 local installPlayerFling = function(C)
     local State, Players, player = C.State, C.Players, C.Player
     local clock = C.Clock or os.clock
-    local fling = {Active = false, Status = "Idle", Engine = "ConstraintPhysics-v3",
+    local fling = {Active = false, Status = "Idle", Engine = "ConstraintPhysics-v4",
         BurstDuration = 0.55, SpinBurstDuration = 1.0, RecoveryDuration = 0.18,
         Attempts = 0, Requests = 0, Bursts = 0, Phase = "Idle", LaunchSpeed = 1100, LiftSpeed = 450,
         AdaptivePursuit = not State.Config or State.Config.FlingAdaptivePursuit ~= false,
@@ -28675,32 +28975,54 @@ local installPlayerFling = function(C)
     local function observeMotion(record, root, now)
         local motion = record.Motion
         if not motion then
-            record.Motion = {Root=root,Position=root.Position,At=now,Velocity=Vector3.zero,Samples=0}
+            record.Motion = {Root=root,Position=root.Position,At=now,
+                MovePosition=root.Position,MoveAt=now,Velocity=Vector3.zero,Samples=0}
             fling.MotionSource, fling.MeasuredSpeed = "waiting for position samples", 0
             return false
         end
-        local dt, delta = now-motion.At, root.Position-motion.Position
+        local position=root.Position
+        local dt=now-motion.At
         if dt <= 1/240 then return motion.Until ~= nil end
-        motion.Position, motion.At = root.Position, now
         local changedRoot = motion.Root ~= root
+        local movementTime=math.max(now-(motion.MoveAt or motion.At),dt)
+        local movement=position-(motion.MovePosition or motion.Position)
+        local velocity=movement/movementTime
+        local speed=velocity.Magnitude
+        motion.Position, motion.At = position, now
         motion.Root = root
-        local velocity = delta / dt
-        local speed = velocity.Magnitude
         if changedRoot or dt > 0.25 or not finite(velocity)
-            or delta.Magnitude > 900 * math.min(dt,0.1) + 6 or (speed > 900 and delta.Magnitude > 6) then
+            or movement.Magnitude > 900 * math.min(movementTime,0.1) + 6
+            or (speed > 900 and movement.Magnitude > 6) then
             motion.Velocity, motion.Samples, motion.Until = Vector3.zero, 0, now + 0.35
+            motion.MovePosition, motion.MoveAt=position,now
             motion.Reason = changedRoot and "root replaced" or (dt > 0.25 and "position samples interrupted" or "abrupt position change")
             fling.MotionSource = "holding: " .. motion.Reason
             fling.MeasuredSpeed = 0
             return true
         end
-        -- Position observations take precedence over spoofed or stale velocity properties.
-        if speed > 900 then velocity = velocity.Unit * 900 end
-        motion.Velocity, motion.Samples = velocity, motion.Samples+1
-        fling.MeasuredSpeed = velocity.Magnitude
-        if motion.Until and (now < motion.Until or motion.Samples < 2) then return true end
+        -- Networked targets can hold the same rendered position for several
+        -- frames then advance in one update. Measure over the entire interval
+        -- since actual movement, not the last 240-Hz render frame; keep the
+        -- last measured direction briefly between updates.
+        if movement.Magnitude >= .018 then
+            if speed > 900 then velocity=velocity.Unit*900 end
+            motion.Velocity=velocity
+            motion.MovePosition, motion.MoveAt=position,now
+            fling.MotionSource="observed 3D position changes"
+        elseif now-(motion.MoveAt or now)>=.12 then
+            motion.Velocity=Vector3.zero
+            motion.MovePosition, motion.MoveAt=position,now
+            fling.MotionSource="target stationary"
+        else
+            fling.MotionSource="holding recent 3D movement"
+        end
+        motion.Samples+=1
+        fling.MeasuredSpeed=motion.Velocity.Magnitude
+        if motion.Until and (now < motion.Until or motion.Samples < 2) then
+            fling.MotionSource="holding: " .. tostring(motion.Reason or "stabilizing")
+            return true
+        end
         motion.Until, motion.Reason = nil, nil
-        fling.MotionSource = "observed 3D position changes"
         return false
     end
     local function recover(record, now, message, delay, reason)
@@ -35037,6 +35359,8 @@ local createMobileUI = function(C)
     option(settings,"Phone shortcut dock","MobileShortcuts","Invis, Speed, Trigger and Aura; More holds Fly, Noclip, Dodge and Kill all.")
     option(settings,"Start phone menu closed","MobileStartClosed","Open the full menu with the MM2 button.")
     option(hud,"Show instructions on phone","MobileShowStatus","Off by default so the status card cannot cover your inventory.")
+    option(hud,"Show trade item values","TradeValuesEnabled",
+        "Shows both offer totals, individual item values and the trade difference during an MM2 trade. BloxUltra community value feed; missing prices are marked unknown.")
     option(hud,"Streamer mode (Windows)","StreamerMode","Requires the Windows companion and connect.lua. Mirrors supported 2D HUD into a separate overlay; configure OBS Window Capture with cursor off.")
     mobile.StreamerStatus=hud:Paragraph({Title="Streamer status",Desc="Off · Windows companion required. Use F4 to toggle, even with the menu open."})
     if State.Settings then
