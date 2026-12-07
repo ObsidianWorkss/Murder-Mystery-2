@@ -25005,14 +25005,27 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     local originalPart=char:FindFirstChild(solution.AimPart or "")
     local original=solution.Position
     local originalClear=knifeProjectilePathClear(origin,original,char)
-    -- Preserve reliable, already-clear torso/head throws unchanged.
-    if originalClear and originalPart and reliableGunPart(originalPart.Name) then return false end
-    State.Stats.KnifeFullBodyScans=(State.Stats.KnifeFullBodyScans or 0)+1
     local shift=original-solution.BodyPoint
     local maxRange=State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or 1200
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Include
     params.IgnoreWater=true
+    -- A clear map/sweep path does not prove that the predicted ray actually
+    -- intersects the intended body. Keep a good torso/head aim unchanged only
+    -- after a body-only collision check. Otherwise seek a different point on
+    -- the same target, just as the gun's hybrid correction does.
+    if originalClear and originalPart and reliableGunPart(originalPart.Name)
+        and originalPart:IsA("BasePart") and originalPart.Parent==char
+        and originalPart.CanQuery and originalPart.Transparency<.95 then
+        local direction=original-origin
+        if direction.Magnitude>=1 and direction.Magnitude<=maxRange then
+            params.FilterDescendantsInstances={originalPart}
+            local hit=workspace:Raycast(origin-shift,
+                direction.Unit*(direction.Magnitude+.15),params)
+            if hit and hit.Instance==originalPart then return false end
+        end
+    end
+    State.Stats.KnifeFullBodyScans=(State.Stats.KnifeFullBodyScans or 0)+1
     local started=os.clock()
     local candidates,partsTried=0,0
     local bestPoint,bestPart,bestBody,bestOffset
@@ -25338,6 +25351,7 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             if solution and (not alive(solution.Player) or solution.Player.Character~=solution.Character
                 or State.IsPlayerExcluded(solution.Player)
+                or not State.IsCombatTarget("Knife",solution.Player)
                 or not clearPath(originFrame.Position,targetFrame.Position,solution.Character)) then
                 if strict or usingAlternate then
                     State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target or firing path changed"); return
