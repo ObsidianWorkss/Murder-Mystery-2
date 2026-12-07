@@ -12,10 +12,10 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
-assert 'option(sheriffDefense,"Sheriff shot dodge (F1)","SheriffShotDodge"' in source, (
+assert 'option(sheriffDefense,"Enemy gun-lane dodge (F1)","SheriffShotDodge"' in source, (
     "Sheriff Dodge must use the ordinary saved menu-toggle path"
 )
-assert 'Title="Sheriff dodge reaction range"' in source, "Missing persistent dodge range control"
+assert 'Title="Gun-lane reaction range"' in source, "Missing persistent dodge range control"
 assert 'settings:Button({Title="Save all settings now"' in source, "Missing direct manual settings save"
 assert 'dodgeTab:Button({Title="Fake death (F3)"' in source, (
     "Combined-loader fake death must be directly accessible in the Dodge menu"
@@ -58,6 +58,19 @@ end = source.index("do\n-- Saved settings:", start)
 template = template.replace("-- INSERT_PENDING_ACCOUNTING", source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness = Path(directory) / "combat.luau"
+    fling_test = (root / "tests" / "fling_physics.luau").read_text(encoding="utf-8")
+    for marker, begin, finish in [
+        ("SPINNER_CLEANUP", "    local function clearSpinner(record)", "    local function rememberBodyPart(record"),
+        ("BEGIN_BURST", "    local function beginBurst(record, now)", "    local function applyContact(record, targetRoot, now)"),
+    ]:
+        start = source.index(begin)
+        end = source.index(finish, start)
+        fling_test = fling_test.replace("-- INSERT_" + marker, source[start:end])
+    if "-- INSERT_" in fling_test:
+        raise RuntimeError("Unexpanded fling physics marker")
+    harness.write_text(fling_test, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     sheriff_test = (root / "tests" / "sheriff_shot_dodge.luau").read_text(encoding="utf-8")
     start = source.index("local installSheriffShotDodge=function(C)")
     end = source.index("\nlocal params=RaycastParams.new()", start)

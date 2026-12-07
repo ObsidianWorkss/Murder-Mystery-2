@@ -1,0 +1,331 @@
+-- Roblox client physics-only dummy integration test. All instances are local and temporary.
+-- Generate the executable fixture with tools/build_fling_dummy_test.py before executing it.
+-- INSERT_FLING_CONTROLLER
+
+local clock = os.clock
+local run_service = game:GetService("RunService")
+local workspace = game:GetService("Workspace")
+local outputs = {}
+local active_connections = {}
+local folder = Instance.new("Folder")
+folder.Name = "MM2LocalFlingDummySimulation"
+folder.Parent = workspace
+
+local function track(signal, callback)
+    local connection = signal:Connect(callback)
+    table.insert(active_connections, connection)
+    return connection
+end
+
+local function remote_signal()
+    local event = Instance.new("BindableEvent")
+    event.Parent = folder
+    return event.Event
+end
+
+local function collider(model, name, size, position, collidable)
+    local part = Instance.new("Part")
+    part.Name = name
+    part.Size = size
+    part.CFrame = CFrame.new(position)
+    part.Transparency = 1
+    part.CanCollide = collidable
+    part.CanTouch = false
+    part.CanQuery = true
+    part.Parent = model
+    return part
+end
+
+local function motor(parent, name, part0, part1)
+    local joint = Instance.new("Motor6D")
+    joint.Name = name
+    joint.Part0, joint.Part1 = part0, part1
+    joint.Parent = parent
+end
+
+local function create_dummy(name, position, rig_type, collidable)
+    local model = Instance.new("Model")
+    model.Name = name
+    model.Parent = folder
+    local root = collider(model, "HumanoidRootPart", Vector3.new(2, 2, 1), position, collidable)
+    local torso_name = rig_type == Enum.HumanoidRigType.R6 and "Torso" or "UpperTorso"
+    local torso = collider(model, torso_name, Vector3.new(2, 2, 1), position, collidable)
+    local head = collider(model, "Head", Vector3.new(2, 1, 1), position + Vector3.new(0, 1.5, 0), false)
+    motor(root, "RootJoint", root, torso)
+    motor(torso, "Neck", torso, head)
+    local humanoid = Instance.new("Humanoid")
+    humanoid.RequiresNeck = false
+    humanoid.RigType = rig_type
+    humanoid.HipHeight = 2
+    humanoid.Parent = model
+    model.PrimaryPart = root
+    return model, humanoid, root
+end
+
+local floor = Instance.new("Part")
+floor.Name = "LocalSafeReturnFloor"
+floor.Anchored = true
+floor.Size = Vector3.new(45, 2, 45)
+floor.CFrame = CFrame.new(30000, 999, 40000)
+floor.Transparency = 1
+floor.CanCollide = true
+floor.CanTouch = false
+floor.Parent = folder
+
+local function run_case(name, mode, rig_type, can_collide, anchored, moving_velocity, simulate_respawn, fail_actions)
+    local own_character, own_humanoid, own_root = create_dummy(
+        name .. "Own", Vector3.new(29993, 1005, 40000), Enum.HumanoidRigType.R6, true)
+    local target_character, target_humanoid, target_root = create_dummy(
+        name .. "Target", Vector3.new(30002, 1005, 40000), rig_type, can_collide)
+    if not can_collide then
+        target_humanoid.EvaluateStateMachine = false
+        for _, part in ipairs(target_character:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide = false end
+        end
+    end
+    target_root.Anchored = anchored == true
+    if moving_velocity then target_root.AssemblyLinearVelocity = moving_velocity end
+    local own = {
+        Name = "LocalDummyAttacker", UserId = 70001221, Character = own_character,
+        CharacterRemoving = remote_signal(), Role = "Murderer"
+    }
+    local target = {
+        Name = "LocalDummyTarget", UserId = 70001222, Character = target_character, Role = "Innocent"
+    }
+    local fake_players = {
+        GetPlayers = function() return {own, target} end,
+        PlayerRemoving = remote_signal()
+    }
+    local state = {
+        Running = true,
+        Build = "LocalDummyPhysics",
+        Config = {
+            FlingSpinContact = mode == "Spin",
+            FlingDownward = mode == "Downward",
+            FlingAdaptivePursuit = false
+        },
+        IsPlayerExcluded = function() return false end
+    }
+    local start_root = own_root.Position
+    local start_target = target_root.Position
+    local actual_target_collider = (target_character:FindFirstChild("Torso")
+        or target_character:FindFirstChild("UpperTorso"))
+    local initial_connections = #active_connections
+    local controller = installPlayerFling({
+        State = state,
+        Player = own,
+        Players = fake_players,
+        RunService = run_service,
+        Workspace = workspace,
+        Connect = track,
+        Clock = clock,
+        RoleFor = function(p) return p.Role end,
+        IsAlive = function(p) return p.Character and p.Character:FindFirstChildOfClass("Humanoid").Health > 0 end,
+        GetMapBounds = function() return nil end,
+        IsEliminated = function() return false end,
+        StopWeaponActions = fail_actions and function() error("intentional setup failure") end or nil
+    })
+    if name=="R6Spin" then
+        state.Fling.LastResult={StrongResponse=true,TargetDied=true}
+    end
+    local accepted, message = state.FlingPlayer(target.UserId)
+    local immediatelyDisarmed = not state.Fling.Active
+    local immediatelyRestored = not own_humanoid.PlatformStand
+    if name=="R6Spin" then
+        local activeReport=state.GetFlingReport()
+        assert(activeReport:find("Strong local target response: false",1,true)
+            and activeReport:find("Target death observed: false",1,true),
+            "a new session must not inherit last target's response or death")
+    end
+    local maximum_speed = 0
+    local maximum_displacement = 0
+    local maximum_contact_steps = 0
+    local observed_phase = state.Fling.Phase
+    for _ = 1, 45 do
+        run_service.Heartbeat:Wait()
+        maximum_speed = math.max(maximum_speed, target_root.AssemblyLinearVelocity.Magnitude)
+        maximum_displacement = math.max(maximum_displacement, (target_root.Position - start_target).Magnitude)
+        maximum_contact_steps = math.max(maximum_contact_steps, state.Fling.ContactSteps or 0)
+        if state.Fling.Phase == "Launch" then observed_phase = "Launch" end
+    end
+    local before_stop = state.GetFlingReport()
+    local replacement
+    if simulate_respawn then
+        replacement = create_dummy(name .. "Replacement", start_target + Vector3.new(5000,0,0), rig_type, true)
+        target.Character = replacement
+    end
+    state.StopFling("Local dummy case finished")
+    for _ = 1, 4 do run_service.Heartbeat:Wait() end
+    local return_error = (own_root.Position - start_root).Magnitude
+    local remaining_spin = 0
+    for _, instance in ipairs(own_character:GetDescendants()) do
+        if instance:IsA("AngularVelocity") or instance:IsA("BodyAngularVelocity") then
+            remaining_spin += 1
+        end
+    end
+    local result = {
+        Case = name, Mode = mode, Accepted = accepted, StartMessage = message,
+        Status = state.Fling.Status, ObservedPhase = observed_phase,
+        Steps = maximum_contact_steps,
+        TargetDisplacement = math.floor(maximum_displacement * 100) / 100,
+        TargetPeakSpeed = math.floor(maximum_speed * 100) / 100,
+        ReturnError = math.floor(return_error * 100) / 100,
+        LeftoverSpinners = remaining_spin,
+        RestoredPlatformStand = own_humanoid.PlatformStand,
+        RestoredHumanoidState = tostring(own_humanoid:GetState()),
+        RootCollisionRestored = own_root.CanCollide,
+        RootGroupRestored = own_root.CollisionGroup,
+        TargetRootCollision = target_root.CanCollide,
+        TargetTorsoCollision = actual_target_collider and actual_target_collider.CanCollide,
+        Report = before_stop,
+        FinalReportedDisplacement = state.Fling.LastResult and state.Fling.LastResult.Displacement,
+    }
+    state.Running = false
+    for index = #active_connections, initial_connections + 1, -1 do
+        active_connections[index]:Disconnect()
+        active_connections[index] = nil
+    end
+    own_character:Destroy()
+    target_character:Destroy()
+    if replacement then replacement:Destroy() end
+    table.insert(outputs, result)
+    assert(result.LeftoverSpinners == 0, name .. ": spinner survived cleanup")
+    assert(not result.RestoredPlatformStand, name .. ": attacker remained immobilized")
+    assert(result.RestoredHumanoidState ~= "Enum.HumanoidStateType.Physics",
+        name .. ": attacker remained in Physics state")
+    if fail_actions then
+        assert(not accepted and message:find("intentional setup failure",1,true)
+            and immediatelyDisarmed and immediatelyRestored and maximum_contact_steps==0,
+            name .. ": setup failure must disarm and restore before FlingPlayer returns")
+    elseif anchored then
+        assert(not accepted and maximum_contact_steps == 0,
+            name .. ": anchored target should be rejected before contact")
+    elseif not can_collide then
+        assert(accepted and maximum_contact_steps == 0,
+            name .. ": no-collider target should pause before physical contact")
+    else
+        assert(accepted and observed_phase == "Launch" and maximum_contact_steps >= 3,
+            name .. ": attack never entered repeated physical contact")
+        assert(maximum_displacement > 8 and maximum_speed > 50,
+            name .. ": target received no measurable physics impulse")
+        assert(return_error < 1, name .. ": attacker did not return safely")
+        if simulate_respawn then
+            assert(result.FinalReportedDisplacement and result.FinalReportedDisplacement < maximum_displacement + 100,
+                name .. ": a new rig's spawn must not be reported as an impulse")
+        end
+    end
+end
+
+local function run_bounded_case(damage_during_third)
+    local own_character, own_humanoid, own_root = create_dummy(
+        "BoundedOwn", Vector3.new(29993,1005,40000), Enum.HumanoidRigType.R6, true)
+    local target_character = create_dummy(
+        "BoundedTarget", Vector3.new(30002,1005,40000), Enum.HumanoidRigType.R6, true)
+    local own = {Name="BoundedOwn", UserId=70001301, Character=own_character,
+        CharacterRemoving=remote_signal()}
+    local target = {Name="BoundedTarget", UserId=70001302, Character=target_character}
+    local now,step=100,nil
+    local state={Running=true,Build="LocalDummyPhysics",Config={
+        FlingSpinContact=true,FlingAdaptivePursuit=false
+    },IsPlayerExcluded=function() return false end}
+    local fakePlayers={GetPlayers=function() return {own,target} end,PlayerRemoving=remote_signal()}
+    installPlayerFling({
+        State=state,Player=own,Players=fakePlayers,RunService=run_service,
+        Workspace=workspace,Clock=function() return now end,
+        Connect=function(signal,callback)
+            if signal == run_service.PreSimulation then step=callback end
+            return {Disconnect=function() end}
+        end,
+        RoleFor=function() return "Innocent" end,
+        IsAlive=function() return true end,
+        GetMapBounds=function() return nil end,
+        IsEliminated=function() return false end
+    })
+    local accepted=state.FlingPlayer(target.UserId)
+    assert(accepted and step~=nil, "bounded case did not start")
+    for burst=1,3 do
+        if burst==3 and damage_during_third then
+            own_humanoid.Health-=10
+            now+=.03
+            step()
+            assert(state.Fling.Phase=="Recover", "damage during third burst must recover")
+            now+=1.27
+            step()
+        else
+            now+=state.Fling.SpinBurstDuration+0.01
+            step()
+        end
+        if burst<3 then
+            assert(state.Fling.Phase=="Recover", "burst did not enter controlled recovery")
+            now+=state.Fling.RecoveryDuration+0.01
+            step()
+            assert(state.Fling.Phase=="Launch", "burst did not resume after recovery")
+        end
+    end
+    local result=state.Fling.LastResult
+    assert(not state.Fling.Active and result and result.Bursts==3,
+        "three bursts must end the session even if the target survives")
+    assert(not own_humanoid.PlatformStand, "bounded stop left the attacker immobile")
+    assert(not own_root:FindFirstChild("MM2ContactSpin"),
+        "bounded stop left the spin constraint attached")
+    table.insert(outputs,{Case=damage_during_third and "BoundedDamageRecovery" or "BoundedThreeBurst",Accepted=true,
+        Bursts=result.Bursts,Status=state.Fling.Status,LeftoverSpinners=0})
+    own_character:Destroy()
+    target_character:Destroy()
+end
+
+local function run_replaced_root_case()
+    local own_character, own_humanoid, own_root = create_dummy(
+        "RootReplacedOwn", Vector3.new(29993,1005,40000), Enum.HumanoidRigType.R6, true)
+    local target_character = create_dummy(
+        "RootReplacedTarget", Vector3.new(30002,1005,40000), Enum.HumanoidRigType.R6, true)
+    local own={Name="RootReplacedOwn",UserId=70001401,Character=own_character,
+        CharacterRemoving=remote_signal()}
+    local target={Name="RootReplacedTarget",UserId=70001402,Character=target_character}
+    local state={Running=true,Build="LocalDummyPhysics",Config={
+        FlingSpinContact=true,FlingAdaptivePursuit=false
+    },IsPlayerExcluded=function()return false end}
+    installPlayerFling({
+        State=state,Player=own,Players={GetPlayers=function()return {own,target} end,PlayerRemoving=remote_signal()},
+        RunService=run_service,Workspace=workspace,Clock=clock,
+        Connect=function()return {Disconnect=function()end}end,
+        RoleFor=function()return "Innocent"end,
+        IsAlive=function()return true end,
+        GetMapBounds=function()return nil end,
+        IsEliminated=function()return false end
+    })
+    assert(state.FlingPlayer(target.UserId), "root replacement case did not start")
+    own_root.Name="RetiredRoot"
+    local new_root=collider(own_character,"HumanoidRootPart",Vector3.new(2,2,1),own_root.Position,true)
+    own_character.PrimaryPart=new_root
+    own_root.Parent=nil
+    state.StopFling("Original root retired")
+    assert(not state.Fling.Active and not own_humanoid.PlatformStand,
+        "replaced root must disarm and release PlatformStand")
+    assert(own_humanoid:GetState()~=Enum.HumanoidStateType.Physics,
+        "replaced root must exit Physics state")
+    table.insert(outputs,{Case="RootReplacedCleanup",Accepted=true,
+        Status=state.Fling.Status,LeftoverSpinners=0})
+    own_root:Destroy()
+    own_character:Destroy()
+    target_character:Destroy()
+end
+
+local success, failure = xpcall(function()
+    run_case("R6Spin", "Spin", Enum.HumanoidRigType.R6, true, false)
+    run_case("R15Spin", "Spin", Enum.HumanoidRigType.R15, true, false)
+    run_case("MovingR15Spin", "Spin", Enum.HumanoidRigType.R15, true, false, Vector3.new(0, 0, 45))
+    run_case("FastMovingR6Spin", "Spin", Enum.HumanoidRigType.R6, true, false, Vector3.new(0, 0, 120))
+    run_case("RespawnTelemetry", "Spin", Enum.HumanoidRigType.R6, true, false, nil, true)
+    run_case("SetupFailure", "Spin", Enum.HumanoidRigType.R6, true, false, nil, false, true)
+    run_case("NoncollidableSpin", "Spin", Enum.HumanoidRigType.R6, false, false)
+    run_case("AnchoredSpin", "Spin", Enum.HumanoidRigType.R6, true, true)
+    run_bounded_case()
+    run_bounded_case(true)
+    run_replaced_root_case()
+end, debug.traceback)
+
+for _, connection in ipairs(active_connections) do connection:Disconnect() end
+folder:Destroy()
+getgenv().MM2FlingDummyTest = {Completed = true, Success = success, Error = failure, Cases = outputs}
+print("[MM2 Fling Dummy] complete = ", success, " cases = ", #outputs)

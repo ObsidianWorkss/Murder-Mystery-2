@@ -17977,6 +17977,10 @@ State.Config.ExperimentalInvisibility = false
 -- Restore experimental targeting preferences; safety checks still apply.
 State.Config.TargetSideShot = State.Config.TargetSideShot==true
 State.Config.KnifeTargetSideShot = State.Config.KnifeTargetSideShot==true
+-- Overhead geometry is evaluated automatically in P/M-mode now.
+-- Retire the two old opt-in switches without changing other preferences.
+State.Config.GunOverheadSources=nil
+State.Config.KnifeOverheadSources=nil
 if type(State.Config.TargetSideStuds)~="number" or State.Config.TargetSideStuds~=State.Config.TargetSideStuds
     or math.abs(State.Config.TargetSideStuds)==math.huge then State.Config.TargetSideStuds=10 end
 State.Config.TargetSideStuds=math.clamp(math.floor(State.Config.TargetSideStuds+.5),3,1000)
@@ -21236,6 +21240,42 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
     local function gapAt(flight)
         return (positionAt(ping + flight) - origin).Magnitude - speed * flight
     end
+    -- A uniform 32-slot search across an eight-second horizon can miss a
+    -- crossing that lasts only a few milliseconds. Solve the straight-motion
+    -- case analytically first and verify its actual trajectory residual;
+    -- curves, wall constraints and bounce motion retain the bounded search.
+    local first=positionAt(ping)
+    local second=positionAt(ping+.008)
+    local third=positionAt(ping+.016)
+    local step=second-first
+    if ((third-second)-step).Magnitude<=.001 then
+        local velocity=step/.008
+        local displacement=first-origin
+        local a=velocity:Dot(velocity)-speed*speed
+        local b=2*displacement:Dot(velocity)
+        local c=displacement:Dot(displacement)
+        local candidate
+        local function accept(t)
+            if type(t)=="number" and t==t and t>=0 and t<=horizon
+                and (not candidate or t<candidate) then candidate=t end
+        end
+        if c<=1e-10 then
+            accept(0)
+        elseif math.abs(a)<1e-8 then
+            if math.abs(b)>1e-8 then accept(-c/b) end
+        else
+            local discriminant=b*b-4*a*c
+            if discriminant>=0 then
+                local root=math.sqrt(discriminant)
+                accept((-b-root)/(2*a))
+                accept((-b+root)/(2*a))
+            end
+        end
+        if candidate and math.abs(gapAt(candidate))
+            <=math.max(.03,speed*candidate*.0005) then
+            return ping+candidate
+        end
+    end
     local low,lowGap=0,gapAt(0)
     if lowGap<=0 then return ping end
     -- Inspect every interval in chronological order. A jump can create a
@@ -21761,7 +21801,15 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
             Transition = record.HumanoidState ~= state or (record.VerticalResetUntil and os.clock() < record.VerticalResetUntil),
             Interval = record.Interval, PreviousInterval = record.PreviousInterval, Gravity = workspace.Gravity})
     local gravity = workspace.Gravity
-    local observed = State.ResolveObservedAimMotion(record,velocity,cap,airborne,os.clock(),gravity)
+    -- A new, directly reported knife reversal must not be overwritten by
+    -- two older, internally consistent position-velocity samples.
+    local freshKnifeTurn=wallAware=="CeilingOnly"
+        and source:find("FreshReportedTurn",1,true)~=nil
+    local observedRecord=record
+    if freshKnifeTurn then observedRecord=nil end
+    local observed = State.ResolveObservedAimMotion(
+        observedRecord,velocity,cap,airborne,os.clock(),gravity)
+    if freshKnifeTurn then source ..= "+LiveTurn" end
     velocity,cap = observed.Velocity,observed.Cap
     if observed.Fast then source ..= "+VerifiedFast" end
     if observed.ControlledVertical then source ..= "+ControlledVertical" end
@@ -21913,6 +21961,21 @@ function State.TestObservedAimIntegration()
         local jump=ballistic(.1)
         result.JumpGravityError=math.abs(jump.Y-(root.Position.Y+4.2152-.5*workspace.Gravity*.01))
         result.JumpIsBallistic=not State.LastAimMotionPolicy.ControlledVertical
+        root.Anchored=false
+        root.AssemblyLinearVelocity=Vector3.new(-16,0,0)
+        local reversalRecord={Root=root,Time=os.clock(),Current=Vector3.new(40,0,0),
+            Previous=Vector3.new(40,0,0),Reported=Vector3.new(40,0,0),
+            PreviousReported=Vector3.new(40,0,0),Interval=.02,PreviousInterval=.02,
+            History={{Time=os.clock()-.04,Velocity=Vector3.new(40,0,0)},
+                {Time=os.clock()-.02,Velocity=Vector3.new(40,0,0)}}}
+        local reversed,_,reversalSource=motionPredictor(root,root,root.Position,
+            "CeilingOnly",reversalRecord)
+        local displacement=reversed(.05)-root.Position
+        result.KnifeReversalReportedX=State.RootPointVelocity(root).X
+        result.KnifeReversalDisplacementX=displacement.X
+        result.KnifeReversalSource=reversalSource
+        result.KnifeReversalPreserved=displacement.X<-.4
+            and reversalSource:find("LiveTurn",1,true)~=nil
         local staleLead,staleReason=State.GunPredictionLead({ReceiveAge=.3},{Stationary=true},.04)
         local freshLead,freshReason=State.GunPredictionLead({ReceiveAge=.01},{Stationary=true},.04)
         result.StaleStationaryRejected=staleLead==nil and staleReason=="StaleTarget"
@@ -21920,6 +21983,7 @@ function State.TestObservedAimIntegration()
         result.OK=result.FastFlightError<.01 and result.VerifiedFastSource and result.ControlledFlight
             and result.JumpGravityError<.01 and result.JumpIsBallistic
             and result.StaleStationaryRejected and result.FreshStationaryUnchanged
+            and result.KnifeReversalPreserved
     end)
     folder:Destroy()
     if not ok then result.OK,result.Error=false,tostring(message) end
@@ -22211,8 +22275,10 @@ local function predict(part, root, origin, kind, item, samplePosition, gunProfil
     end
     local speed=item and item:GetAttribute("ProjectileSpeed")
     if not validSpeed(speed) then speed=item and item:GetAttribute("KnifeSpeed") end
-    if not validSpeed(speed) then speed=State.ObservedKnifeSpeed end
     if not validSpeed(speed) then speed=State.Config.KnifeSpeed end
+    -- An unrelated tagged knife can update ObservedKnifeSpeed. Prefer this
+    -- tool's attributes and the saved configured speed over a global sample.
+    if not validSpeed(speed) then speed=State.ObservedKnifeSpeed end
     if not validSpeed(speed) then return nil,nil,airborne,source.."+UnknownKnifeSpeed",positionAt end
     local observationDelay,delaySource=State.AimObservationDelay(root)
     if not observationDelay then
@@ -24097,7 +24163,9 @@ end
 local function targetSideEffectiveLimit(value)
     return State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT or targetSideStudLimit(value)
 end
-local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,allowDistantSource)
+State.OverheadOriginEngine="AdaptiveOrigin-v3"
+local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,
+    allowDistantSource,allowOverhead)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
@@ -24130,8 +24198,17 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
         {side,3},{-side,3},
     }
     local candidates,seen={},{}
-    for _,choice in ipairs(directions) do
-        local direction,distance=choice[1],choice[2]
+    local overheadOverlap
+    if allowOverhead then
+        overheadOverlap=OverlapParams.new()
+        overheadOverlap.FilterType=Enum.RaycastFilterType.Exclude
+        overheadOverlap.FilterDescendantsInstances={
+            targetCharacter,player.Character
+        }
+        overheadOverlap.RespectCanCollide=true
+        overheadOverlap.MaxParts=1
+    end
+    local function tryDirection(direction,distance,overhead)
         local origin=bodyPosition-direction*distance
         local key=("%d/%d/%d"):format(math.floor(origin.X*100+.5),
             math.floor(origin.Y*100+.5),math.floor(origin.Z*100+.5))
@@ -24141,12 +24218,63 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
             -- origin would start inside cover. Use the SAME invisible-hitbox
             -- rule as the forward assisted gun ray, not raw Workspace:Raycast
             -- (which otherwise rejects fully transparent collidable parts).
-            if clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
+            local originFree=true
+            if overhead then
+                local ok,overlap=pcall(function()
+                    return workspace:GetPartBoundsInRadius(origin,.35,overheadOverlap)
+                end)
+                originFree=ok and #overlap==0
+            end
+            if originFree and clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
                 and clearPath(bodyPosition,origin-direction*.25,targetCharacter,true,true)
                 and clearPath(origin,bodyPosition,targetCharacter,true,true) then
-                table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),Studs=distance})
+                table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),
+                    Studs=distance,Overhead=overhead==true})
             end
         end
+    end
+    if allowOverhead then
+        -- Keep the source above the avatar's actual crown, not a fixed world
+        -- height. A future predicted torso preserves the same head clearance.
+        -- A roof or narrow opening simply rejects unsuitable candidates via
+        -- the normal path and overlap checks below. Cap extra geometry work.
+        local crownHeight=3
+        if targetCharacter.FindFirstChild then
+            local head=targetCharacter:FindFirstChild("Head")
+            local torso=targetCharacter:FindFirstChild("UpperTorso")
+                or targetCharacter:FindFirstChild("Torso")
+                or targetCharacter:FindFirstChild("LowerTorso")
+            if head and torso and head:IsA("BasePart") and torso:IsA("BasePart") then
+                local crown=head.Position.Y+head.Size.Y*.5
+                crownHeight=math.max(3,crown-torso.Position.Y
+                    +math.max(.6,head.Size.Y*.35))
+            end
+        end
+        local heightCap=math.min(maxStuds,12)
+        if crownHeight<=heightCap then
+            for _,extra in ipairs({0,1.5,3}) do
+                local height=crownHeight+extra
+                if height<=heightCap then
+                    tryDirection(-Vector3.yAxis,height,true)
+                end
+            end
+        end
+    end
+    for _,choice in ipairs(directions) do
+        tryDirection(choice[1],choice[2],false)
+    end
+    if allowOverhead then
+        -- Choose the shortest locally valid flight first, whether overhead
+        -- or standard. Keep standard origins ahead on equal-length paths.
+        table.sort(candidates,function(a,b)
+            local aDistance=(a.Frame.Position-bodyPosition).Magnitude
+            local bDistance=(b.Frame.Position-bodyPosition).Magnitude
+            if math.abs(aDistance-bDistance)<.001 then
+                if a.Overhead~=b.Overhead then return not a.Overhead end
+                return a.Studs<b.Studs
+            end
+            return aDistance<bDistance
+        end)
     end
     return candidates
 end
@@ -24157,8 +24285,9 @@ local function targetSideGunFrame(muzzleFrame,bodyPosition,targetCharacter,maxDi
 end
 local function targetSideScanMessage(scan)
     if scan.Selected then
-        return ("Origin selected: %d studs (max %d). Server acceptance unverified")
-            :format(scan.SelectedStuds or 10,scan.RequestedStuds or 10)
+        return ("%s origin selected: %d studs (max %d). Server acceptance unverified")
+            :format(scan.SelectedOverhead and "Overhead" or "Standard",
+                scan.SelectedStuds or 10,scan.RequestedStuds or 10)
     end
     if scan.Eligible==0 then return "No eligible gun target in this round" end
     if scan.WithTorso==0 then return "Eligible targets have no available torso" end
@@ -24458,7 +24587,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                     and targetSideTriggerEligible(torso,onScreenOnly)
                 if torso and not onScreen then scan.ScreenRejected+=1 end
                 local candidates=torso and onScreen and targetSideGunFrames(
-                    muzzleFrame,torso.Position,char,scan.RequestedStuds) or {}
+                    muzzleFrame,torso.Position,char,scan.RequestedStuds,nil,
+                    true) or {}
                 if #candidates>0 then
                     scan.OpenOrigin+=1
                     for candidateIndex=1,math.min(4,#candidates) do
@@ -24477,6 +24607,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                             if not bestScore or score<bestScore then
                                 bestScore=score
                                 scan.SelectedStuds=candidate.Studs
+                                scan.SelectedOverhead=candidate.Overhead==true
                                 alternateFrame,alternateTarget,alternateName,alternateSolution=
                                     candidate.Frame,CFrame.new(solution.Position),other.Name,solution
                             end
@@ -25161,7 +25292,11 @@ end
 local function scanWeaponContacts()
     local now=os.clock()
     for _,record in pairs(State.WeaponHandlers) do
-        if not record.NextBladeScanRetryAt or now>=record.NextBladeScanRetryAt then
+        -- Inactive guns and idle knives need no expensive per-frame pcall/sweep.
+        -- A completed stab still gets one final pass to clear its saved blade frame.
+        if record.Kind=="Knife" and (record.BladeFrame or record.AuraStab
+            or now<=(record.StabbingUntil or 0))
+            and (not record.NextBladeScanRetryAt or now>=record.NextBladeScanRetryAt) then
             local ok=pcall(scanStabContacts,record)
             if ok then
                 record.NextBladeScanRetryAt=nil
@@ -25464,13 +25599,19 @@ function State.GetKnifeFullBodySnapshot()
 end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
 -- authoritative. This mode only tests locally clear candidate origins.
+State.KnifeMagicEngine="MovingOrigin-v6-Adaptive"
 local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
     local maxStuds=targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds)
     local invis=State.Invis
     local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
-        SolveErrors=0,Selected=false,RequestedStuds=maxStuds,
+        SolveErrors=0,MovingRefinements=0,MovingShiftStuds=0,FutureCandidates=0,
+        Solves=0,BudgetExceeded=false,
+        Selected=false,RequestedStuds=maxStuds,
         InvisibilityPhase=invis and invis.Phase or "Off",OtherClientsVerified=false}
     local best,foundFrame,foundTarget,foundSolution,foundName
+    -- Unlike ordinary aimPoint(), this alternate-origin path used to read
+    -- the last background motion sample. Refresh before predicting a runner.
+    sampleMotion(os.clock(),true)
     for _,other in ipairs(Players:GetPlayers()) do
         if other~=player and (not strict or other==chargedTarget)
             and alive(other) and not State.IsPlayerExcluded(other)
@@ -25483,33 +25624,155 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
             if torso then
                 scan.Eligible+=1
                 local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
-                    maxStuds,invis and invis.Active==true)
-                if #candidates>0 then scan.OpenOrigin+=1 end
-                for i=1,math.min(9,#candidates) do
+                    maxStuds,invis and invis.Active==true,true)
+                -- If the current torso's origins are blocked while the
+                -- opponent is running toward an opening, seed a few candidates
+                -- around the predicted torso as well. The existing wall checks
+                -- still apply to every source and outgoing knife trajectory.
+                local root=char:FindFirstChild("HumanoidRootPart")
+                local history=State.Motion and State.Motion[other]
+                local reported=root and root.AssemblyLinearVelocity
+                local observed=history and history.Current
+                local moving=reported and reported.Magnitude>3
+                    or observed and observed.Magnitude>3
+                if root and moving then
+                    local ok,_,lead,airborne,source,at,speed,delay=pcall(predict,
+                        torso,root,muzzleFrame.Position,"Knife",record.Item,torso.Position)
+                    if ok and type(at)=="function" and type(speed)=="number" and speed>=20 then
+                        local maxLead=State.Config.MaxLead
+                        if type(maxLead)~="number" or maxLead~=maxLead or maxLead<.05
+                            or maxLead==math.huge then maxLead=8 end
+                        local horizon=math.clamp((delay or .08)+math.min(10,maxStuds)/speed,
+                            0,math.min(maxLead,.65))
+                        local forecastOK,point=pcall(at,horizon)
+                        if forecastOK and typeof(point)=="Vector3" and point.X==point.X
+                            and point.Y==point.Y and point.Z==point.Z
+                            and math.abs(point.X)<1e7 and math.abs(point.Y)<1e7
+                            and math.abs(point.Z)<1e7
+                            and (point-torso.Position).Magnitude>.75 then
+                            local forward=targetSideGunFrames(muzzleFrame,point,char,
+                                maxStuds,invis and invis.Active==true,true)
+                            scan.FutureCandidates=#forward
+                            if #forward>0 then
+                                local combined={}
+                                for i=1,math.min(2,#forward) do
+                                    forward[i].PredictedTorso=point
+                                    combined[#combined+1]=forward[i]
+                                end
+                                -- Keep every original candidate. Dropping the
+                                -- sixth current origin used to miss clear gaps.
+                                for i=1,math.min(9,#candidates) do
+                                    combined[#combined+1]=candidates[i]
+                                end
+                                candidates=combined
+                            end
+                        end
+                    end
+            end
+            if #candidates>0 then scan.OpenOrigin+=1 end
+            -- Try the shortest already-validated local projectile routes
+            -- first. This reduces predicted in-flight exposure without adding
+            -- geometry queries or changing the candidate origin limits.
+            table.sort(candidates,function(a,b)
+                local aBody=a.PredictedTorso or torso.Position
+                local bBody=b.PredictedTorso or torso.Position
+                local aFlight=(a.Frame.Position-aBody).Magnitude
+                local bFlight=(b.Frame.Position-bBody).Magnitude
+                if math.abs(aFlight-bFlight)<.001 then
+                    return a.PredictedTorso~=nil and b.PredictedTorso==nil
+                end
+                return aFlight<bFlight
+            end)
+            for i=1,math.min(11,#candidates) do
+                    if scan.Solves>=18 or os.clock()-scan.At>.04 then
+                        scan.BudgetExceeded=true
+                        break
+                    end
                     local candidate=candidates[i]
                     scan.CandidatesTried+=1
-                    local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,torso.Position,char)
+                    local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,
+                        candidate.PredictedTorso or torso.Position,char)
                     if not unobstructed then
                         scan.WallRejected+=1
                     else
+                        scan.Solves+=1
                         local ok,solution=pcall(chooseTarget,"Knife",candidate.Frame.Position,
                             record.Item,other,true,false)
                         if not ok then scan.SolveErrors+=1 end
                         if ok and solution and solution.Player==other
-                            and solution.Character==char and typeof(solution.Position)=="Vector3"
-                            and not State.ExcludedPlayerInShotPath(candidate.Frame.Position,solution.Position) then
-                            local clear=knifeProjectilePathClear(candidate.Frame.Position,solution.Position,char)
+                            and solution.Character==char and typeof(solution.Position)=="Vector3" then
+                            local selectedFrame=candidate.Frame
+                            local valid=true
+                            -- Correct only motion beyond the seed's forecast.
+                            -- Future-seeded origins already followed the target
+                            -- forward; adding all travel a second time overshot.
+                            local seedShift=candidate.PredictedTorso
+                                and candidate.PredictedTorso-torso.Position or Vector3.zero
+                            local currentShift=Vector3.zero
+                            if typeof(solution.BodyPoint)=="Vector3" then
+                                -- At most two extra full body scans per candidate.
+                                -- Moving-target correction must not create a
+                                -- long frame stall while the knife releases.
+                                for _=1,2 do
+                                    local desiredShift=solution.Position-solution.BodyPoint-seedShift
+                                    if desiredShift.Magnitude<0.75
+                                        or (desiredShift-currentShift).Magnitude<0.5 then break end
+                                    local shiftedOrigin=candidate.Frame.Position+desiredShift
+                                    if not clearPath(muzzleFrame.Position,shiftedOrigin,char,true,true) then
+                                        scan.WallRejected+=1
+                                        valid=false
+                                        break
+                                    end
+                                    if scan.Solves>=18 or os.clock()-scan.At>.04 then
+                                        scan.BudgetExceeded=true
+                                        valid=false
+                                        break
+                                    end
+                                    scan.Solves+=1
+                                    local solved,fresh=pcall(chooseTarget,"Knife",shiftedOrigin,
+                                        record.Item,other,true,false)
+                                    if not solved then scan.SolveErrors+=1 end
+                                    if not solved or not fresh or fresh.Player~=other
+                                        or fresh.Character~=char or typeof(fresh.Position)~="Vector3" then
+                                        valid=false
+                                        break
+                                    end
+                                    -- Validate the freshly solved trajectory,
+                                    -- not the previous prediction's stale ray.
+                                    if not knifeProjectilePathClear(shiftedOrigin,fresh.Position,char)
+                                        or State.ExcludedPlayerInShotPath(shiftedOrigin,fresh.Position) then
+                                        scan.WallRejected+=1
+                                        valid=false
+                                        break
+                                    end
+                                    selectedFrame=CFrame.lookAt(shiftedOrigin,fresh.Position)
+                                    solution=fresh
+                                    currentShift=desiredShift
+                                    scan.MovingRefinements+=1
+                                end
+                            end
+                            local origin=selectedFrame.Position
+                            local clear=valid and not State.ExcludedPlayerInShotPath(origin,solution.Position)
+                                and knifeProjectilePathClear(origin,solution.Position,char)
                             if not clear then
-                                scan.WallRejected+=1
+                                if valid then scan.WallRejected+=1 end
                             else
                                 local score=strict and (solution.CursorDistance or 0)
                                     or (torso.Position-muzzleFrame.Position).Magnitude
                                 if not best or score<best then
                                     best=score
                                     foundFrame,foundTarget,foundSolution,foundName=
-                                        candidate.Frame,CFrame.new(solution.Position),solution,other.Name
+                                        selectedFrame,CFrame.new(solution.Position),solution,other.Name
                                     scan.SelectedStuds=candidate.Studs
-                                    scan.SourceDisplacement=(candidate.Frame.Position-muzzleFrame.Position).Magnitude
+                                    scan.SelectedOverhead=candidate.Overhead==true
+                                    scan.SourceDisplacement=(origin-muzzleFrame.Position).Magnitude
+                                    scan.MovingShiftStuds=(seedShift+currentShift).Magnitude
+                                    local projectileSpeed=solution.KnifePredictionSpeed
+                                        or State.ObservedKnifeSpeed or State.Config.KnifeSpeed
+                                    if type(projectileSpeed)=="number" and projectileSpeed>0 then
+                                        scan.EstimatedFlightMs=(solution.Position-origin).Magnitude
+                                            /projectileSpeed*1000
+                                    end
                                 end
                                 break
                             end
@@ -25520,11 +25783,15 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict)
         end
     end
     scan.Selected=foundFrame~=nil
-    scan.Status=scan.Selected and ("Origin: %d studs; handle displacement %.1f studs. Server hit unknown")
-        :format(scan.SelectedStuds or 0,scan.SourceDisplacement or 0)
+    scan.ElapsedMs=(os.clock()-scan.At)*1000
+    scan.Status=scan.Selected and (("%s candidate offset: %d studs; handle displacement %.1f studs; motion lead %.1f studs; estimated flight %.0f ms. Server hit unknown")
+        :format(scan.SelectedOverhead and "Overhead" or "Standard",
+            scan.SelectedStuds or 0,scan.SourceDisplacement or 0,
+            scan.MovingShiftStuds or 0,scan.EstimatedFlightMs or 0))
         or scan.Eligible==0 and "No eligible knife opponent"
         or scan.OpenOrigin==0 and "No locally clear knife origin"
-        or scan.WallRejected>0 and "All valid knife paths hit cover or a wall edge"
+        or scan.BudgetExceeded and "Magic throw scan budget exhausted; try again after movement settles"
+        or scan.WallRejected>0 and "No selected trajectory; at least one path hit cover"
         or scan.SolveErrors>0 and "Knife prediction failed for candidate origins"
         or "Clear origins exist but none passed knife trajectory checks"
     State.LastKnifeTargetSideScan=scan
@@ -25536,7 +25803,7 @@ local function startThrow(record, preferred, strict, canRelease)
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Knife") then return false end
     if not ready(record) then knifeFeedback("Equip a ready knife to throw"); return false end
     if State.Config.KnifeTargetSideShot and not State.Config.KnifeAim then
-        knifeFeedback("Enable knife prediction before using experimental wall-safe throws")
+        knifeFeedback("Enable knife prediction before using wall-safe throws")
         return false
     end
     if strict and not State.Config.KnifeAim then knifeFeedback("Turn on Knife throw prediction for auto attack"); return false end
@@ -25571,12 +25838,17 @@ local function startThrow(record, preferred, strict, canRelease)
     record.StabbingUntil=0
     record.AuraStab=false
     local sent=false
+    local magicScan
     State.KnifeFeedback=nil
     State.LastKnifeInput={Action="Throw",Target=chargedTarget and chargedTarget.Name}
     local function cancel(message)
         if record.ThrowToken~=token then return end
         record.Charging=false
         if not sent then record.LastThrow=-math.huge end
+        if magicScan then
+            magicScan.DispatchStatus="Cancelled before dispatch"
+            magicScan.DispatchReason=message
+        end
         pcall(stopTracks,record)
         if message then knifeFeedback(message) end
     end
@@ -25599,7 +25871,7 @@ local function startThrow(record, preferred, strict, canRelease)
                 cancel("Throw cancelled: knife prediction disabled"); return
             end
             if State.Config.KnifeTargetSideShot and not State.Config.KnifeAim then
-                cancel("Throw cancelled: experimental wall-safe knife prediction disabled")
+                cancel("Throw cancelled: wall-safe knife prediction disabled")
                 return
             end
             local originFrame=handle.CFrame
@@ -25612,6 +25884,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if State.Config.KnifeTargetSideShot and State.Config.KnifeAim then
                 local alternate,aimFrame,aimSolution,aimName=
                     targetSideKnifeThrow(record,originFrame,chargedTarget,strict)
+                magicScan=State.LastKnifeTargetSideScan
                 if alternate and aimFrame then
                     originFrame,targetFrame,solution,targetName=alternate,aimFrame,aimSolution,aimName
                     usingAlternate=true
@@ -25623,9 +25896,9 @@ local function startThrow(record, preferred, strict, canRelease)
                     -- Allow only a *validated enemy-assisted* real-handle
                     -- fallback, never an unrestricted cursor throw in M-mode.
                     requireAssistedHandle=true
-                    if State.LastKnifeTargetSideScan then
-                        State.LastKnifeTargetSideScan.FallbackHandle=true
-                        State.LastKnifeTargetSideScan.Status="Experimental origin unavailable; trying actual handle"
+                    if magicScan then
+                        magicScan.FallbackHandle=true
+                        magicScan.DispatchStatus="Checking the actual equipped handle"
                     end
                 end
             end
@@ -25807,6 +26080,12 @@ local function startThrow(record, preferred, strict, canRelease)
             if not ready(record) or record.ThrowToken~=token then cancel(); return end
             remote:FireServer(originFrame,targetFrame)
             sent=true
+            if magicScan then
+                magicScan.DispatchStatus=usingAlternate
+                    and "Alternate-origin request sent; server outcome unknown"
+                    or "Real-handle fallback request sent; server outcome unknown"
+                magicScan.RequestedAt=os.clock()
+            end
             record.Charging=false
             State.Stats.KnifeRequests+=1
             State.LastRequest={Weapon="Knife",Target=targetName,Position=targetFrame.Position,
@@ -25816,10 +26095,11 @@ local function startThrow(record, preferred, strict, canRelease)
                 VelocitySource=solution and solution.VelocitySource,ManualFallback=manual,
                 FloorCorrected=manualLift,OriginMode=sourceMode,OriginStuds=sourceStuds,
                 SentAt=os.clock()}
-            knifeFeedback(manual and "Knife thrown toward your cursor (no clear assist target)"
-                or usingAlternate and ("Experimental knife origin %d studs; server hit unconfirmed")
+            knifeFeedback(manual and "Knife request sent toward cursor (hit unconfirmed)"
+                or usingAlternate and ("Knife request sent from %d-stud candidate; hit unconfirmed")
                     :format(sourceStuds or 0)
-                or targetName and ("Knife thrown toward "..targetName) or "Knife throw sent")
+                or targetName and ("Knife request sent toward "..targetName.."; hit unconfirmed")
+                or "Knife request sent; hit unconfirmed")
             stopTracks(record); playTrack(record,"ThrowKnife")
             local sound=handle:FindFirstChild("Throw")
             if sound and sound:IsA("Sound") then sound:Play() end
@@ -27846,6 +28126,7 @@ function State.Destroy()
     if State.FakeLagWalk and State.FakeLagWalk.Stop then
         State.FakeLagWalk.Stop(true) -- Unloading must not erase the saved feature preference.
     end
+    if State.AvatarEmotes then State.AvatarEmotes.Stop() end
     if State.SheriffShotDodge and State.SheriffShotDodge.Stop then
         State.SheriffShotDodge.Stop(true) -- Unload is not a change to the user's saved toggle.
     end
@@ -28006,6 +28287,19 @@ end
 installPerformancePreset({State=State,UpdateVisuals=function() updateESP(); updateThreat(); updateGunESP() end})
 end
 local elapsed, pingElapsed = 0, 0
+local function timedBackground(name,callback)
+    local started=os.clock()
+    callback()
+    local spent=(os.clock()-started)*1000
+    local perf=State.Performance
+    if spent>(perf.BackgroundPeakMs or 0) then
+        perf.BackgroundPeakMs,perf.BackgroundPeakJob=spent,name
+    end
+    if spent>=12 then
+        perf.SlowBackgroundJobs=(perf.SlowBackgroundJobs or 0)+1
+        perf.LastSlowBackgroundJob=name
+    end
+end
 connect(RunService.Heartbeat, function(dt)
     if dt>=1/30 then
         State.Performance.SlowFrames=(State.Performance.SlowFrames or 0)+1
@@ -28045,15 +28339,15 @@ connect(RunService.Heartbeat, function(dt)
     end
     if State.SaveSettings and os.clock() - (State.Settings.CheckedAt or -math.huge) >= 2 then
         State.Settings.CheckedAt = os.clock()
-        State.SaveSettings()
+        timedBackground("SettingsSave",State.SaveSettings)
     end
     expirePendingGun(os.clock())
-    State.FeatureGuard.Run("Weapons",syncWeapons)
+    timedBackground("WeaponSync",function() State.FeatureGuard.Run("Weapons",syncWeapons) end)
     if os.clock()>=(State.NextVisualUpdate or 0) then
         State.NextVisualUpdate=os.clock()+State.GetBackgroundInterval(.2)
-        State.RefreshVisuals()
+        timedBackground("Visuals",State.RefreshVisuals)
     end
-    State.FeatureGuard.Run("GunPickup",autoPickup)
+    timedBackground("GunPickup",function() State.FeatureGuard.Run("GunPickup",autoPickup) end)
     -- Legacy panel labels: write only real changes so unchanged text is not re-laid out.
     local aimText = State.AimStatus
     local gunText = State.LastGunFeedback and State.LastGunFeedback.Message or "Gun feedback: waiting for shot"
@@ -28084,7 +28378,8 @@ do
 local installPlayerFling = function(C)
     local State, Players, player = C.State, C.Players, C.Player
     local clock = C.Clock or os.clock
-    local fling = {Active = false, Status = "Idle", BurstDuration = 0.55, RecoveryDuration = 0.18,
+    local fling = {Active = false, Status = "Idle", Engine = "ConstraintPhysics-v3",
+        BurstDuration = 0.55, SpinBurstDuration = 1.0, RecoveryDuration = 0.18,
         Attempts = 0, Requests = 0, Bursts = 0, Phase = "Idle", LaunchSpeed = 1100, LiftSpeed = 450,
         AdaptivePursuit = not State.Config or State.Config.FlingAdaptivePursuit ~= false,
         Mode = State.Config and State.Config.FlingSpinContact and "Spin"
@@ -28105,16 +28400,18 @@ local installPlayerFling = function(C)
     end
     function State.GetFlingReport()
         local last = fling.LastResult or {}
+        local response = fling.Active and fling.StrongResponse == true
+            or (not fling.Active and last.StrongResponse == true)
         local request = State.MobileUI and State.MobileUI.LastFlingAction
         return table.concat({
             "MM2 fling report", "Build: " .. tostring(State.Build),
-            "Contact mode: " .. tostring(fling.Mode),
+            "Contact mode: " .. tostring(fling.Mode), "Engine: " .. tostring(fling.Engine),
             "Active: " .. tostring(fling.Active), "Phase: " .. tostring(fling.Phase),
             "Status: " .. tostring(fling.Status), "Pause: " .. tostring(fling.BlockedReason or "none"),
             "Button: " .. tostring(request and request.Name or "none"),
             "Button accepted: " .. tostring(request and request.Accepted),
             "Requests: " .. tostring(fling.Requests), "Target ID: " .. tostring(fling.Target or last.Target),
-            "Contact writes: " .. tostring(fling.ContactSteps or 0),
+            "Contact writes (not confirmed hits): " .. tostring(fling.ContactSteps or 0),
             "Spin contact pulses: " .. tostring(fling.SpinPulses or 0),
             "Contact path: " .. tostring(fling.ContactPath or "not checked"),
             "Tracked root: " .. tostring(fling.RootName or "none"),
@@ -28123,11 +28420,12 @@ local installPlayerFling = function(C)
             "Motion source: " .. tostring(fling.MotionSource or "none"),
             "Return: " .. tostring(fling.ReturnStatus or "not captured"),
             ("Measured movement speed: %.2f studs/s"):format(fling.MeasuredSpeed or 0),
-            ("Current contact gap: %.2f studs"):format(fling.ContactGap or 0),
+            ("Root-center gap after position write: %.2f studs"):format(fling.ContactGap or 0),
             "Session bursts: " .. tostring(saved and saved.Bursts or last.Bursts or 0),
             ("Observed displacement: %.2f studs"):format(fling.TargetDisplacement or last.Displacement or 0),
             ("Observed peak speed: %.2f studs/s"):format(fling.MaxTargetSpeed or last.MaxSpeed or 0),
-            "Target death observed: " .. tostring(last.TargetDied == true),
+            "Strong local target response: " .. tostring(response),
+            "Target death observed: " .. tostring(not fling.Active and last.TargetDied == true),
             "Local observations do not confirm server replication."
         }, "\n")
     end
@@ -28312,6 +28610,11 @@ local installPlayerFling = function(C)
                         record.Humanoid:ChangeState(final and record.ReturnAnchor and record.ReturnAnchor.Grounded
                             and Enum.HumanoidStateType.GettingUp or record.HumanoidState)
                     end)
+                elseif player.Character == record.Character and record.Mode == "Spin"
+                    and record.Humanoid.Health > 0 then
+                    -- If HumanoidRootPart was replaced during contact, the same
+                    -- living Humanoid still needs an explicit exit from Physics.
+                    pcall(function() record.Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp) end)
                 end
             end
         end
@@ -28324,13 +28627,16 @@ local installPlayerFling = function(C)
         fling.BlockedReason = nil
         if record then
             local targetChar = record.Target.Character
-            local targetRoot = rigRoot(targetChar, targetChar and targetChar:FindFirstChildOfClass("Humanoid"))
+            local targetRoot = targetChar == record.TargetCharacter
+                and rigRoot(targetChar, targetChar and targetChar:FindFirstChildOfClass("Humanoid"))
+            -- A newly respawned target must not be mistaken for a massive launch.
             local position = targetRoot and finite(targetRoot.Position) and targetRoot.Position or record.LastTargetPosition
             fling.LastResult = {Target = record.Target.UserId, Mode = record.Mode, MapBoundsAvailable = record.Bounds ~= nil,
                 OutsideObservedBounds = record.ObservedExit or (position ~= nil and outsideBounds(position, record.Bounds)),
                 Displacement = position and (position - record.TargetStart).Magnitude or nil,
                 HeightGain = position and position.Y - record.TargetStart.Y or nil,
                 MaxSpeed = record.MaxSpeed or 0, Bursts = record.Bursts or 0,
+                StrongResponse = record.StrongResponse == true,
                 TargetDied = record.TargetDied == true}
             restore(record, true)
         end
@@ -28491,8 +28797,8 @@ local installPlayerFling = function(C)
     end
     local function beginBurst(record, now)
         clearSpinner(record)
-        record.Humanoid.AutoRotate = record.Mode == "Spin" and record.AutoRotate or false
-        record.Humanoid.PlatformStand = record.Mode ~= "Spin"
+        record.Humanoid.AutoRotate = false
+        record.Humanoid.PlatformStand = true
         record.Root.CanCollide = true
         record.Root.CollisionGroup = "Default"
         record.Root.CustomPhysicalProperties = PhysicalProperties.new(record.Mode == "Spin" and 100 or 35, 0.3, 0.2)
@@ -28505,28 +28811,22 @@ local installPlayerFling = function(C)
                 end
             end
         end
+        local attachment = Instance.new("Attachment")
+        record.SpinAttachment = attachment
+        attachment.Name = "MM2LaunchAttachment"
+        attachment.Parent = record.Root
+        local spinner = Instance.new("AngularVelocity")
+        record.Spinner = spinner
+        spinner.Name = record.Mode == "Spin" and "MM2ContactSpin" or "MM2LaunchTorque"
+        spinner.Attachment0 = attachment
+        spinner.RelativeTo = Enum.ActuatorRelativeTo.World
+        spinner.MaxTorque = record.Mode == "Spin" and 1000000000 or 8000000
+        spinner.AngularVelocity = record.Mode == "Spin" and Vector3.new(0,240,0)
+            or (record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160))
+        spinner.Parent = record.Root
         if record.Mode == "Spin" then
-            -- Exact force settings observed during the user's IY demonstration.
-            local spinner = Instance.new("BodyAngularVelocity")
-            record.Spinner = spinner
-            spinner.Name = "MM2IYContactSpin"
-            spinner.AngularVelocity = Vector3.new(0,99999,0)
-            spinner.MaxTorque = Vector3.new(0,math.huge,0)
-            spinner.P = math.huge
-            spinner.Parent = record.Root
-        else
-            local attachment = Instance.new("Attachment")
-            record.SpinAttachment = attachment
-            attachment.Name = "MM2LaunchAttachment"
-            attachment.Parent = record.Root
-            local spinner = Instance.new("AngularVelocity")
-            record.Spinner = spinner
-            spinner.Name = "MM2LaunchTorque"
-            spinner.Attachment0 = attachment
-            spinner.RelativeTo = Enum.ActuatorRelativeTo.World
-            spinner.MaxTorque = 8000000
-            spinner.AngularVelocity = record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160)
-            spinner.Parent = record.Root
+            -- Prevent the Humanoid controller from cancelling contact spin forces.
+            record.Humanoid:ChangeState(Enum.HumanoidStateType.Physics)
         end
         record.Phase, record.BurstStarted = "Launch", now
         record.NextSpinPulse = nil
@@ -28631,12 +28931,16 @@ local installPlayerFling = function(C)
             end
             -- Recenter without replacing the orientation produced by the physics solver.
             record.Root.CFrame = CFrame.new(position) * record.Root.CFrame.Rotation
-            local spin = elapsed % 0.3 < 0.2 and Vector3.new(0,99999,0) or Vector3.zero
-            record.Spinner.AngularVelocity = spin
-            -- Short forward pulses preserve the solver response between writes, unlike a zero-velocity reset.
+            -- Let the torque constraint spin continuously; avoid oscillating it off every third tick.
+            -- Short forward pulses preserve solver response between writes, unlike a zero-velocity reset.
             if not record.NextSpinPulse or now >= record.NextSpinPulse then
-                record.NextSpinPulse = now + 0.12
-                record.Root.AssemblyLinearVelocity = velocity + direction * math.min(fling.LaunchSpeed, 650)
+                record.NextSpinPulse = now + 0.04
+                -- The previous 13-Hz / 900-stud pulse was too brief for many
+                -- real assemblies. Pulse throughout a bounded one-second burst
+                -- rather than chasing indefinitely or using unbounded force.
+                local pulseSpeed = elapsed > 0.2 and math.min(fling.LaunchSpeed * 2, 2200)
+                    or math.min(fling.LaunchSpeed, 1100)
+                record.Root.AssemblyLinearVelocity = velocity + direction * pulseSpeed
                     + Vector3.new(0, math.min(fling.LiftSpeed, 150), 0)
                 record.SpinPulses = (record.SpinPulses or 0) + 1
                 fling.SpinPulses = record.SpinPulses
@@ -28753,12 +29057,13 @@ local installPlayerFling = function(C)
         end
         fling.Active, fling.Target = true, target.UserId
         fling.ContactSteps, fling.TargetDisplacement, fling.MaxTargetSpeed, fling.SpinPulses = 0, 0, 0, 0
+        fling.StrongResponse = false
         fling.ContactPath = "not checked"
         fling.RootName, fling.ContactPartName = targetRoot.Name, nil
         if not adaptive(saved) then fling.MotionSource, fling.MeasuredSpeed = "legacy tracking", 0 end
         fling.Attempts += 1
-        if C.StopWeaponActions then C.StopWeaponActions() end
         local ok, message = pcall(function()
+            if C.StopWeaponActions then C.StopWeaponActions() end
             local now = clock()
             if not chooseContact(saved, targetRoot, now) then
                 recover(saved, now, (saved.Mode == "Downward" and "Waiting: overhead contact blocked" or "Waiting: no clear contact side near target") .. " | Stop remains available", 0.18, "Wall")
@@ -28852,6 +29157,9 @@ local installPlayerFling = function(C)
                 if finite(targetRoot.AssemblyLinearVelocity) then
                     record.MaxSpeed = math.max(record.MaxSpeed, targetRoot.AssemblyLinearVelocity.Magnitude)
                     fling.MaxTargetSpeed = record.MaxSpeed
+                    if record.MaxSpeed > 140 then
+                        record.StrongResponse, fling.StrongResponse = true, true
+                    end
                 end
             end
             local dangerY = C.Workspace.FallenPartsDestroyHeight + 80
@@ -28895,8 +29203,18 @@ local installPlayerFling = function(C)
                 -- Stabilize at the saved position between bursts; never chase a target into the void.
                 restore(record, false)
                 if now < record.RetryAt then return end
+                if record.Mode == "Spin" and record.Bursts >= 3 then
+                    State.StopFling("Three spin bursts completed; stopped after recovery")
+                    return
+                end
                 beginBurst(record, now)
-            elseif record.Mode ~= "Spin" and now - record.BurstStarted >= fling.BurstDuration then
+            elseif now - record.BurstStarted >= (record.Mode == "Spin" and fling.SpinBurstDuration or fling.BurstDuration) then
+                if record.Mode == "Spin" and record.Bursts >= 3 then
+                    State.StopFling(record.StrongResponse
+                        and "Three spin bursts complete; target elimination unverified"
+                        or "No strong target movement observed after three bursts; server response unverified")
+                    return
+                end
                 recover(record, now, "Returned safely; retrying until target is eliminated", nil, "BetweenBursts"); return
             end
             applyContact(record, targetRoot, now)
@@ -31309,6 +31627,7 @@ local installAntiFling=function(C)
     local collisions=setmetatable({},{__mode="k"})
     local cache=setmetatable({},{__mode="k"})
     local safe={}
+    local stableRoot,stableSince,shieldCheckedAt=nil,nil,-math.huge
     local resumeAt,lastToast=-math.huge,-math.huge
     local function paused()
         if (State.Fling and State.Fling.Active) or (State.FlingQueue and State.FlingQueue.Active) then return "Paused while you fling" end
@@ -31335,15 +31654,22 @@ local installAntiFling=function(C)
     end
     local function stop(message)
         release(nil); table.clear(marked); safe={}
+        stableRoot,stableSince,shieldCheckedAt=nil,nil,-math.huge
         guard.Shielded,guard.Status=0,message or "Off"
     end
     function State.StopAntiFling() stop("Off"); return true end
     -- Before physics: players at fling speed lose collision with you for a few seconds after their last spike.
     function guard.StepShield()
         if not State.Running then return end
+        local now=clock()
+        local shielding=cfg.AntiFling and not paused()
+        -- Updating every physics step repeatedly rewrites Humanoid collision flags
+        -- and can stall frames when several avatars are nearby.
+        if shielding and now-shieldCheckedAt<.05 then return end
+        shieldCheckedAt=shielding and now or -math.huge
         local ok,err=pcall(function()
-            local keep,count,now={},0,clock()
-            if cfg.AntiFling and not paused() then
+            local keep,count={},0
+            if shielding then
                 for _,other in ipairs(Players:GetPlayers()) do
                     local char=other~=player and other.Character
                     local root=char and char:FindFirstChild("HumanoidRootPart")
@@ -31381,27 +31707,46 @@ local installAntiFling=function(C)
             local hum=char and char:FindFirstChildOfClass("Humanoid")
             local root=char and char:FindFirstChild("HumanoidRootPart")
             -- A stop caused by an error keeps its reason on screen until anti-fling is switched on again.
-            if not cfg.AntiFling then safe={}; guard.Status=guard.Error or "Off"; return end
+            if not cfg.AntiFling then
+                safe={}; stableRoot,stableSince=nil,nil
+                guard.Status=guard.Error or "Off"; return
+            end
             guard.Error=nil
-            if not (hum and root and hum.Health>0) then safe={}; guard.Status="On"; return end
+            if not (hum and root and hum.Health>0) then
+                safe={}; stableRoot,stableSince=nil,nil
+                guard.Status="On"; return
+            end
             local blocked=paused() or (hum.SeatPart and "Paused while seated")
-            if blocked then safe={}; resumeAt=clock()+grace; guard.Status=blocked; return end
+            if blocked then
+                safe={}; stableRoot,stableSince=nil,nil
+                resumeAt=clock()+grace; guard.Status=blocked; return
+            end
+            local now=clock()
             local velocity,spin=root.AssemblyLinearVelocity,root.AssemblyAngularVelocity
             local side,up=limits(hum)
             local fallen=safe.Root==root and velocity.Y<-400 and velocity.Y-safe.VelocityY<-150
             local launched=spin.Magnitude>ownSpin or Vector3.new(velocity.X,0,velocity.Z).Magnitude>side or velocity.Y>up or fallen
             if launched then
-                if safe.Root==root and clock()>=resumeAt then
+                -- Consume the recovery point after one rewind. Repeated CFrame
+                -- and zero-velocity writes while a launch persists lock movement.
+                stableRoot,stableSince=nil,nil
+                if safe.Root==root and now>=resumeAt then
                     root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
                     root.CFrame=safe.Frame
+                    safe={}
                     guard.Stopped+=1
-                    if clock()-lastToast>=3 and State.MobileUI and State.MobileUI.Toast then
-                        lastToast=clock()
+                    if now-lastToast>=3 and State.MobileUI and State.MobileUI.Toast then
+                        lastToast=now
                         State.MobileUI.Toast("Fling blocked","warn")
                     end
                 end
             else
-                safe.Root,safe.Frame,safe.VelocityY=root,root.CFrame,velocity.Y
+                -- Re-arm only after half a second of normal movement; do not
+                -- re-use a stale position after a continuous high-speed spike.
+                if stableRoot~=root then stableRoot,stableSince=root,now end
+                if now-stableSince>=.5 then
+                    safe.Root,safe.Frame,safe.VelocityY=root,root.CFrame,velocity.Y
+                end
             end
             local parts={"On"}
             if guard.Shielded>0 then table.insert(parts,"shielding "..guard.Shielded..(guard.Shielded==1 and " player" or " players")) end
@@ -33102,6 +33447,139 @@ end)
 end
 
 do
+-- Equipped emotes use Roblox's native playback API; catalog dances use their actual animation IDs.
+local emotes={ActiveName=nil,SelectedName=nil,Tracks={},Token=0,Status="Ready"}
+State.AvatarEmotes=emotes
+emotes.Presets={
+    ["Toc Toc (TikTok Dance)"]="118556855577088",
+    ["Get Griddy"]="120271281798291",
+    ["Get Griddy (alternate)"]="121966805049108"
+}
+function emotes.List()
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health<=0 then return {} end
+    local ok,description=pcall(hum.GetAppliedDescription,hum)
+    if not ok or not description then return {} end
+    local success,equipped=pcall(description.GetEquippedEmotes,description)
+    if not success or type(equipped)~="table" then return {} end
+    local names={}
+    for _,entry in ipairs(equipped) do
+        if type(entry.Name)=="string" and entry.Name~="" then table.insert(names,entry.Name) end
+    end
+    table.sort(names)
+    return names
+end
+function emotes.Stop()
+    emotes.Token+=1
+    for _,track in ipairs(emotes.Tracks) do
+        pcall(function() track:Stop(0.15) end)
+    end
+    if emotes.CatalogTrack then
+        pcall(function() emotes.CatalogTrack:Destroy() end)
+        emotes.CatalogTrack=nil
+    end
+    if emotes.CatalogAnimation then
+        emotes.CatalogAnimation:Destroy()
+        emotes.CatalogAnimation=nil
+    end
+    emotes.ActiveName=nil
+    table.clear(emotes.Tracks)
+    emotes.Status="Emote stopped"
+    return true,emotes.Status
+end
+function emotes.Play(name)
+    if not State.Running then return false,"Hub unloaded" end
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    local animator=hum and hum:FindFirstChildOfClass("Animator")
+    if not hum or hum.Health<=0 or not animator then return false,"Character animator unavailable" end
+    if type(name)~="string" or name=="" then return false,"Choose an emote" end
+    local presetId=emotes.Presets[name]
+    local equipped=presetId~=nil
+    for _,candidate in ipairs(emotes.List()) do if candidate==name then equipped=true; break end end
+    if not equipped then return false,name.." is not equipped or available" end
+    if emotes.ActiveName==name then
+        for _,track in ipairs(emotes.Tracks) do
+            if track.IsPlaying then return emotes.Stop() end
+        end
+    end
+    emotes.Stop()
+    if State.StopPose and State.Pose and State.Pose.Playing then State.StopPose() end
+    if State.FakeLagWalk and State.FakeLagWalk.Enabled then State.FakeLagWalk.Stop() end
+    local prior={}
+    for _,track in ipairs(animator:GetPlayingAnimationTracks()) do prior[track]=true end
+    if presetId then
+        local animation=Instance.new("Animation")
+        animation.Name="MM2CatalogDance"
+        animation.AnimationId="rbxassetid://"..presetId
+        local loaded,track=pcall(animator.LoadAnimation,animator,animation)
+        if not loaded or not track then
+            animation:Destroy()
+            return false,"Catalog dance could not load: "..tostring(track)
+        end
+        local started,reason=pcall(function()
+            track.Priority=Enum.AnimationPriority.Action
+            track.Looped=true
+            track:Play(0.15,1,1)
+        end)
+        if not started then
+            track:Destroy()
+            animation:Destroy()
+            return false,"Catalog dance could not start: "..tostring(reason)
+        end
+        emotes.CatalogTrack,emotes.CatalogAnimation=track,animation
+        table.insert(emotes.Tracks,track)
+        local token=emotes.Token
+        task.delay(1.5,function()
+            if token==emotes.Token and emotes.CatalogTrack==track and track.Length<=0 then
+                emotes.Stop()
+                emotes.Status=name.." animation was not permitted in this server"
+            end
+        end)
+    else
+        local ok,played=pcall(hum.PlayEmoteAsync,hum,name)
+        if not ok or played~=true then
+            emotes.Status=ok and ("Cannot play "..name.." here") or tostring(played)
+            return false,emotes.Status
+        end
+    end
+    if player.Character~=char or not State.Running then return false,"Character changed during emote" end
+    local token=emotes.Token
+    local function capture()
+        if token~=emotes.Token or player.Character~=char then return end
+        for _,track in ipairs(animator:GetPlayingAnimationTracks()) do
+            if not prior[track] and not table.find(emotes.Tracks,track) then table.insert(emotes.Tracks,track) end
+        end
+    end
+    capture()
+    task.delay(0.15,capture)
+    emotes.ActiveName=name
+    emotes.SelectedName=name
+    emotes.Status=name.." playing"
+    return true,emotes.Status
+end
+function emotes.ToggleFavorite()
+    local names=emotes.List()
+    local preferred=emotes.SelectedName or "Nervy Dance"
+    if not emotes.Presets[preferred] and not table.find(names,preferred) then preferred=names[1] end
+    if not preferred then return false,"No available emotes" end
+    return emotes.Play(preferred)
+end
+function emotes.Select(name)
+    if not emotes.Presets[name] and not table.find(emotes.List(),name) then return false,"Emote not available" end
+    emotes.SelectedName=name
+    emotes.Status=name.." selected"
+    return true,emotes.Status
+end
+do
+    local names=emotes.List()
+    emotes.SelectedName=table.find(names,"Nervy Dance") and "Nervy Dance" or names[1]
+end
+connect(player.CharacterRemoving,function() emotes.Stop() end)
+end
+
+do
 -- Built-in murderer reach controller. F9/F10 are handled by the normal keybind
 -- dispatcher below, so the same hub toast confirms each user action.
 local reach = {Enabled=false,Dynamic=true,Radius=8,MinRadius=5.5,MaxRadius=8,
@@ -33262,7 +33740,7 @@ local installKeybinds=function(C)
     local actions={
         {Id="Aim",Title="Aim assist",Default="F6",Run=function() flip("Aim"); C.RefreshAim(); C.SyncWeapons(); return cfg.Aim end},
         {Id="MagicBullet",Title="Gun aim",Default="F7",Run=function() State.SetMagicBullet(not cfg.MagicBullet); return cfg.MagicBullet end},
-        {Id="TargetSideShot",Title="Magic bullet (experimental)",Default="P",Group="Combat",Run=function() return toggle("TargetSideShot") end},
+        {Id="TargetSideShot",Title="Magic bullet",Default="P",Group="Combat",Run=function() return toggle("TargetSideShot") end},
         {Id="UniversalTriggerbot",Title="Universal triggerbot",Default="T",Group="Combat",Run=function()
             local enabled=not (cfg.Triggerbot or cfg.KnifeTriggerbot)
             State.SetTriggerbot(enabled)
@@ -33290,6 +33768,9 @@ local installKeybinds=function(C)
             local ok,message=State.FakeLagWalk.SetEnabled(not State.FakeLagWalk.Enabled)
             if not ok then return nil,tostring(message),true end
             return State.FakeLagWalk.Enabled, "Fake lag walk "..(State.FakeLagWalk.Enabled and "ON" or "OFF") end},
+        {Id="AvatarEmote",Title="Play selected avatar emote",Default="U",Group="Movement",Run=function()
+            local ok,message=State.AvatarEmotes.ToggleFavorite()
+            return nil,message,not ok end},
         {Id="SheriffShotDodge",Title="Sheriff shot dodge",Default="F1",Group="Combat",Run=function()
             local ok,message=State.SheriffShotDodge.SetEnabled(not State.SheriffShotDodge.Enabled)
             if not ok then return nil,tostring(message),true end
@@ -34047,8 +34528,8 @@ local createMobileUI = function(C)
         "ON by default. With P-mode OFF, both manual clicks and non-locked trigger shots use the same enemy-only body/quality scoring and validated real-muzzle ray. Never redirects to innocents or teammates.")
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
         Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
-    option(combat, "Magic bullet (experimental, P)", "TargetSideShot",
-        "P: manual clicks anywhere seek the nearest eligible murderer or opposite-team opponent using target-side geometry or real-muzzle fallback. Never fires a raw cursor shot at an unrelated player.")
+    option(combat, "Magic bullet (P)", "TargetSideShot",
+        "P: automatically compares clear overhead and standard origins, preferring shorter valid paths and retaining a real-muzzle fallback. Server hit acceptance remains unverified.")
     option(combat, "Sheriff P: visibly on screen only", "SheriffPScreenOnly",
         "ON: manual P-mode selects murderers visibly exposed in the camera frame, even when clicking elsewhere. OFF: restores any-angle targeting. Automatic trigger settings remain separate.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
@@ -34063,7 +34544,7 @@ local createMobileUI = function(C)
         Desc="OFF by default. Only server shot feedback can confirm a reported ray contact."})
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
-    option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With experimental target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
+    option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
     combat:Paragraph({Title="Invisible geometry",
         Desc="Assisted gun paths can skip fully transparent geometry, including invisible collision shells, but preserve learned blockers and other-player protection. Server hit acceptance is unverified. Client-only invisible torsos remain valid when their server Transparency is below 1."})
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
@@ -34140,8 +34621,8 @@ local createMobileUI = function(C)
         "ON by default. At release, search predicted torso, head, arms and legs, recalculating flight time when switching body parts. Keeps the real handle, one KnifeThrown request and wall-width collision checks.")
     mobile.KnifeFullBodyStatus=knife:Paragraph({Title="Full-body knife throw",
         Desc="Ready. Server acceptance and actual hit remain unverified."})
-    option(knife, "Knife magic throw (M, any angle, experimental)", "KnifeTargetSideShot",
-        "Press M to toggle separately from Sheriff P-mode. Searches eligible targets at any screen angle; when an alternate origin fails, tries an enemy-validated real-handle trajectory instead. Never falls back to a blind cursor shot in M-mode. E or right-click throws as before.")
+    option(knife, "Knife magic throw (M, any angle)", "KnifeTargetSideShot",
+        "Press M to compare short clear overhead and standard origins automatically, including moving-target prediction. Falls back to validated real-handle shots. E or right-click throws as before; server hit acceptance remains unverified.")
     mobile.Sliders.KnifeTargetSideStuds=knife:Slider({Title="Knife origin offset (studs)",
         Desc="3 to 1000 studs; default 10. The actual offset may be shorter to avoid walls. A blocked shot is cancelled.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.KnifeTargetSideStuds},
@@ -34474,6 +34955,44 @@ local createMobileUI = function(C)
             if syncing or not State.Running then return end
             State.FakeLagWalk.SetSpeedMultiplier(value)
         end})
+    local equippedEmotes=State.AvatarEmotes.List()
+    local emotePicker=animations:Dropdown({Title="Equipped avatar emote",
+        Desc="Play an emote equipped on your Roblox avatar. U plays or stops the selection.",
+        Values=equippedEmotes,Value=State.AvatarEmotes.SelectedName,Multi=false,
+        Callback=function(name)
+            if syncing or not State.Running then return end
+            State.AvatarEmotes.Select(name)
+        end})
+    mobile.AvatarEmoteStatus=animations:Paragraph({Title="Avatar emote",Desc=State.AvatarEmotes.Status})
+    local function playAvatarEmote(name)
+        local ok,message=name and State.AvatarEmotes.Play(name) or State.AvatarEmotes.ToggleFavorite()
+        if mobile.AvatarEmoteStatus and mobile.AvatarEmoteStatus.ParagraphFrame then
+            mobile.AvatarEmoteStatus.ParagraphFrame:SetDesc(message)
+        end
+        if mobile.Toast then mobile.Toast(message,ok and "info" or "warn",true) end
+    end
+    animations:Button({Title="Toc Toc (TikTok Dance)",Desc="Verified 9-second catalog dance. U toggles the last selection.",
+        Callback=function() playAvatarEmote("Toc Toc (TikTok Dance)") end})
+    animations:Button({Title="Get Griddy",Desc="Verified 6-second catalog dance.",
+        Callback=function() playAvatarEmote("Get Griddy") end})
+    animations:Button({Title="Get Griddy (alternate)",Desc="Another verified Griddy animation.",
+        Callback=function() playAvatarEmote("Get Griddy (alternate)") end})
+    animations:Button({Title="Play / stop selected emote (U)",Callback=function() playAvatarEmote() end})
+    animations:Button({Title="Stop avatar emote",Callback=function()
+        State.AvatarEmotes.Stop()
+        if mobile.AvatarEmoteStatus and mobile.AvatarEmoteStatus.ParagraphFrame then
+            mobile.AvatarEmoteStatus.ParagraphFrame:SetDesc(State.AvatarEmotes.Status)
+        end
+    end})
+    animations:Button({Title="Refresh equipped emotes",Callback=function()
+        local names=State.AvatarEmotes.List()
+        emotePicker:Refresh(names)
+        if not State.AvatarEmotes.Presets[State.AvatarEmotes.SelectedName]
+            and not table.find(names,State.AvatarEmotes.SelectedName) then
+            State.AvatarEmotes.SelectedName=table.find(names,"Nervy Dance") and "Nervy Dance" or names[1]
+        end
+        if State.AvatarEmotes.SelectedName then emotePicker:Select(State.AvatarEmotes.SelectedName) end
+    end})
     local poses=animations
     poses:Paragraph({Title="Single poses",Desc="One looping animation in place of a pack."})
     poses:Button({Title = "Floating pose", Callback = function() State.SetPose(616006778); refresh() end})
@@ -35664,7 +36183,7 @@ local createMobileUI = function(C)
             local scan=State.LastSmartGunScan
             local summary=not State.Config.SmartNormalShot
                 and "OFF. Normal manual shots can use the native cursor fallback."
-                or State.Config.TargetSideShot and "P-mode ON. Experimental origin policy takes precedence."
+                or State.Config.TargetSideShot and "P-mode ON. Alternate origin policy takes precedence."
                 or scan and os.clock()-scan.At<12 and scan.Status
                 or "ON. Manual gun clicks require a visible, eligible target with a clear predicted body ray."
             updateDescription(mobile.SmartNormalShotStatus,"SmartNormalShot",summary)
@@ -35700,8 +36219,9 @@ local createMobileUI = function(C)
             local summary=not State.Config.KnifeTargetSideShot
                 and "OFF. Enable knife magic throw in the Knife tab."
                 or scan and os.clock()-scan.At<12
-                    and (scan.Status..(" | Wall rejects: %d | Candidates: %d | Invisible: %s")
-                        :format(scan.WallRejected,scan.CandidatesTried,scan.InvisibilityPhase))
+                    and (scan.Status..(" | Dispatch: %s | Wall rejects: %d | Candidates: %d | Invisible: %s")
+                        :format(scan.DispatchStatus or "Not sent",scan.WallRejected,
+                            scan.CandidatesTried,scan.InvisibilityPhase))
                 or feedback and os.clock()<(feedback.Until or 0) and feedback.Message
                 or "ON. Aimed knife throws check wall geometry; server hits remain unverified."
             updateDescription(mobile.KnifeTargetSideStatus,"KnifeTargetSide",summary)

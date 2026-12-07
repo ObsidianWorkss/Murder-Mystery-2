@@ -795,7 +795,11 @@ do
     local State={Running=true,Config={AntiFling=true,Fly=false,FlySpeed=50},
         MobileUI={Toast=function(text) table.insert(toasts,text) end}}
     local connections={}
-    local C={State=State,Player=me,Players={GetPlayers=function() return {me,friend,spinner} end},Clock=function() return now end,
+    local shieldScans=0
+    local C={State=State,Player=me,Players={GetPlayers=function()
+            shieldScans+=1
+            return {me,friend,spinner}
+        end},Clock=function() return now end,
         RunService={Stepped="Stepped",Heartbeat="Heartbeat"},Connect=function(signal,callback) connections[signal]=callback end}
     -- INSERT_ANTIFLING
     installAntiFling(C)
@@ -806,7 +810,7 @@ do
     frame()
     check(friendParts[1].CanCollide and friendParts[2].CanCollide and guard.Shielded==0,"players moving and turning normally stay solid")
     spinnerRoot.AssemblyAngularVelocity=vector(0,300,0)
-    frame()
+    frame(.06)
     check(not spinnerParts[1].CanCollide and not spinnerParts[2].CanCollide and guard.Shielded==1,"a spinning player passes through you")
     check(friendParts[1].CanCollide,"other players stay solid while one is shielded")
     spinnerRoot.AssemblyAngularVelocity=vector(0,0,0)
@@ -816,9 +820,13 @@ do
     check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and not spinnerParts[4].CanCollide and guard.Shielded==0,
         "collisions come back afterwards and parts that never collided stay that way")
     spinnerRoot.AssemblyLinearVelocity=vector(0,900,0)
-    frame()
+    frame(.06)
     check(not spinnerParts[1].CanCollide,"a player launched at fling speed is shielded too")
     spinnerRoot.AssemblyLinearVelocity=vector(0,0,0)
+    local scansBefore=shieldScans
+    for _=1,60 do frame(1/60) end
+    check(shieldScans-scansBefore<=22,
+        "one second of 60 FPS physics does not trigger a full collision scan every frame")
     -- Your own movement: walking, boosted speed, jumping, flying and long falls are never undone.
     local start={"start"}
     myRoot.CFrame=start
@@ -831,14 +839,20 @@ do
     check(guard.Stopped==0 and myRoot.AssemblyLinearVelocity.Y==-700,"walking, turning, speed boost, jumping, flying and falling are left alone")
     move(0,0,0)
     local safe={"safe"}
-    myRoot.CFrame=safe; frame()
+    myRoot.CFrame=safe; frame(); frame(.55)
     myRoot.CFrame={"flung"}; move(900,40,0)
     check(guard.Stopped==1 and myRoot.CFrame==safe and myRoot.AssemblyLinearVelocity.Magnitude==0,"a sideways launch is undone and you are put back")
     check(#toasts==1 and toasts[1]=="Fling blocked","a toast says a fling was blocked")
+    myRoot.CFrame={"continuing launch"}; move(900,40,0); move(900,40,0)
+    check(guard.Stopped==1 and myRoot.CFrame~=safe,
+        "the same launch cannot repeatedly rewind and immobilize the character")
+    myRoot.CFrame=safe; myRoot.AssemblyLinearVelocity=vector(0,0,0)
+    move(0,0,0); frame(.55)
     myRoot.AssemblyAngularVelocity=vector(200,0,0); myRoot.CFrame={"tilted"}; frame()
     check(guard.Stopped==2 and myRoot.CFrame==safe and myRoot.AssemblyAngularVelocity.Magnitude==0,"being spun is undone")
     check(#toasts==1,"toasts are limited to one every few seconds")
-    move(0,-5,0); myRoot.CFrame={"slammed"}; move(0,-1100,0)
+    myRoot.CFrame=safe; move(0,-5,0); frame(.55)
+    myRoot.CFrame={"slammed"}; move(0,-1100,0)
     check(guard.Stopped==3 and myRoot.CFrame==safe,"a slam into the floor is undone")
     check(guard.Status:find("3 flings stopped",1,true)~=nil,"the status counts stopped flings")
     -- Your own fling and invisibility move you on purpose: anti-fling stands aside, then waits a moment.
@@ -857,7 +871,7 @@ do
     State.SpotShuttle.Flight=nil
     move(0,0,0);move(0,0,1100)
     check(guard.Stopped==3,"anti-fling retains a recovery grace after a fling spot flight")
-    now+=1; move(0,0,0); myRoot.CFrame={"late"}; move(0,0,1100)
+    now+=1; move(0,0,0); frame(.55); myRoot.CFrame={"late"}; move(0,0,1100)
     check(guard.Stopped==4,"anti-fling resumes after the wait")
     State.Invis={Active=true}; move(0,0,0); move(0,0,1100)
     check(guard.Stopped==4 and guard.Status=="Paused while invisible","invisibility moves you without interference")
