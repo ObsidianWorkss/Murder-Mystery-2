@@ -24085,6 +24085,18 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
+    -- When the player explicitly locks the camera to an eligible opponent,
+    -- manual assisted shots must honor that identity, not silently retarget
+    -- to another avatar while the first target moves or takes cover.
+    local cameraLock=State.GunCameraLock
+    if not strict and not onScreenOnly and cameraLock and cameraLock.Active then
+        local locked=cameraLock.Target
+        if locked and locked.Character==cameraLock.TargetCharacter
+            and alive(locked) and not State.IsPlayerExcluded(locked)
+            and State.IsCombatTarget("Gun",locked) then
+            preferred,strict=locked,true
+        end
+    end
     local function skip(message)
         State.Stats.SkippedGunShots+=1
         local now=os.clock()
@@ -25567,6 +25579,13 @@ local function syncWeapons()
     State.Target = target and target.Player.Name or nil
     State.AimPreview = kind == "Gun" and target and {Player = target.Player,
         Character = target.Player.Character, AimPart = target.AimPart, SampleOffset = target.SampleOffset, TargetMode = target.TargetMode} or nil
+    local cameraLock=kind=="Gun" and State.GunCameraLock
+    local locked=cameraLock and cameraLock.Active and cameraLock.Target
+    if not target and locked and locked.Character==cameraLock.TargetCharacter
+        and alive(locked) and not State.IsPlayerExcluded(locked)
+        and State.IsCombatTarget("Gun",locked) then
+        State.Target=locked.Name
+    end
     local record = State.WeaponHandlers[item]
     if record and record.Charging then
         State.AimStatus = "Charging throw"
@@ -25582,7 +25601,9 @@ local function syncWeapons()
         State.AimStatus = target and ((item.Enabled and "Gun ready  ·  " or "Reloading  ·  ")
             .. target.Player.DisplayName .. elevation
             .. (target.TargetMode == "Stationary" and "  ·  standing still" or (target.TargetMode == "Approaching" and "  ·  approaching" or ""))
-            .. (target.Offscreen and "  ·  off screen" or "")) or "No clear shot at an eligible opponent"
+            .. (target.Offscreen and "  ·  off screen" or ""))
+            or (State.Target and ("Camera locked  ·  "..State.Target.."  ·  waiting for a clear shot"))
+            or "No clear shot at an eligible opponent"
     else
         State.AimStatus = target and ("Knife ready  ·  " .. target.Player.DisplayName .. (target.Offscreen and "  ·  off screen" or ""))
             or "No clear target"
@@ -32004,8 +32025,8 @@ installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartb
 end
 
 do
--- Explicit, camera-only Sheriff/Hero lock. Never fires a weapon, changes
--- native camera type, moves the mouse or turns the character.
+-- Camera-only lock to the mode's eligible gun opponent. Never fires a weapon,
+-- changes native camera type, moves the mouse or turns the character.
 local installGunCameraLock=function(C)
     local State,player=C.State,C.Player
     local lock={Active=false,Status="Off",Target=nil,TargetCharacter=nil,Frames=0,
@@ -32023,12 +32044,17 @@ local installGunCameraLock=function(C)
     local function eligible()
         if not State.Running or not C.OwnerActive() then return false,"This script is not active" end
         if C.InputMode()~="PC" then return false,"Camera lock requires keyboard controls" end
-        if C.Mode()~="Classic" then return false,"Camera lock is for Classic Sheriff/Hero rounds" end
+        local mode=C.Mode()
+        if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode"
+            and mode~="Duels" and mode~="Assassin" and mode~="VampireHunt"
+            and mode~="Infection" and mode~="FreezeTag" then
+            return false,"Camera lock is unavailable in this game mode"
+        end
         if not C.Alive(player) then return false,"Wait for an active round" end
-        if not C.HasGun() then return false,"Equip your gun as Sheriff or Hero" end
+        if not C.HasGun() then return false,"Equip a gun usable by your role / team" end
         return true
     end
-    local function targetPoint(char,cameraOrigin,gunOrigin,requireScreen)
+    local function targetPoint(char,cameraOrigin,requireScreen)
         if not char then return nil,"Missing" end
         local hasPart=false
         -- The first torso may be invisible, streamed out or hidden by cover.
@@ -32041,9 +32067,11 @@ local installGunCameraLock=function(C)
                 if point and point.X==point.X and point.Y==point.Y and point.Z==point.Z
                     and math.abs(point.X)<1e7 and math.abs(point.Y)<1e7 and math.abs(point.Z)<1e7 then
                     hasPart=true
+                    -- Camera acquisition requires visible map geometry, not
+                    -- an already-clear gun muzzle. The gun controller checks
+                    -- its own shot path independently at fire time.
                     if (not requireScreen or C.CanSee(point,char))
-                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char))
-                        and (not gunOrigin or C.ClearPath(gunOrigin,point,char)) then
+                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true)) then
                         return point,nil
                     end
                 end
@@ -32059,14 +32087,12 @@ local installGunCameraLock=function(C)
         local view=camera.ViewportSize
         if not view or view.X<=0 or view.Y<=0 then return nil end
         local cameraOrigin=camera.CFrame.Position
-        local gunOrigin=C.GunOrigin()
-        if not gunOrigin then return nil end
         local radius=math.clamp(State.Config.GunCameraLockFOV or 0,0,600)
         local best,bestDistance
         for _,candidate in ipairs(C.Players:GetPlayers()) do
             local char=candidate.Character
             if validTarget(candidate,char) then
-                local point=targetPoint(char,cameraOrigin,gunOrigin,true)
+                local point=targetPoint(char,cameraOrigin,true)
                 if point then
                     local screen,visible=camera:WorldToViewportPoint(point)
                     if visible and screen.Z>0 and screen.X>=0 and screen.Y>=0
@@ -32111,7 +32137,7 @@ local installGunCameraLock=function(C)
         if not velocity or seconds<=0 then return point end
         if velocity.X~=velocity.X or velocity.Y~=velocity.Y or velocity.Z~=velocity.Z then return point end
         local speed=velocity.Magnitude
-        if speed~=speed or speed==math.huge or speed>500 then return point end
+        if speed~=speed or speed==math.huge or speed>500 or speed<.8 then return point end
         local delta=velocity*seconds
         if delta.Magnitude>3 then delta=delta.Unit*3 end
         if delta.Magnitude<.01 then return point end
@@ -32119,7 +32145,7 @@ local installGunCameraLock=function(C)
         -- Never track a predicted point hidden by a wall or obstructed from
         -- the gun. Use the visible current body instead of aiming through it.
         if not C.ClearPath(cameraOrigin,lead,char,true)
-            or not C.ClearPath(gunOrigin,lead,char,true) then
+            or gunOrigin and not C.ClearPath(gunOrigin,lead,char,true) then
             lock.PredictionFallbacks+=1
             return point
         end
@@ -32130,7 +32156,7 @@ local installGunCameraLock=function(C)
         local allowed,reason=eligible()
         if not allowed then stop(reason); return end
         local target,char=lock.Target,lock.TargetCharacter
-        if not validTarget(target,char) then stop("Murderer changed or was eliminated"); return end
+        if not validTarget(target,char) then stop("Locked opponent changed or was eliminated"); return end
         local camera=C.Camera()
         if not camera or camera.CameraType~=Enum.CameraType.Custom then
             lock.Status="Paused: native camera unavailable"; return
@@ -32138,13 +32164,12 @@ local installGunCameraLock=function(C)
         if C.Blocked() then lock.Status="Paused: menu, chat or another action"; return end
         local origin=camera.CFrame.Position
         local gunOrigin=C.GunOrigin()
-        if not gunOrigin then stop("Gun muzzle is unavailable"); return end
-        local point,reason=targetPoint(char,origin,gunOrigin)
+        local point,reason=targetPoint(char,origin)
         if not point then
             if reason=="Blocked" then
                 lock.CoverPauses+=1
-                lock.Status="Paused: murderer behind cover or blocked firing path"
-            else stop("Murderer character is unavailable") end
+                lock.Status="Paused: opponent hidden behind camera cover"
+            else stop("Opponent character is unavailable") end
             return
         end
         if (point-origin).Magnitude<.5 then return end
@@ -32154,7 +32179,7 @@ local installGunCameraLock=function(C)
         local alpha=1-math.exp(-speed*elapsed)
         camera.CFrame=camera.CFrame:Lerp(CFrame.lookAt(origin,lookPoint),alpha)
         lock.Frames+=1
-        lock.Status="Tracking murderer (camera only, no auto-fire)"
+        lock.Status="Tracking "..target.Name.." (camera only, no auto-fire)"
     end
     function State.ToggleGunCameraLock(fromMenu)
         if lock.Active then return stop("Camera lock off") end
@@ -32172,7 +32197,7 @@ local installGunCameraLock=function(C)
         local target=acquire(camera)
         if not target then
             lock.AcquisitionFailures+=1
-            lock.Status="No clear on-screen murderer in the selected FOV"
+            lock.Status="No visible eligible opponent in the selected FOV"
             return false,lock.Status
         end
         lock.Target,lock.TargetCharacter=target,target.Character
@@ -32186,7 +32211,7 @@ local installGunCameraLock=function(C)
         end)
         if not ok then stop("Camera lock could not bind its render update"); return false,lock.Status end
         bound=true
-        lock.Status="Tracking murderer (camera only, no auto-fire)"
+        lock.Status="Tracking "..target.Name.." (camera only, no auto-fire)"
         return true,lock.Status
     end
     C.Connect(C.FocusLost,function()
@@ -32208,7 +32233,9 @@ installGunCameraLock({State=State,Player=player,Players=Players,
         return kind=="Gun" and shotOrigin("Gun",item) or nil
     end,
     Alive=alive,IsTarget=State.IsCombatTarget,
-    CanSee=function(point,char) return State.IsAimPointOnScreen(point,char) end,
+    -- Pixel visibility and actual camera cover are tested separately. A
+    -- target's own knife/accessory must not hide their visible torso.
+    CanSee=function(point,char) return State.IsAimPointOnScreen(point) end,
     ClearPath=clearPath,
     Blocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end,
     OwnerActive=function() return player:GetAttribute("MM2UniversalInstance")==State.InstanceToken end,
@@ -32740,7 +32767,7 @@ local installKeybinds=function(C)
             State.SetTriggerbot(enabled)
             State.SetKnifeTriggerbot(enabled)
             return enabled end},
-        {Id="GunCameraLock",Title="Lock camera on murderer",Default="Semicolon",Group="Combat",Run=function()
+        {Id="GunCameraLock",Title="Lock camera on eligible opponent",Default="Semicolon",Group="Combat",Run=function()
             local ok,message=State.ToggleGunCameraLock()
             return nil,message,not ok end},
         {Id="KillAura",Title="Kill aura",Default="K",Run=function()
@@ -33525,28 +33552,28 @@ local createMobileUI = function(C)
         end})}
     option(combat,"Show gun trigger FOV","ShowGunTriggerFOV",
         "Show a passive center circle for the Center FOV mode. Disabled for crosshair-ray and full-screen modes.")
-    combat:Button({Title="Lock camera on murderer (;)",Desc="Press ; to track a visible murderer while holding a gun. Press again to release. Camera only; does not shoot.",
+    combat:Button({Title="Lock camera on opponent (;)",Desc="Press ; while holding a gun to track a visible eligible enemy: Murderer, opposite Duel team, or assigned target depending on mode. Press again to release. Manual assisted shots honor this lock; camera tracking does not auto-fire.",
         Callback=function()
             suppressInput()
             local ok,message=State.ToggleGunCameraLock(true)
             if mobile.Toast then mobile.Toast(message,ok and "info" or "warn",true) end
         end})
     mobile.GunCameraLockStatus=combat:Paragraph({Title="Camera lock",Desc=State.GunCameraLock.Status})
-    mobile.Sliders.GunCameraLockSpeed=combat:Slider({Title="Camera tracking speed",Desc="Higher values turn toward the murderer faster. Default 18; does not alter sensitivity.",
+    mobile.Sliders.GunCameraLockSpeed=combat:Slider({Title="Camera tracking speed",Desc="Higher values track the eligible opponent faster. Default 18; does not alter sensitivity.",
         Step=1,Value={Min=6,Max=35,Default=State.Config.GunCameraLockSpeed},
         Callback=function(value)
             if syncing or not State.Running or type(value)~="number" then return end
             State.Config.GunCameraLockSpeed=math.clamp(value,6,35)
         end})
     mobile.Sliders.GunCameraLockPredictionMs=combat:Slider({Title="Camera prediction (ms)",
-        Desc="How far to lead the moving murderer. Default 65 ms; 0 turns off prediction. A blocked prediction falls back to the visible torso.",
+        Desc="How far to lead the moving opponent. Default 65 ms; 0 turns off prediction. A stationary target stays centered; a blocked prediction falls back to the visible torso.",
         Step=5,Value={Min=0,Max=120,Default=State.Config.GunCameraLockPredictionMs},
         Callback=function(value)
             if syncing or not State.Running or type(value)~="number" then return end
             State.Config.GunCameraLockPredictionMs=math.clamp(value,0,120)
         end})
     mobile.Sliders.GunCameraLockFOV=combat:Slider({Title="Camera lock acquisition FOV (pixels)",
-        Desc="0 means any visible murderer. A larger value searches farther from the screen center.",
+        Desc="0 means any visible eligible opponent. A larger value searches farther from the screen center.",
         Step=10,Value={Min=0,Max=600,Default=State.Config.GunCameraLockFOV},
         Callback=function(value)
             if syncing or not State.Running or type(value)~="number" then return end
