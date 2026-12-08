@@ -86,6 +86,14 @@ check(#standardBehindCover==0,
 local aroundCover=targetSideGunFrames(muzzle,body,character,10,false,true,true)
 check(#aroundCover==#overhead,
     "P-mode virtual gun origins remain eligible behind a wall blocking only the real muzzle corridor")
+for _,candidate in ipairs(aroundCover) do
+    check(candidate.MuzzleCorridorClear==false,
+        "P-mode tracks the blocked muzzle corridor for a safer real-muzzle fallback")
+end
+for _,candidate in ipairs(overhead) do
+    check(candidate.MuzzleCorridorClear==true,
+        "normally exposed gun origins retain their clear real-muzzle corridor")
+end
 blockMuzzleCorridor=false
 local function overheadHeights(candidates)
     local heights={}

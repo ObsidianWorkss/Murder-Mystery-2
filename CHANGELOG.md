@@ -2,7 +2,7 @@
 
 ## 1.0.0-rc.94 — 2026-12-06
 
-- Fix P-mode failing to send offscreen gun requests when a wall blocks the real muzzle-to-virtual-origin corridor. The P-only virtual-origin search now checks the outgoing shot geometry without incorrectly requiring that connecting corridor; ordinary gun and knife searches keep their original checks. Server acceptance of alternate origins remains unverified.
+- Fix P-mode failing to send offscreen gun requests when a wall blocks the real muzzle-to-virtual-origin corridor. The P-only virtual-origin search now checks the outgoing shot geometry without requiring that connecting corridor; when the real muzzle has a valid shot, prefer it to the displaced origin. Ordinary gun and knife searches keep their original checks. Server acceptance of alternate origins remains unverified.
 - Add **Smart normal Sheriff shots**, enabled by default. With experimental P-mode OFF, manual clicks use the existing predictive gun solver against the visible, eligible murderer while firing from the genuine character gun muzzle. The choice uses conservative timing and valid body exposure; it does not teleport the gun or invent server damage.
 - Hold the shot rather than using an unvalidated wall/cursor fallback when no safe normal-shot solution exists. A separate switch restores normal cursor behavior on demand. Automatic triggerbot and experimental P-mode remain independent.
 - Add a live normal-shot status indicator and debug snapshot diagnostics. Validate real-muzzle selection, no-waste rejection, screen/cover exclusions, protected-player filtering, legacy cursor fallback and settings persistence in source-extracted tests.

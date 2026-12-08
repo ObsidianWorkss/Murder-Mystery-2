@@ -24265,12 +24265,14 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
             -- access from the real muzzle. Keep the ordinary gun/knife muzzle
             -- check by default; only P requests this alternative geometry.
             -- The server may still reject a displaced shot origin.
-            if originFree and (allowObstructedMuzzle
-                or clearPath(muzzleFrame.Position,origin,targetCharacter,true,true))
+            local muzzleCorridorClear=originFree
+                and clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
+            if originFree and (allowObstructedMuzzle or muzzleCorridorClear)
                 and clearPath(bodyPosition,origin-direction*.25,targetCharacter,true,true)
                 and clearPath(origin,bodyPosition,targetCharacter,true,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),
-                    Studs=distance,Overhead=overhead==true})
+                    Studs=distance,Overhead=overhead==true,
+                    MuzzleCorridorClear=muzzleCorridorClear==true})
             end
         end
     end
@@ -24627,7 +24629,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     -- trigger shots ranked pointer proximity, causing the target to switch.
     local smartNormal=State.Config.SmartNormalShot==true
         and not State.Config.TargetSideShot and not strict
-    local alternateFrame,alternateTarget,alternateName,alternateSolution
+    local alternateFrame,alternateTarget,alternateName,alternateSolution,alternateMuzzleBlocked
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
@@ -24670,6 +24672,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                                 scan.SelectedOverhead=candidate.Overhead==true
                                 alternateFrame,alternateTarget,alternateName,alternateSolution=
                                     candidate.Frame,CFrame.new(solution.Position),other.Name,solution
+                                alternateMuzzleBlocked=candidate.MuzzleCorridorClear==false
                             end
                             break
                         end
@@ -24785,6 +24788,29 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
+    -- A virtual origin behind the shooter's cover is useful when the real
+    -- muzzle has no shot. If the actual muzzle *does* have a qualified body
+    -- ray, preserve that server-plausible path instead of replacing it with
+    -- a displaced origin that the server may reject.
+    if alternateFrame and alternateMuzzleBlocked and solution and solution.Player then
+        State.GunPathSnapshot=snapshot
+        local ok,muzzleSolution=pcall(chooseTarget,"Gun",muzzleFrame.Position,
+            record.Item,solution.Player,true,false)
+        State.GunPathSnapshot=nil
+        if ok and muzzleSolution and muzzleSolution.Player==solution.Player
+            and muzzleSolution.Character==solution.Character then
+            alternateFrame=nil
+            originFrame=muzzleFrame
+            targetFrame=CFrame.new(muzzleSolution.Position)
+            targetName=muzzleSolution.Player.Name
+            solution=muzzleSolution
+            local scan=State.LastTargetSideScan
+            if scan then
+                scan.FallbackMuzzle=true
+                scan.Status="Real-muzzle shot preferred over obstructed virtual origin. Server hit unconfirmed"
+            end
+        end
+    end
     -- Recalculate once if the muzzle moved materially while selecting a body point.
     if player.Character~=ownCharacter or not ready(record) or not record.Item.Enabled then
         return skip("Shot cancelled: weapon or character changed")
