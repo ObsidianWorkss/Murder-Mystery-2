@@ -73,11 +73,17 @@ floor.CanTouch = false
 floor.Parent = folder
 
 local function run_case(name, mode, rig_type, can_collide, anchored, moving_velocity,
-    simulate_respawn, fail_actions, adaptive_pursuit)
+    simulate_respawn, fail_actions, adaptive_pursuit, own_velocity, own_noclip)
     local own_character, own_humanoid, own_root = create_dummy(
         name .. "Own", Vector3.new(29993, 1005, 40000), Enum.HumanoidRigType.R6, true)
     local target_character, target_humanoid, target_root = create_dummy(
         name .. "Target", Vector3.new(30002, 1005, 40000), rig_type, can_collide)
+    if own_velocity then own_root.AssemblyLinearVelocity=own_velocity end
+    if own_noclip then
+        for _,part in ipairs(own_character:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide=false end
+        end
+    end
     if not can_collide then
         target_humanoid.EvaluateStateMachine = false
         for _, part in ipairs(target_character:GetDescendants()) do
@@ -130,6 +136,13 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
         state.Fling.LastResult={StrongResponse=true,TargetDied=true}
     end
     local accepted, message = state.FlingPlayer(target.UserId)
+    if own_velocity then
+        assert(accepted,"moving fling must accept ordinary high-speed travel: "..tostring(message))
+    end
+    if own_noclip then
+        assert(accepted and own_root.CanCollide,
+            "local noclip must yield to the collidable fling root during contact")
+    end
     local immediatelyDisarmed = not state.Fling.Active
     local immediatelyRestored = not own_humanoid.PlatformStand
     if name=="R6Spin" then
@@ -196,6 +209,10 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     table.insert(outputs, result)
     assert(result.LeftoverSpinners == 0, name .. ": spinner survived cleanup")
     assert(not result.RestoredPlatformStand, name .. ": attacker remained immobilized")
+    if own_noclip then
+        assert(not result.RootCollisionRestored,
+            name .. ": own original noclip collision state was not restored")
+    end
     assert(result.RestoredHumanoidState ~= "Enum.HumanoidStateType.Physics",
         name .. ": attacker remained in Physics state")
     if fail_actions then
@@ -206,8 +223,10 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
         assert(not accepted and maximum_contact_steps == 0,
             name .. ": anchored target should be rejected before contact")
     elseif not can_collide then
-        assert(accepted and maximum_contact_steps == 0,
-            name .. ": no-collider target should pause before physical contact")
+        assert(accepted and maximum_contact_steps == 0
+            and before_stop:find("Target contact body: none (may be noclip)",1,true)
+            and before_stop:find("Contact path: No physical contact:",1,true),
+            name .. ": no-collider target must report unavailable physical contact")
     else
         assert(accepted and observed_phase == "Launch" and maximum_contact_steps >= 3,
             name .. ": attack never entered repeated physical contact")
@@ -224,7 +243,7 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     end
 end
 
-local function run_bounded_case(damage_during_third)
+local function run_bounded_case(damage_during_third, queued)
     local own_character, own_humanoid, own_root = create_dummy(
         "BoundedOwn", Vector3.new(29993,1005,40000), Enum.HumanoidRigType.R6, true)
     local target_character = create_dummy(
@@ -235,7 +254,7 @@ local function run_bounded_case(damage_during_third)
     local now,step=100,nil
     local state={Running=true,Build="LocalDummyPhysics",Config={
         FlingSpinContact=true,FlingAdaptivePursuit=false
-    },IsPlayerExcluded=function() return false end}
+    },FlingQueue={Active=queued==true},IsPlayerExcluded=function() return false end}
     local fakePlayers={GetPlayers=function() return {own,target} end,PlayerRemoving=remote_signal()}
     installPlayerFling({
         State=state,Player=own,Players=fakePlayers,RunService=run_service,
@@ -270,13 +289,24 @@ local function run_bounded_case(damage_during_third)
             assert(state.Fling.Phase=="Launch", "burst did not resume after recovery")
         end
     end
+    if queued then
+        local result=state.Fling.LastResult
+        assert(not state.Fling.Active and result and result.Bursts==3,
+            "queued targets finish after three bounded bursts")
+    else
+        assert(state.Fling.Active and state.Fling.Bursts>=3,
+            "manual fling continues after three bursts while target is alive")
+        now+=state.Fling.RecoveryDuration+0.02
+        step()
+        assert(state.Fling.Active and state.Fling.Phase=="Launch" and state.Fling.Bursts>=4,
+            "manual spin starts a fourth burst rather than ending after recovery")
+        state.StopFling("Manually stopped after continuing bursts")
+    end
     local result=state.Fling.LastResult
-    assert(not state.Fling.Active and result and result.Bursts==3,
-        "three bursts must end the session even if the target survives")
     assert(not own_humanoid.PlatformStand, "bounded stop left the attacker immobile")
     assert(not own_root:FindFirstChild("MM2ContactSpin"),
         "bounded stop left the spin constraint attached")
-    table.insert(outputs,{Case=damage_during_third and "BoundedDamageRecovery" or "BoundedThreeBurst",Accepted=true,
+    table.insert(outputs,{Case=not queued and "ContinuousManual" or damage_during_third and "BoundedDamageRecovery" or "BoundedThreeBurst",Accepted=true,
         Bursts=result.Bursts,Status=state.Fling.Status,LeftoverSpinners=0})
     own_character:Destroy()
     target_character:Destroy()
@@ -330,12 +360,17 @@ local success, failure = xpcall(function()
         true, false, Vector3.new(0, 0, 120), nil, nil, true)
     run_case("AdaptiveJumpingR6Spin", "Spin", Enum.HumanoidRigType.R6,
         true, false, Vector3.new(15, 36, 0), nil, nil, true)
+    run_case("MovingAttackerR6Spin", "Spin", Enum.HumanoidRigType.R6,
+        true, false, nil, nil, nil, true, Vector3.new(125,0,0))
+    run_case("OwnNoclipR6Spin", "Spin", Enum.HumanoidRigType.R6,
+        true, false, nil, nil, nil, true, nil, true)
     run_case("RespawnTelemetry", "Spin", Enum.HumanoidRigType.R6, true, false, nil, true)
     run_case("SetupFailure", "Spin", Enum.HumanoidRigType.R6, true, false, nil, false, true)
     run_case("NoncollidableSpin", "Spin", Enum.HumanoidRigType.R6, false, false)
     run_case("AnchoredSpin", "Spin", Enum.HumanoidRigType.R6, true, true)
-    run_bounded_case()
-    run_bounded_case(true)
+    run_bounded_case(false,true)
+    run_bounded_case(true,true)
+    run_bounded_case(false,false)
     run_replaced_root_case()
 end, debug.traceback)
 

@@ -28954,6 +28954,8 @@ local installPlayerFling = function(C)
             "Contact path: " .. tostring(fling.ContactPath or "not checked"),
             "Tracked root: " .. tostring(fling.RootName or "none"),
             "Contact body: " .. tostring(fling.ContactPartName or "none"),
+            "Target contact body: " .. (fling.TargetCollisionless == nil and "not checked"
+                or fling.TargetCollisionless and "none (may be noclip)" or "collidable body detected"),
             "Fast/flying tracking: " .. tostring(fling.AdaptivePursuit),
             "Motion source: " .. tostring(fling.MotionSource or "none"),
             "Return: " .. tostring(fling.ReturnStatus or "not captured"),
@@ -29397,9 +29399,24 @@ local installPlayerFling = function(C)
         describe((record.Mode == "Spin" and "Spin contact @" or (record.Mode == "Downward" and "Downward contact @" or "Launching @"))
             .. record.Target.Name .. " / burst " .. record.Bursts .. " / until eliminated or stopped")
     end
+    -- Re-orient the contact approach when a networked target changes its
+    -- horizontal movement direction. In particular, the launch direction
+    -- chosen at the first button press must not become a permanent heading.
+    local function spinContactDirection(record)
+        local direction=record.BaseDirection or record.Direction
+        if adaptive(record) and record.Motion and record.Motion.Samples>0 then
+            local velocity=record.Motion.Velocity
+            if velocity and finite(velocity) then
+                local horizontal=Vector3.new(velocity.X,0,velocity.Z)
+                if horizontal.Magnitude>12 then direction=horizontal.Unit end
+            end
+        end
+        record.Direction=direction
+        return direction
+    end
     local function applyContact(record, targetRoot, now)
         local elapsed = now - record.BurstStarted
-        local direction = record.Direction
+        local direction = record.Mode == "Spin" and spinContactDirection(record) or record.Direction
         local side = Vector3.new(-direction.Z, 0, direction.X)
         local wiggle = math.sin(elapsed * 34) * 0.22
         local position = targetRoot.Position - direction * 1.15 + side * wiggle + Vector3.new(0, 0.1, 0)
@@ -29415,9 +29432,14 @@ local installPlayerFling = function(C)
                 or anchored(contact) then
                 record.ContactRoot, record.NextBodyCheck = targetRoot, now + 0.2
                 contact = nil
+                local hasCollidableBody=false
                 local bestScore = -math.huge
                 local priorities = {CollisionPart=60, Torso=50, UpperTorso=50, LowerTorso=40, Head=30, HumanoidRootPart=20}
                 for _, part in ipairs(record.TargetCharacter:GetDescendants()) do
+                    if part:IsA("BasePart") and part.CanCollide
+                        and not part:FindFirstAncestorOfClass("Tool") then
+                        hasCollidableBody=true
+                    end
                     if part:IsA("BasePart") and part.CanCollide and not anchored(part)
                         and not part:FindFirstAncestorOfClass("Tool")
                         and finite(part.Position) and finite(part.Size) and (adaptive(record) or finite(part.AssemblyLinearVelocity))
@@ -29429,12 +29451,22 @@ local installPlayerFling = function(C)
                     end
                 end
                 record.ContactPart = contact
+                record.HasCollidableBody=hasCollidableBody
             end
             if not contact then
-                fling.ContactPartName = "none (no collidable body)"
-                recover(record, now, "Waiting: no collidable target body; physical fling unavailable | Stop remains available", 0.2, "NoContact")
+                local collisionless=record.HasCollidableBody==false
+                fling.TargetCollisionless=collisionless
+                fling.ContactPartName = collisionless and "none (noclip / no collidable body)"
+                    or "none (no usable contact body)"
+                fling.ContactPath = collisionless and "No physical contact: target body has collision disabled"
+                    or "No physical contact: body colliders are unavailable or blocked"
+                recover(record, now, (collisionless
+                    and "Waiting: target has no collidable body (possibly noclip)"
+                    or "Waiting: target colliders are unavailable for contact")
+                    .. "; physical fling unavailable | Stop remains available", 0.2, "NoContact")
                 return
             end
+            fling.TargetCollisionless=false
             if not finite(contact.Position) or (not adaptive(record) and not finite(contact.AssemblyLinearVelocity)) then
                 recover(record, now, "Waiting: target body physics unavailable | Stop remains available", 0.2, "NoContact")
                 return
@@ -29577,8 +29609,9 @@ local installPlayerFling = function(C)
         if not finite(root.Position) or not finite(targetRoot.Position)
             or not finite(root.AssemblyLinearVelocity) or not finite(root.AssemblyAngularVelocity)
             or (not (fling.Mode == "Spin" and fling.AdaptivePursuit) and not finite(targetRoot.AssemblyLinearVelocity))
-            or root.AssemblyLinearVelocity.Magnitude > 80 or root.AssemblyAngularVelocity.Magnitude > 40 then
-            describe("Wait until your character is moving normally"); return false, fling.Status
+            or root.AssemblyLinearVelocity.Magnitude > 3500
+            or root.AssemblyAngularVelocity.Magnitude > 40 then
+            describe("Character physics are unstable; wait for velocity to settle"); return false, fling.Status
         end
         local anchorOK, anchor, anchorError = pcall(captureReturn,char,hum,root)
         if not anchorOK or not anchor then describe("Cannot save a safe return: "..tostring(anchorOK and anchorError or anchor)); return false,fling.Status end
@@ -29594,7 +29627,9 @@ local installPlayerFling = function(C)
             -- Trust a flagged transition only after observing a clear flag this session.
             WatchElimination = not (C.IsEliminated and C.IsEliminated(target)),
             Bounds = bounds, Direction = launchDirection(targetRoot.Position, root.Position, bounds), MaxSpeed = 0,
+            MaxBursts = State.FlingQueue and State.FlingQueue.Active and 3 or nil,
             LastHealth = hum.Health, LastTargetPosition = targetRoot.Position, Bursts = 0}
+        saved.BaseDirection=saved.Direction
         saved.ReturnAnchor = anchor
         if char.GetPivot then saved.RootToPivot=root.CFrame:ToObjectSpace(char:GetPivot()) end
         fling.ReturnStatus=anchor.Status
@@ -29617,7 +29652,7 @@ local installPlayerFling = function(C)
         end
         fling.Active, fling.Target = true, target.UserId
         fling.ContactSteps, fling.TargetDisplacement, fling.MaxTargetSpeed, fling.SpinPulses = 0, 0, 0, 0
-        fling.StrongResponse = false
+        fling.StrongResponse,fling.TargetCollisionless = false,nil
         fling.ContactPath = "not checked"
         fling.RootName, fling.ContactPartName = targetRoot.Name, nil
         if not adaptive(saved) then fling.MotionSource, fling.MeasuredSpeed = "legacy tracking", 0 end
@@ -29763,16 +29798,16 @@ local installPlayerFling = function(C)
                 -- Stabilize at the saved position between bursts; never chase a target into the void.
                 restore(record, false)
                 if now < record.RetryAt then return end
-                if record.Mode == "Spin" and record.Bursts >= 3 then
-                    State.StopFling("Three spin bursts completed; stopped after recovery")
+                if record.Mode == "Spin" and record.MaxBursts and record.Bursts >= record.MaxBursts then
+                    State.StopFling("Queued spin bursts completed; stopped after recovery")
                     return
                 end
                 beginBurst(record, now)
             elseif now - record.BurstStarted >= (record.Mode == "Spin" and fling.SpinBurstDuration or fling.BurstDuration) then
-                if record.Mode == "Spin" and record.Bursts >= 3 then
+                if record.Mode == "Spin" and record.MaxBursts and record.Bursts >= record.MaxBursts then
                     State.StopFling(record.StrongResponse
-                        and "Three spin bursts complete; target elimination unverified"
-                        or "No strong target movement observed after three bursts; server response unverified")
+                        and "Queued spin bursts complete; target elimination unverified"
+                        or "Queued contact ended; server response unverified")
                     return
                 end
                 recover(record, now, "Returned safely; retrying until target is eliminated", nil, "BetweenBursts"); return
@@ -35700,7 +35735,7 @@ local createMobileUI = function(C)
         end
         if State.SetFlingAdaptivePursuit then
             mobile.AdaptivePursuitToggle = contactOptions:Toggle({Title = "Track fast / flying targets", Value = State.Fling.AdaptivePursuit,
-                Desc = "Follow jumping and flying targets.",
+                Desc = "Follow moving, reversing and flying targets. Manual spin repeats until stopped or eliminated; physical contact still requires a collidable body.",
                 Callback = function(enabled) if State.StopFlingAll then State.StopFlingAll("Fling tracking changed") end; State.SetFlingAdaptivePursuit(enabled) end})
         end
         if State.GetFlingReport then

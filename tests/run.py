@@ -71,6 +71,14 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness.write_text(fling_test, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
+    contact = (root / "tests" / "fling_contact_direction.luau").read_text(encoding="utf-8")
+    begin = source.index("    local function spinContactDirection(record)")
+    finish = source.index("    local function applyContact(record, targetRoot, now)", begin)
+    marker = "-- INSERT_FLING_CONTACT_DIRECTION"
+    assert contact.count(marker) == 1
+    harness.write_text(contact.replace(marker, source[begin:finish]), encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     sheriff_test = (root / "tests" / "sheriff_shot_dodge.luau").read_text(encoding="utf-8")
     start = source.index("local installSheriffShotDodge=function(C)")
     end = source.index("\nlocal params=RaycastParams.new()", start)
