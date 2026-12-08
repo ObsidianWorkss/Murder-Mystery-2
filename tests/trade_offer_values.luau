@@ -96,6 +96,13 @@ check(tradeValueNumber(1234567)=="1,234,567"
     "large and fractional trade points are formatted correctly")
 check(tradeValueKey(nil)==nil and tradeValueKey("...")==nil,
     "empty or non-item text does not create an item key")
+check(inventoryValueLabelText("Harvester",prices,true)=="Value 250",
+    "inventory item badge displays a known value")
+check(inventoryValueLabelText("Icepiercer",prices,false)=="~Value 160",
+    "stale inventory item prices are marked approximate")
+check(inventoryValueLabelText("Unlisted",prices,true)=="Value ?"
+    and inventoryValueLabelText("Harvester",nil,true)=="Value ?",
+    "unknown and unavailable inventory prices are never silently zero")
 local malformed=tradeOfferItems(offer({
     slot("Harvester","-2",true,"NewItem1"),
     slot("Harvester","1.5",true,"NewItem2"),

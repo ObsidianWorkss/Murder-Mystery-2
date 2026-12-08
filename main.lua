@@ -17759,7 +17759,7 @@ local State = {
     RepairRequired = repairRequired,
     Config = {ESPStyleVersion = "", InvisibleKnife = true, AuraEquipKnife = true, AuraExtendedReach = true, AuraReachRange = 1000, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, StableBodyESP = false, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingDownward = false, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
-        TradeValuesEnabled = true,
+        TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
@@ -24512,10 +24512,24 @@ function State.GetHybridGunSnapshot()
         Corrections=State.Stats.HybridGunCorrections or 0,
         Last=State.LastHybridGunCorrection}
 end
+-- Only P removes the screen constraint. F7 and its trigger retain their
+-- normal viewport policy whenever P is off.
+function State.PModeScreenOnly(requested)
+    return State.Config.TargetSideShot~=true and requested==true
+end
+-- M independently opts into all-angle knife prediction without changing
+-- ordinary knife-throw settings when M is disabled.
+function State.MModeScreenOnly(strict)
+    return not strict and not (State.Config.KnifeAllDirections
+        or State.Config.KnifeTargetSideShot)
+end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
+    -- P alone opts into 360-degree selection; ordinary F7 shots keep their
+    -- existing cursor, viewport and trigger-only restrictions unchanged.
+    onScreenOnly=State.PModeScreenOnly(onScreenOnly)
     -- When the player explicitly locks the camera to an eligible opponent,
     -- manual assisted shots must honor that identity, not silently retarget
     -- to another avatar while the first target moves or takes cover.
@@ -24583,8 +24597,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local snapshot=State.CreateGunPathSnapshot and State.CreateGunPathSnapshot()
     local sampledRootFrame=root.CFrame
     local sampledAt=os.clock()
-    local sheriffScreenOnly=State.Config.TargetSideShot
-        and State.Config.SheriffPScreenOnly==true and not onScreenOnly
+    local sheriffScreenOnly=false
     -- Manual clicks and non-locked trigger shots must use the same eligible
     -- target scoring; previously manual clicks ranked body quality while
     -- trigger shots ranked pointer proximity, causing the target to switch.
@@ -25967,14 +25980,14 @@ local function startThrow(record, preferred, strict, canRelease)
             -- Strict automatic actions keep their explicitly charged target.
             if not usingAlternate and (strict or State.Config.KnifeAim) then
                 targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
-                    not strict and not State.Config.KnifeAllDirections)
+                    State.MModeScreenOnly(strict))
                 -- A moving/jumping thrower can shift the handle during a costly
                 -- release-time scan. Recompute once from the real new origin,
                 -- never reuse a direction solved for the previous position.
                 if targetFrame and (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                     originFrame=handle.CFrame
                     targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
-                        not strict and not State.Config.KnifeAllDirections)
+                        State.MModeScreenOnly(strict))
                 end
             end
             -- A manual throw can always fall back to the native cursor when
@@ -26021,7 +26034,7 @@ local function startThrow(record, preferred, strict, canRelease)
                     -- additional bounded scans, then preserve manual cursor input.
                     originFrame=handle.CFrame
                     targetFrame,targetName,solution=aimPoint(record,nil,false,originFrame.Position,
-                        not State.Config.KnifeAllDirections)
+                        State.MModeScreenOnly(false))
                     if (handle.Position-originFrame.Position).Magnitude>muzzleDriftTolerance then
                         originFrame=handle.CFrame
                         targetFrame=nil
@@ -28514,12 +28527,18 @@ local function tradeValueNumber(value)
     whole=whole:gsub("^%-","")
     return sign..whole:reverse():gsub("(%d%d%d)","%1,"):reverse():gsub("^,","")..decimal
 end
+local function inventoryValueLabelText(name,prices,fresh)
+    local key=tradeValueKey(name)
+    local value=key and prices and prices[key]
+    if value==nil then return "Value ?" end
+    return (fresh and "Value " or "~Value ")..tradeValueNumber(value)
+end
 
 local function createTradeValueOverlay()
     local trade={Status="Waiting for trade",Engine="TradeValues-v1",
         Source="BloxUltra MM2 values",UpdatedAt="unavailable",
         Prices=nil,PriceCount=0,Loading=false,LastFetch=0,PriceFetchedAt=0,
-        PricesFresh=false,Destroyed=false,Offered=nil}
+        PricesFresh=false,Destroyed=false,Offered=nil,InventoryBadges={}}
     State.TradeValues=trade
     local guiParent=player:FindFirstChild("PlayerGui")
     if not guiParent and player.WaitForChild then guiParent=player:WaitForChild("PlayerGui",2) end
@@ -28598,7 +28617,8 @@ local function createTradeValueOverlay()
     end
     restoreCache()
     function trade.RefreshValues(force)
-        if trade.Destroyed or not State.Running or not State.Config.TradeValuesEnabled
+        if trade.Destroyed or not State.Running
+            or not (State.Config.TradeValuesEnabled or State.Config.InventoryValuesEnabled)
             or trade.Loading or (not force and os.time()-trade.LastFetch<1800) then return false end
         trade.Loading=true
         trade.LastFetch=os.time()
@@ -28664,6 +28684,102 @@ local function createTradeValueOverlay()
             end
         end
     end
+    local function inventoryName(slot)
+        local title=slot:FindFirstChild("ItemName")
+        local main=title and title:FindFirstChild("Label")
+        local other=title and title:FindFirstChild("ColoredName")
+        local name=main and main:IsA("TextLabel") and main.Text or ""
+        name=name:gsub("^%s+",""):gsub("%s+$","")
+        if name=="" or name=="..." then
+            name=other and other:IsA("TextLabel") and other.Text or ""
+            name=name:gsub("^%s+",""):gsub("%s+$","")
+        end
+        if name=="" or name=="..." or name=="Loading..." or name=="Item Name" then return nil end
+        return name
+    end
+    local function inventoryGridRoots()
+        local roots={}
+        local main=guiParent:FindFirstChild("MainGUI")
+        local gameFrame=main and main:FindFirstChild("Game")
+        local inventory=gameFrame and gameFrame:FindFirstChild("Inventory")
+        local invMain=inventory and inventory:FindFirstChild("Main")
+        if main and main.Enabled and inventory and inventory.Visible and invMain then
+            for _,category in ipairs({"Weapons","Pets"}) do
+                local frame=invMain:FindFirstChild(category)
+                local items=frame and frame:FindFirstChild("Items")
+                if items then roots[#roots+1]=items end
+            end
+        end
+        for _,guiName in ipairs({"TradeGUI","TradeGUI_Phone"}) do
+            local gui=guiParent:FindFirstChild(guiName)
+            local container=gui and gui:FindFirstChild("Container")
+            local items=container and container:FindFirstChild("Items")
+            if gui and gui.Enabled and items and items.Visible then
+                for _,layoutName in ipairs({"Main","_mO"}) do
+                    local layout=items:FindFirstChild(layoutName)
+                    if layout then
+                        for _,category in ipairs({"Weapons","Pets"}) do
+                            local frame=layout:FindFirstChild(category)
+                            local tiles=frame and frame:FindFirstChild("Items")
+                            if tiles then roots[#roots+1]=tiles end
+                        end
+                    end
+                end
+            end
+        end
+        return roots
+    end
+    function trade.RefreshInventory()
+        local badges=trade.InventoryBadges
+        if not State.Running or trade.Destroyed or not State.Config.InventoryValuesEnabled then
+            for slot,badge in pairs(badges) do
+                if badge.Parent then badge:Destroy() end
+                badges[slot]=nil
+            end
+            return
+        end
+        for slot,badge in pairs(badges) do
+            if not slot.Parent or not badge.Parent then badges[slot]=nil end
+        end
+        refreshFreshness()
+        local inspected=0
+        for _,root in ipairs(inventoryGridRoots()) do
+            for _,slot in ipairs(root:GetDescendants()) do
+                if inspected>=240 then break end
+                if slot:IsA("Frame") and slot.Name=="NewItem" and slot.Visible then
+                    inspected+=1
+                    local name=inventoryName(slot)
+                    if name then
+                        local badge=badges[slot]
+                        if not badge or not badge.Parent then
+                            badge=Instance.new("TextLabel")
+                            badge.Name="MM2InventoryValue"
+                            badge.BackgroundColor3=Color3.fromRGB(17,26,38)
+                            badge.BackgroundTransparency=.12
+                            badge.BorderSizePixel=0
+                            badge.Position=UDim2.fromOffset(4,4)
+                            badge.Size=UDim2.new(1,-8,0,18)
+                            badge.Font=Enum.Font.GothamBold
+                            badge.TextSize=12
+                            badge.ZIndex=slot.ZIndex+4
+                            badge.TextXAlignment=Enum.TextXAlignment.Center
+                            badge.Parent=slot
+                            local corner=Instance.new("UICorner")
+                            corner.CornerRadius=UDim.new(0,5)
+                            corner.Parent=badge
+                            badges[slot]=badge
+                        end
+                        local text=inventoryValueLabelText(name,trade.Prices,trade.PricesFresh)
+                        if badge.Text~=text then badge.Text=text end
+                        badge.TextColor3=text=="Value ?" and Color3.fromRGB(168,175,192)
+                            or trade.PricesFresh and Color3.fromRGB(166,236,213)
+                            or Color3.fromRGB(239,192,133)
+                    end
+                end
+            end
+        end
+        trade.InventoryScanned=inspected
+    end
     function trade.RefreshDisplay()
         if not State.Running or not State.Config.TradeValuesEnabled then
             screen.Enabled=false
@@ -28696,20 +28812,30 @@ local function createTradeValueOverlay()
     end
     function trade.Destroy()
         trade.Destroyed=true
+        for slot,badge in pairs(trade.InventoryBadges) do
+            if badge.Parent then badge:Destroy() end
+            trade.InventoryBadges[slot]=nil
+        end
         screen:Destroy()
         trade.Offered=nil
         if State.TradeValues==trade then State.TradeValues=nil end
     end
     task.spawn(function()
-        if State.Running and State.Config.TradeValuesEnabled and not trade.Prices then
+        if State.Running and (State.Config.TradeValuesEnabled or State.Config.InventoryValuesEnabled)
+            and not trade.Prices then
             trade.RefreshValues(false)
         end
     end)
     task.spawn(function()
-        local nextUpdate=0
+        local nextUpdate,nextInventoryScan=0,0
         while State.Running and screen.Parent and not trade.Destroyed do
             trade.RefreshDisplay()
-            if State.Config.TradeValuesEnabled and os.time()>=nextUpdate then
+            if os.clock()>=nextInventoryScan then
+                nextInventoryScan=os.clock()+.6
+                trade.RefreshInventory()
+            end
+            if (State.Config.TradeValuesEnabled or State.Config.InventoryValuesEnabled)
+                and os.time()>=nextUpdate then
                 nextUpdate=os.time()+1800
                 if os.time()-trade.LastFetch>=1800 then
                     task.spawn(function() if State.Running then trade.RefreshValues(false) end end)
@@ -34936,10 +35062,8 @@ local createMobileUI = function(C)
         "ON by default. With P-mode OFF, both manual clicks and non-locked trigger shots use the same enemy-only body/quality scoring and validated real-muzzle ray. Never redirects to innocents or teammates.")
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
         Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
-    option(combat, "Magic bullet (P)", "TargetSideShot",
-        "P: automatically compares clear overhead and standard origins, preferring shorter valid paths and retaining a real-muzzle fallback. Server hit acceptance remains unverified.")
-    option(combat, "Sheriff P: visibly on screen only", "SheriffPScreenOnly",
-        "ON: manual P-mode selects murderers visibly exposed in the camera frame, even when clicking elsewhere. OFF: restores any-angle targeting. Automatic trigger settings remain separate.")
+    option(combat, "Magic bullet (P, 360 degrees)", "TargetSideShot",
+        "P alone can select an eligible opponent at any camera angle, including behind you. Keeps solid-cover, other-player and server-hit checks. Normal gun aim is unchanged; server acceptance unverified.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
         Desc="3-1000 studs. Default 10. The actual offset may be shorter if geometry blocks your choice; server acceptance is not guaranteed.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.TargetSideStuds},
@@ -35447,6 +35571,8 @@ local createMobileUI = function(C)
     option(hud,"Show instructions on phone","MobileShowStatus","Off by default so the status card cannot cover your inventory.")
     option(hud,"Show trade item values","TradeValuesEnabled",
         "Shows both offer totals, individual item values and the trade difference during an MM2 trade. BloxUltra community value feed; missing prices are marked unknown.")
+    option(hud,"Show inventory item values","InventoryValuesEnabled",
+        "Show community trading values on weapon and pet tiles in your inventory. Unknown values show ?; older values are prefixed ~. Does not change items or trades.")
     option(hud,"Streamer mode (Windows)","StreamerMode","Requires the Windows companion and connect.lua. Mirrors supported 2D HUD into a separate overlay; configure OBS Window Capture with cursor off.")
     mobile.StreamerStatus=hud:Paragraph({Title="Streamer status",Desc="Off · Windows companion required. Use F4 to toggle, even with the menu open."})
     if State.Settings then
