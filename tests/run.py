@@ -71,6 +71,25 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     harness.write_text(fling_test, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
+    p_body = (root / "tests" / "p_direct_body_ray.luau").read_text(encoding="utf-8")
+    for marker, begin, finish in [
+        ("P_BODY_ELIGIBLE", "function State.GunTargetBodyEligible(char,part,ghost)", "local function hiddenBodyPart(part)"),
+        ("P_BODY_RAYCAST", "local function sampleRayHitsBody(origin, point, params)", "-- A moving opponent's edge timing hypotheses"),
+        ("P_TIMING_EVIDENCE", "function State.GunTimingEvidenceValid(explicitClick,solution,required)", "local function gunTimingCoverage("),
+        ("P_CURRENT_BODY_RAY", "    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Manual clicks and non-locked trigger shots"),
+    ]:
+        start = source.index(begin)
+        p_body = p_body.replace("-- INSERT_" + marker, source[start:source.index(finish, start)])
+    harness.write_text(p_body, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    p_priority = (root / "tests" / "p_predicted_priority.luau").read_text(encoding="utf-8")
+    begin = source.index("    if State.Config.TargetSideShot then\n        local scan={At=os.clock()")
+    finish = source.index("    local function selectAim()", begin)
+    harness.write_text(p_priority.replace("-- INSERT_P_CANDIDATE_SCAN",
+        source[begin:finish]), encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
     contact = (root / "tests" / "fling_contact_direction.luau").read_text(encoding="utf-8")
     begin = source.index("    local function spinContactDirection(record)")
     finish = source.index("    local function applyContact(record, targetRoot, now)", begin)

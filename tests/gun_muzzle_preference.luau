@@ -17,7 +17,15 @@ local murderer={Name="Murderer"}
 local character={}
 local virtualSolution={Player=murderer,Character=character,Position={Kind="VirtualPoint"}}
 local realSolution={Player=murderer,Character=character,Position={Kind="RealPoint"}}
+local directRealSolution={Player=murderer,Character=character,
+    Position={Kind="DirectRealPoint"},ValidationMode="CurrentBodyRay"}
 local chooseTarget
+local directRayAvailable=false
+local function currentBodyRay(char,origin,pathSnapshot)
+    if directRayAvailable and char==character and origin==muzzleFrame.Position
+        and pathSnapshot==snapshot then return directRealSolution end
+    return nil
+end
 local selectAim=function()
     return CFrame.new(virtualSolution.Position),murderer.Name,virtualSolution
 end
@@ -59,6 +67,20 @@ check(chosen.Alternate~=nil and chosen.Origin==chosen.Alternate
     "blocked real muzzle retains the eligible virtual-origin shot")
 
 reset(true)
+directRayAvailable=true
+chosen=decide()
+check(chosen.Alternate~=nil and chosen.Solution==virtualSolution,
+    "unpredicted real-muzzle ray cannot replace a qualified alternate predicted shot")
+virtualSolution.ValidationMode="CurrentBodyRay"
+reset(true)
+chosen=decide()
+check(chosen.Alternate==nil and chosen.Origin==muzzleFrame
+    and chosen.Solution==directRealSolution,
+    "real-muzzle direct body fallback is preferred when alternate was also unpredicted")
+virtualSolution.ValidationMode=nil
+directRayAvailable=false
+
+reset(true)
 chooseTarget=function() checks+=1;return {Player={Name="Other"},
     Character=character,Position={Kind="WrongTarget"}} end
 chosen=decide()
@@ -70,5 +92,12 @@ chooseTarget=function() error("real-muzzle solver must not run") end
 chosen=decide()
 check(chosen.Alternate~=nil and chosen.Solution==virtualSolution,
     "ordinary clear-corridor P-mode selection remains unchanged")
+
+reset(true)
+directRayAvailable=true
+chosen=decide()
+check(chosen.Alternate~=nil and chosen.Solution==virtualSolution,
+    "real-muzzle predictor exception never becomes a direct-body fallback")
+directRayAvailable=false
 
 print(("Gun muzzle preference passed: %d"):format(passed))

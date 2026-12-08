@@ -63,6 +63,11 @@ local ok,why=xpcall(function()
     tallHead.Size=Vector3.new(2,2,2)
     tallHead.Parent=target
     local grown=targetSideGunFrames(muzzle,location,target,10,false,true)
+    local closeMuzzle=CFrame.new(location+Vector3.new(0,0,-4))
+    local closeMagic=targetSideGunFrames(closeMuzzle,location,target,10,false,true,true,true)
+    check(#closeMagic>0,"native close-target P/M origin search works within six studs")
+    check(#targetSideGunFrames(closeMuzzle,location,target,10,false,true)==0,
+        "native ordinary origin policy still refuses the optional close-target mode")
     local grownHeights={}
     for _,candidate in ipairs(grown) do
         if candidate.Overhead then

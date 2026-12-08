@@ -44,6 +44,16 @@ check(math.abs((crossing(crossingLead)-v(0,0,0)).Magnitude
     -96*(crossingLead-.025))<.001,
     "crossing runner's analytic trajectory closes at impact")
 
+local extreme=function(t) return v(22+470*t,0,35) end
+local extremeLead=solveIntercept(extreme,v(0,0,0),800,.03,2)
+check(extremeLead and extremeLead>.03 and extremeLead<2,
+    "fast 470-stud/s opponent retains a reachable analytic knife intercept")
+check(math.abs(extreme(extremeLead).Magnitude-800*(extremeLead-.03))<.015,
+    "extreme-speed knife lead closes the projectile distance equation")
+local impossible=function(t) return v(22+900*t,0,0) end
+check(solveIntercept(impossible,v(0,0,0),800,0,2)==nil,
+    "moving-away target faster than the projectile is not falsely marked hittable")
+
 local unreachable=function(t) return v(20+40*t,0,0) end
 check(solveIntercept(unreachable,v(0,0,0),20,0,8)==nil,
     "an outbound target faster than the projectile is not falsely marked reachable")

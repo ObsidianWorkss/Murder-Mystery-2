@@ -20,8 +20,8 @@ assert fixture.count(marker)==1, "Fixture marker missing"
 fixture = fixture.replace(marker,source[start:end])
 assert 'State.Config.GunOverheadSources=nil' in source
 assert 'State.Config.KnifeOverheadSources=nil' in source
-assert 'scan.RequestedStuds,nil,' in source and 'maxStuds,invis and invis.Active==true,true)' in source
-assert re.search(r'targetSideGunFrames\s*\(\s*muzzleFrame\s*,\s*torso\.Position\s*,\s*char\s*,\s*scan\.RequestedStuds\s*,\s*nil\s*,\s*true\s*,\s*true\s*\)', source), "P-mode must opt into obstructed-muzzle candidate origins"
+assert re.search(r'targetSideGunFrames\s*\(\s*muzzleFrame\s*,\s*torso\.Position\s*,\s*char\s*,\s*scan\.RequestedStuds\s*,\s*nil\s*,\s*true\s*,\s*true\s*,\s*true\s*\)', source), "P-mode must opt into obstructed-muzzle and close-target origins"
+assert re.search(r'targetSideGunFrames\s*\(\s*muzzleFrame\s*,\s*torso\.Position\s*,\s*char\s*,\s*maxStuds\s*,\s*invis\s+and\s+invis\.Active\s*==\s*true\s*,\s*true\s*,\s*true\s*,\s*true\s*\)', source), "M-mode must opt into obstructed-muzzle and close-target origins"
 assert 'option(combat, "Overhead gun origin candidates' not in source
 assert 'option(knife, "Overhead knife origin candidates' not in source
 if args.native_output:

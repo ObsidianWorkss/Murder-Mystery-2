@@ -22597,6 +22597,16 @@ function State.GunRequiredTimingPasses(root,onScreenOnly)
     if speed~=speed or speed>250 then return 5 end
     return speed>=10 and 3 or 5
 end
+function State.GunTimingEvidenceValid(explicitClick,solution,required)
+    if not solution then return false end
+    -- Manual P clicks may use a validated direct body ray as a fallback,
+    -- but an automatic conservative trigger must not fire without proof
+    -- that its predicted arrival-time rays intersect the target.
+    if solution.ValidationMode=="CurrentBodyRay" then return explicitClick==true end
+    required=required or 5
+    return (solution.TimingCoverage or 0)>=required/5
+        and (solution.TimingPassed or 0)>=required
+end
 local function gunTimingCoverage(origin, point, translations, params, minimumPasses)
     if not translations then return 1, 0 end
     local passed = 0
@@ -24201,12 +24211,12 @@ local function targetSideEffectiveLimit(value)
 end
 State.OverheadOriginEngine="AdaptiveOrigin-v3"
 local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,
-    allowDistantSource,allowOverhead,allowObstructedMuzzle)
+    allowDistantSource,allowOverhead,allowObstructedMuzzle,allowCloseTarget)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
     local uncapped=State.Config.UnlimitedCombatRange==true
-    if travel.Magnitude<6 or travel.Magnitude>(uncapped and COMBAT_QUERY_LIMIT
+    if travel.Magnitude<(allowCloseTarget and .75 or 6) or travel.Magnitude>(uncapped and COMBAT_QUERY_LIMIT
         or (allowDistantSource and 5500 or 1500)) then return {} end
     local maxStuds=targetSideEffectiveLimit(maxDistance)
     -- Prefer the configured offset, then try a shorter shot or a sideways
@@ -24328,6 +24338,9 @@ local function targetSideGunFrame(muzzleFrame,bodyPosition,targetCharacter,maxDi
 end
 local function targetSideScanMessage(scan)
     if scan.Selected then
+        if scan.SelectedDirectBodyRay then
+            return "Clear current-body ray selected from P origin; moving-target prediction and server hit unverified"
+        end
         return ("%s origin selected: %d studs (max %d). Server acceptance unverified")
             :format(scan.SelectedOverhead and "Overhead" or "Standard",
                 scan.SelectedStuds or 10,scan.RequestedStuds or 10)
@@ -24553,6 +24566,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     -- P alone opts into 360-degree selection; ordinary F7 shots keep their
     -- existing cursor, viewport and trigger-only restrictions unchanged.
     local requestedTrigger=onScreenOnly==true
+    -- Selected-player automation calls this handler with strict=true, but
+    -- without the trigger's screen-only flag. Only a genuine manual input
+    -- may use the direct-body fallback when conservative timing is enabled.
+    local explicitClick=not requestedTrigger and preferred==nil and strict~=true
     onScreenOnly=State.PModeScreenOnly(onScreenOnly)
     -- When the player explicitly locks the camera to an eligible opponent,
     -- manual assisted shots must honor that identity, not silently retarget
@@ -24624,6 +24641,48 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local sampledRootFrame=root.CFrame
     local sampledAt=os.clock()
     local sheriffScreenOnly=false
+    -- A current-body ray is the conservative escape hatch when speculative
+    -- moving-target timing rejects every otherwise clear P-mode origin.
+    -- It still proves a real queryable opponent body, map clearance and
+    -- bystander clearance; unlike a predicted solve it does NOT claim any
+    -- verified travel-time hypotheses or a server-confirmed hit.
+    local function currentBodyRay(char,origin,pathSnapshot)
+        if not char or not finite(origin) then return nil end
+        local ghost=State.IsGhostMurderer(char)
+        local maxRange=State.Config.UnlimitedCombatRange and COMBAT_QUERY_LIMIT
+            or math.min(COMBAT_QUERY_LIMIT,State.Config.MaxRange or 1000)
+        for _,name in ipairs({"UpperTorso","Torso","LowerTorso","Head"}) do
+            local part=char:FindFirstChild(name)
+            if State.GunTargetBodyEligible(char,part,ghost) then
+                local point=part.Position
+                local delta=point-origin
+                if finite(point) and delta.Magnitude>.25
+                    and delta.Magnitude<=math.min(COMBAT_QUERY_LIMIT-.25,maxRange)
+                    and (State.Config.UnlimitedCombatRange
+                        or (point-muzzleFrame.Position).Magnitude<=maxRange)
+                    and clearPath(origin,point,char,true,true)
+                    and (not State.GunPathClear or State.GunPathClear(pathSnapshot,origin,point,char))
+                    and not State.ExcludedPlayerInShotPath(origin,point) then
+                    local params=RaycastParams.new()
+                    params.FilterType=Enum.RaycastFilterType.Include
+                    params.FilterDescendantsInstances={part}
+                    params.IgnoreWater=true
+                    if sampleRayHitsBody(origin,point,params) then
+                        local camera=workspace.CurrentCamera
+                        local offscreen
+                        if camera then
+                            local _,visible=camera:WorldToViewportPoint(point)
+                            offscreen=not visible
+                        end
+                        return {Position=point,BodyPoint=point,AimPart=name,
+                            ValidationMode="CurrentBodyRay",TimingUnverified=true,
+                            ClearShot=true,ExposureQuality=0,Offscreen=offscreen}
+                    end
+                end
+            end
+        end
+        return nil
+    end
     -- Manual clicks and non-locked trigger shots must use the same eligible
     -- target scoring; previously manual clicks ranked body quality while
     -- trigger shots ranked pointer proximity, causing the target to switch.
@@ -24633,9 +24692,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
+            DirectBodyRays=0,
             ScreenRejected=0,CandidatesTried=0,SheriffScreenOnly=sheriffScreenOnly,
             RequestedStuds=targetSideEffectiveLimit(State.Config.TargetSideStuds)}
-        local bestScore
+        local bestScore,deferredDirect,deferredScore
         for _,other in ipairs(Players:GetPlayers()) do
             if other~=player and (not strict or other==preferred)
                 and alive(other) and not State.IsPlayerExcluded(other)
@@ -24650,7 +24710,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                 if torso and not onScreen then scan.ScreenRejected+=1 end
                 local candidates=torso and onScreen and targetSideGunFrames(
                     muzzleFrame,torso.Position,char,scan.RequestedStuds,nil,
-                    true,true) or {}
+                    true,true,true) or {}
                 if #candidates>0 then
                     scan.OpenOrigin+=1
                     for candidateIndex=1,math.min(4,#candidates) do
@@ -24659,8 +24719,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                         State.GunPathSnapshot=snapshot
                         local ok,solution=pcall(chooseTarget,"Gun",candidate.Frame.Position,record.Item,other,true,false)
                         State.GunPathSnapshot=nil
-                        if not ok then scan.SolveErrors+=1 end
-                        if ok and solution and solution.Player==other then
+                        if not ok then scan.SolveErrors+=1;solution=nil end
+                        if solution and solution.Player==other and solution.Character==char then
                             scan.Solved+=1
                             -- Manual P-mode ranks eligible targets by world
                             -- distance, not by the cursor location.
@@ -24673,12 +24733,38 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                                 alternateFrame,alternateTarget,alternateName,alternateSolution=
                                     candidate.Frame,CFrame.new(solution.Position),other.Name,solution
                                 alternateMuzzleBlocked=candidate.MuzzleCorridorClear==false
+                                scan.SelectedDirectBodyRay=false
                             end
                             break
+                        else
+                            -- Record a clear current-body backup without
+                            -- replacing a predicted shot from a later origin
+                            -- or a different eligible opponent.
+                            local direct=ok and currentBodyRay(char,candidate.Frame.Position,snapshot)
+                            if direct then
+                                scan.DirectBodyRays+=1
+                                local score=(torso.Position-muzzleFrame.Position).Magnitude
+                                if not deferredScore or score<deferredScore then
+                                    direct.Player,direct.Character=other,char
+                                    deferredScore=score
+                                    deferredDirect={Candidate=candidate,Target=other,Solution=direct}
+                                end
+                            end
                         end
                     end
                 end
             end
+        end
+        if not alternateFrame and deferredDirect
+            and (explicitClick or not State.Config.ConservativeGun) then
+            local selected=deferredDirect
+            local candidate=selected.Candidate
+            alternateFrame,alternateTarget,alternateName,alternateSolution=
+                candidate.Frame,CFrame.new(selected.Solution.Position),selected.Target.Name,selected.Solution
+            alternateMuzzleBlocked=candidate.MuzzleCorridorClear==false
+            scan.SelectedStuds=candidate.Studs
+            scan.SelectedOverhead=candidate.Overhead==true
+            scan.SelectedDirectBodyRay=true
         end
         if alternateFrame then
             originFrame=alternateFrame
@@ -24761,7 +24847,14 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                         local ok,solution=pcall(chooseTarget,"Gun",muzzleFrame.Position,
                             record.Item,other,true,false)
                         State.GunPathSnapshot=nil
-                        if ok and solution and solution.Player==other then
+                        if not ok then solution=nil end
+                        if not solution and ok then
+                            solution=currentBodyRay(char,muzzleFrame.Position,snapshot)
+                            if solution then
+                                solution.Player,solution.Character=other,char
+                            end
+                        end
+                        if solution and solution.Player==other then
                             local distance=(solution.Position-muzzleFrame.Position).Magnitude
                             if not nearestRange or distance<nearestRange then
                                 nearest,nearestRange=solution,distance
@@ -24797,8 +24890,17 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         local ok,muzzleSolution=pcall(chooseTarget,"Gun",muzzleFrame.Position,
             record.Item,solution.Player,true,false)
         State.GunPathSnapshot=nil
-        if ok and muzzleSolution and muzzleSolution.Player==solution.Player
-            and muzzleSolution.Character==solution.Character then
+        if not ok then muzzleSolution=nil end
+        if not muzzleSolution and ok then
+            muzzleSolution=currentBodyRay(solution.Character,muzzleFrame.Position,snapshot)
+            if muzzleSolution then
+                muzzleSolution.Player, muzzleSolution.Character=solution.Player,solution.Character
+            end
+        end
+        if muzzleSolution and muzzleSolution.Player==solution.Player
+            and muzzleSolution.Character==solution.Character
+            and (solution.ValidationMode=="CurrentBodyRay"
+                or muzzleSolution.ValidationMode~="CurrentBodyRay") then
             alternateFrame=nil
             originFrame=muzzleFrame
             targetFrame=CFrame.new(muzzleSolution.Position)
@@ -24863,9 +24965,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local timingRoot=solution and solution.Character
         and solution.Character:FindFirstChild("HumanoidRootPart")
     local requiredTimingPasses=State.GunRequiredTimingPasses(timingRoot,onScreenOnly)
-    if not manual and State.Config.ConservativeGun and (not solution
-        or (solution.TimingCoverage or 0)<requiredTimingPasses/5
-        or (solution.TimingPassed or 0)<requiredTimingPasses) then
+    if not manual and State.Config.ConservativeGun
+        and not State.GunTimingEvidenceValid(explicitClick,solution,requiredTimingPasses) then
         return skip("Shot skipped: uncertain target timing; reposition and fire again")
     end
     local targetPlayer=targetName and Players:FindFirstChild(targetName)
@@ -24986,6 +25087,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         AimLearningAction=solution and solution.AimLearningAction,
         AimLearningContext=solution and solution.AimLearningContext,
         VelocitySource=solution and solution.VelocitySource,TargetMode=solution and solution.TargetMode,
+        ValidationMode=solution and solution.ValidationMode,
         ExposureQuality=solution and solution.ExposureQuality,ClearNeighbours=solution and solution.ClearNeighbours,
         TimingCoverage=solution and solution.TimingCoverage,TimingPassed=solution and solution.TimingPassed,
         CursorDistance=solution and solution.CursorDistance,OnScreenOnly=onScreenOnly==true}
@@ -25011,6 +25113,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     State.Stats.GunRequests+=1
     State.LastRequest={Weapon="Gun",Target=targetName,Position=targetFrame.Position,
         OriginMode=originMode,Origin=origin,
+        ValidationMode=solution and solution.ValidationMode,
         GunInputMode=inputMode,GunInputAnchor=inputAnchor,
         Offscreen=solution and solution.Offscreen,Mode=smartNormal and "SmartNormalShot"
             or manual and "ManualCursor" or (onScreenOnly and "OnScreenAssist" or "MagicBullet"),
@@ -25535,7 +25638,7 @@ end
 -- Check the ordinary weapon ray plus a collision-respecting swept sphere.
 -- A reverse cast also rejects origins embedded in a wall. Fail closed when
 -- the sweep cannot be evaluated; a blocked experimental throw is not sent.
-local function knifeProjectilePathClear(origin,point,targetCharacter)
+local function knifeProjectilePathClear(origin,point,targetCharacter,queryableOrigin)
     if typeof(origin)~="Vector3" or typeof(point)~="Vector3"
         or not targetCharacter then return false,"Invalid trajectory" end
     local delta=point-origin
@@ -25564,6 +25667,27 @@ local function knifeProjectilePathClear(origin,point,targetCharacter)
     end)
     if not initialOk then return false,"Knife origin overlap check unavailable" end
     if #initialHits>0 then return false,"Knife origin inside cover" end
+    if queryableOrigin then
+        -- M-mode can start behind the *real* knife handle, but must not
+        -- spawn inside opaque queryable cover that has CanCollide=false.
+        -- Physics-only overlap checks miss those Roblox raycast blockers.
+        overlaps.RespectCanCollide=false
+        overlaps.MaxParts=16
+        local queryOk,queryHits=pcall(function()
+            return workspace:GetPartBoundsInRadius(origin,.3,overlaps)
+        end)
+        if not queryOk then return false,"Knife alternate origin query check unavailable" end
+        -- An overlap query truncated at MaxParts cannot prove that no
+        -- additional opaque/queryable collider occupies the source.
+        if #queryHits>=overlaps.MaxParts then
+            return false,"Knife alternate origin cover query capacity reached"
+        end
+        for _,part in ipairs(queryHits) do
+            if part:IsA("BasePart") and part.CanQuery and part.Transparency<.95 then
+                return false,"Knife alternate origin intersects queryable cover"
+            end
+        end
+    end
     local ok,hit=pcall(function()
         return workspace:Spherecast(origin,.3,delta,params)
     end)
@@ -25739,7 +25863,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
             if torso then
                 scan.Eligible+=1
                 local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
-                    maxStuds,invis and invis.Active==true,true)
+                    maxStuds,invis and invis.Active==true,true,true,true)
                 -- If the current torso's origins are blocked while the
                 -- opponent is running toward an opening, seed a few candidates
                 -- around the predicted torso as well. The existing wall checks
@@ -25757,16 +25881,21 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                         local maxLead=State.Config.MaxLead
                         if type(maxLead)~="number" or maxLead~=maxLead or maxLead<.05
                             or maxLead==math.huge then maxLead=8 end
-                        local horizon=math.clamp((delay or .08)+math.min(10,maxStuds)/speed,
-                            0,math.min(maxLead,.65))
+                        -- Seed the origin near the actual intercepted body,
+                        -- not an arbitrary ten-stud travel assumption. A very
+                        -- fast lateral runner can move far during knife flight.
+                        local horizon=math.clamp(lead or ((delay or .08)+math.min(10,maxStuds)/speed),
+                            0,math.min(maxLead,1.2))
+                        scan.ForecastHorizonMs=horizon*1000
                         local forecastOK,point=pcall(at,horizon)
                         if forecastOK and typeof(point)=="Vector3" and point.X==point.X
                             and point.Y==point.Y and point.Z==point.Z
                             and math.abs(point.X)<1e7 and math.abs(point.Y)<1e7
                             and math.abs(point.Z)<1e7
                             and (point-torso.Position).Magnitude>.75 then
+                            scan.ForecastShiftStuds=(point-torso.Position).Magnitude
                             local forward=targetSideGunFrames(muzzleFrame,point,char,
-                                maxStuds,invis and invis.Active==true,true)
+                                maxStuds,invis and invis.Active==true,true,true,true)
                             scan.FutureCandidates=#forward
                             if #forward>0 then
                                 local combined={}
@@ -25806,7 +25935,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                     local candidate=candidates[i]
                     scan.CandidatesTried+=1
                     local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,
-                        candidate.PredictedTorso or torso.Position,char)
+                        candidate.PredictedTorso or torso.Position,char,true)
                     if not unobstructed then
                         scan.WallRejected+=1
                     else
@@ -25833,11 +25962,12 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                     if desiredShift.Magnitude<0.75
                                         or (desiredShift-currentShift).Magnitude<0.5 then break end
                                     local shiftedOrigin=candidate.Frame.Position+desiredShift
-                                    if not clearPath(muzzleFrame.Position,shiftedOrigin,char,true,true) then
-                                        scan.WallRejected+=1
-                                        valid=false
-                                        break
-                                    end
+                                    -- M-mode may use a physically clear side
+                                    -- origin even when the real knife handle
+                                    -- cannot see that origin. The outgoing
+                                    -- swept projectile path is verified after
+                                    -- the fresh solve; server acceptance is
+                                    -- not implied by displaced origins.
                                     if scan.Solves>=18 or os.clock()-scan.At>scanBudget then
                                         scan.BudgetExceeded=true
                                         valid=false
@@ -25854,7 +25984,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                     end
                                     -- Validate the freshly solved trajectory,
                                     -- not the previous prediction's stale ray.
-                                    if not knifeProjectilePathClear(shiftedOrigin,fresh.Position,char)
+                                    if not knifeProjectilePathClear(shiftedOrigin,fresh.Position,char,true)
                                         or State.ExcludedPlayerInShotPath(shiftedOrigin,fresh.Position) then
                                         scan.WallRejected+=1
                                         valid=false
@@ -25868,7 +25998,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                             end
                             local origin=selectedFrame.Position
                             local clear=valid and not State.ExcludedPlayerInShotPath(origin,solution.Position)
-                                and knifeProjectilePathClear(origin,solution.Position,char)
+                                and knifeProjectilePathClear(origin,solution.Position,char,true)
                             if not clear then
                                 if valid then scan.WallRejected+=1 end
                             else
@@ -26191,7 +26321,7 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             if usingAlternate then
                 local clear,reason=knifeProjectilePathClear(originFrame.Position,targetFrame.Position,
-                    solution and solution.Character)
+                    solution and solution.Character,true)
                 if not clear then
                     State.Stats.SkippedKnifeThrows+=1
                     if State.LastKnifeTargetSideScan then

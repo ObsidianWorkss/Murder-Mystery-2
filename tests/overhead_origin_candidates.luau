@@ -71,6 +71,15 @@ end
 local muzzle=CFrame.new(0,0,0)
 local body=Vector3.new(30,0,0)
 local character={}
+local closeBody=Vector3.new(4,0,0)
+local ordinaryClose=targetSideGunFrames(muzzle,closeBody,character,10,false,true)
+check(#ordinaryClose==0,"ordinary origin policy still excludes sub-six-stud displacement")
+local closeMagic=targetSideGunFrames(muzzle,closeBody,character,10,false,true,true,true)
+check(#closeMagic>0,"P/M virtual origins can be evaluated within six studs of the equipped handle")
+for _,candidate in ipairs(closeMagic) do
+    check(candidate.Studs>=3 and candidate.Frame.Position~=nil,
+        "close target candidate preserves a bounded minimum projectile path")
+end
 local normal=targetSideGunFrames(muzzle,body,character,10,false,false)
 check(#normal>=8,"standard candidate generator retains its old options")
 for _,item in ipairs(normal) do

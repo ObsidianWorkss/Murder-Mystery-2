@@ -5,6 +5,10 @@ local function check(ok,label)
     passed+=1
 end
 local obstacle={Name="Wall"}
+local queryableCover={Name="NonCollidableCover",CanQuery=true,CanCollide=false,Transparency=0}
+function queryableCover:IsA(name) return name=="BasePart" end
+local transparentHelper={Name="TransparentHelper",CanQuery=true,CanCollide=false,Transparency=1}
+function transparentHelper:IsA(name) return name=="BasePart" end
 local mode="clear"
 local sphereCount,reverseCount=0,0
 -- RaycastParams only retains Instance objects in its exclusion list.
@@ -20,6 +24,15 @@ local clearPath=function()
 end
 local workspace={}
 function workspace:GetPartBoundsInRadius(origin,radius,params)
+    if not params.RespectCanCollide then
+        check(radius==.3 and params.MaxParts==16,
+            "M-mode queryable-origin overlap scan has a bounded radius and item limit")
+        if mode=="queryableError" then error("Queryable origin scan failed") end
+        if mode=="queryableCover" then return {queryableCover} end
+        if mode=="queryableFull" then return table.create(16,transparentHelper) end
+        if mode=="transparentHelper" then return {transparentHelper} end
+        return {}
+    end
     check(radius==.3 and params.RespectCanCollide and params.MaxParts==1,
         "spawn clearance uses a bounded collidable overlap check")
     if mode=="overlapError" then error("Overlap check failed") end
@@ -82,6 +95,24 @@ mode="tagged"
 allowed,reason=knifeProjectilePathClear(from,to,victim)
 check(allowed,"known weapon passthrough does not block normal flight")
 mode="clear"
+mode="queryableCover"
+allowed,reason=knifeProjectilePathClear(from,to,victim,true)
+check(not allowed and reason=="Knife alternate origin intersects queryable cover",
+    "M-mode cannot spawn a knife inside opaque queryable noncollidable cover")
+mode="queryableError"
+allowed,reason=knifeProjectilePathClear(from,to,victim,true)
+check(not allowed and reason=="Knife alternate origin query check unavailable",
+    "failed queryable origin scan refuses a virtual knife launch")
+mode="queryableFull"
+allowed,reason=knifeProjectilePathClear(from,to,victim,true)
+check(not allowed and reason=="Knife alternate origin cover query capacity reached",
+    "full overlap result cannot hide additional queryable cover behind benign parts")
+mode="transparentHelper"
+allowed,reason=knifeProjectilePathClear(from,to,victim,true)
+check(allowed,"fully transparent query-only helpers do not block M-mode origins")
+mode="clear"
+allowed,reason=knifeProjectilePathClear(from,to,victim,true)
+check(allowed,"clear M-mode candidate still passes the full swept projectile check")
 State.ServerBlockers[tagged]=true
 local orig=workspace.Spherecast
 function workspace:Spherecast(origin,radius,direction,params)

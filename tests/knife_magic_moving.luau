@@ -57,7 +57,9 @@ local function sampleMotion(_,force)
     sampleCount+=1
 end
 local targetSideEffectiveLimit=function() return 10 end
-local function targetSideGunFrames(_,bodyPosition)
+local function targetSideGunFrames(_,bodyPosition,character,maxDistance,invis,overhead,allowObstructed,allowClose)
+    assert(allowObstructed==true and allowClose==true and overhead==true,
+        "M-mode candidate search must support close targets and blocked real-handle corridors")
     if State.ShortestCase then
         return {
             {Frame=CFrame.new(bodyPosition-Vector3.new(12,0,0)),Studs=12},
@@ -93,7 +95,7 @@ local function predict()
         if State.ForecastThrows then error("unavailable motion forecast") end
         return torso.Position+movingVelocity*t
     end
-    return nil,nil,false,"Mock",positionAt,projectileSpeed,.08
+    return nil,State.ForecastUseLead and .35 or nil,false,"Mock",positionAt,projectileSpeed,.08
 end
 local function chooseTarget(kind,origin,tool,other,strict,screen)
     assert(kind=="Knife" and other==victim and strict==true and screen==false,
@@ -182,6 +184,24 @@ movingVelocity=Vector3.new(0,25,0)
 local jumpingFrame,jumpingTarget=targetSideKnifeThrow(record,muzzle,nil,false)
 check(jumpingFrame and jumpingTarget and jumpingFrame.Position.Y>2,
     "jumping target shifts the origin vertically before release")
+
+projectileSpeed=700
+movingVelocity=Vector3.new(280,0,0)
+root.AssemblyLinearVelocity=movingVelocity
+State.ForecastUseLead=true
+local sprintFrame,sprintTarget,sprintSolution=targetSideKnifeThrow(record,muzzle,nil,false)
+check(sprintFrame and sprintTarget and sprintSolution
+    and State.LastKnifeTargetSideScan.FutureCandidates>0,
+    "extremely fast moving opponent keeps a candidate when projectile interception is reachable")
+check(State.LastKnifeTargetSideScan.MovingShiftStuds>10
+    and sprintSolution.Position.X>torso.Position.X+10,
+    "extreme sprinting retains meaningful forward motion lead rather than shooting stale torso")
+check((State.LastKnifeTargetSideScan.ForecastHorizonMs or 0)>340
+    and (State.LastKnifeTargetSideScan.ForecastShiftStuds or 0)>90,
+    "extreme-speed M-mode source search uses actual impact lead, not the old 10-stud estimate")
+State.ForecastUseLead=false
+projectileSpeed=96
+root.AssemblyLinearVelocity=Vector3.zero
 
 movingVelocity=Vector3.new(35,0,0)
 root.AssemblyLinearVelocity=movingVelocity
