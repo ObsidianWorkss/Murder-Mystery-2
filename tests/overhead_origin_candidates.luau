@@ -52,8 +52,10 @@ local function targetSideEffectiveLimit(distance)
         or targetSideStudLimit(distance)
 end
 local pathChecks=0
+local blockMuzzleCorridor=false
 local function clearPath(a,b)
     pathChecks+=1
+    if blockMuzzleCorridor and a.X==0 and a.Y==0 and a.Z==0 then return false end
     if maxCeiling and (a.Y>maxCeiling or b.Y>maxCeiling) then return false end
     return true
 end
@@ -77,6 +79,14 @@ for _,item in ipairs(normal) do
 end
 
 local overhead=targetSideGunFrames(muzzle,body,character,10,false,true)
+blockMuzzleCorridor=true
+local standardBehindCover=targetSideGunFrames(muzzle,body,character,10,false,true)
+check(#standardBehindCover==0,
+    "ordinary and knife origin generation still requires a clear muzzle corridor")
+local aroundCover=targetSideGunFrames(muzzle,body,character,10,false,true,true)
+check(#aroundCover==#overhead,
+    "P-mode virtual gun origins remain eligible behind a wall blocking only the real muzzle corridor")
+blockMuzzleCorridor=false
 local function overheadHeights(candidates)
     local heights={}
     for _,candidate in ipairs(candidates) do

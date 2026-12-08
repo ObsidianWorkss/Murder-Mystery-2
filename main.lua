@@ -24201,7 +24201,7 @@ local function targetSideEffectiveLimit(value)
 end
 State.OverheadOriginEngine="AdaptiveOrigin-v3"
 local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,
-    allowDistantSource,allowOverhead)
+    allowDistantSource,allowOverhead,allowObstructedMuzzle)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
@@ -24261,7 +24261,12 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
                 end)
                 originFree=ok and #overlap==0
             end
-            if originFree and clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
+            -- P-mode optionally evaluates a virtual origin without requiring
+            -- access from the real muzzle. Keep the ordinary gun/knife muzzle
+            -- check by default; only P requests this alternative geometry.
+            -- The server may still reject a displaced shot origin.
+            if originFree and (allowObstructedMuzzle
+                or clearPath(muzzleFrame.Position,origin,targetCharacter,true,true))
                 and clearPath(bodyPosition,origin-direction*.25,targetCharacter,true,true)
                 and clearPath(origin,bodyPosition,targetCharacter,true,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),
@@ -24643,7 +24648,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                 if torso and not onScreen then scan.ScreenRejected+=1 end
                 local candidates=torso and onScreen and targetSideGunFrames(
                     muzzleFrame,torso.Position,char,scan.RequestedStuds,nil,
-                    true) or {}
+                    true,true) or {}
                 if #candidates>0 then
                     scan.OpenOrigin+=1
                     for candidateIndex=1,math.min(4,#candidates) do
