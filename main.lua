@@ -22507,6 +22507,12 @@ function State.TriggerbotInFOV(screen,centreX,centreY,radius)
     local dx,dy=screen.X-centreX,screen.Y-centreY
     return dx*dx+dy*dy<=radius*radius
 end
+function State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
+    if State.Config.TargetSideShot and not onScreenOnly then return worldDistance end
+    if not cursor then return nil end
+    return visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
+        or (1000000+worldDistance)
+end
 local function visibleBodySamples(char, kind, origin, camera, cursor, profileOverride, allowOffscreen, onScreenOnly)
     if not camera and kind ~= "Gun" then return nil, {} end
     local minimum, body, outsideFOV = nil, {}, 0
@@ -22550,10 +22556,14 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
                         outsideFOV+=1
                     elseif (visible or kind == "Gun" or allowOffscreen) and (not onScreenOnly or visible) then
                         local cursorScore
-                        if cursor then
-                            cursorScore = visible and (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-                                or (1000000 + worldDistance)
-                            if not minimum or cursorScore < minimum then minimum = cursorScore end
+                        if kind=="Gun" then
+                            cursorScore=State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
+                        elseif cursor then
+                            cursorScore=visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
+                                or (1000000+worldDistance)
+                        end
+                        if cursorScore and (not minimum or cursorScore<minimum) then
+                            minimum=cursorScore
                         end
                         table.insert(info.Samples, {Offset = offset, WorldOffset = worldOffset, Position = sample,
                             Screen = screen, Visible = visible, CursorScore = cursorScore})
@@ -22985,7 +22995,7 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
         cursor=focusX and Vector2.new(focusX,focusY) or UIS:GetMouseLocation()
         if camera and not focusX and touchInput() then cursor=camera.ViewportSize*.5 end
     end
-    if kind=="Gun" and not cursor then return nil end
+    if kind=="Gun" and not cursor and not (State.Config.TargetSideShot and not onScreenOnly) then return nil end
     local trace=kind=="Gun" and onScreenOnly and {Eligible=0,OnScreen=0,Found=false,
         NoBodyParts=0,Samples=0,VisibleSamples=0,OutsideFOV=0,CoverBlocked=0,CameraBlocked=0,
         NoPrediction=0,PredictedOffscreen=0,PredictedOutsideFOV=0,PredictedCover=0,CrossfireBlocked=0,
@@ -22999,7 +23009,8 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
             local char = other.Character
             local root = char:FindFirstChild("HumanoidRootPart")
             local lower, body, outsideFOV = visibleBodySamples(char, kind, origin, camera, cursor, nil,
-                strict or (kind == "Knife" and State.Config.KnifeAllDirections),onScreenOnly)
+                strict or (kind == "Knife" and (State.Config.KnifeAllDirections
+                    or State.Config.KnifeTargetSideShot)),onScreenOnly)
             if trace then trace.OutsideFOV+=outsideFOV end
             if lower then
                 local bias = State.TargetContinuityBias(kind,other,char,preferred,strict,started)
@@ -23027,7 +23038,12 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
             if solution then
                 local screen = solution.Screen
                 local score = solution.CursorScore or (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-                solution.CursorDistance = score
+                if kind=="Gun" and State.Config.TargetSideShot and not onScreenOnly then
+                    solution.WorldDistance=score
+                    solution.CursorDistance=nil
+                else
+                    solution.CursorDistance=score
+                end
                 if other == preferred then score -= 1000000 end
                 score -= candidate.Bias
                 if not bestScore or score < bestScore or (score == bestScore and candidate.Order < bestOrder) then
@@ -24529,6 +24545,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
     -- P alone opts into 360-degree selection; ordinary F7 shots keep their
     -- existing cursor, viewport and trigger-only restrictions unchanged.
+    local requestedTrigger=onScreenOnly==true
     onScreenOnly=State.PModeScreenOnly(onScreenOnly)
     -- When the player explicitly locks the camera to an eligible opponent,
     -- manual assisted shots must honor that identity, not silently retarget
@@ -24572,9 +24589,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local inputAnchor,inputMode=State.GunAimAnchor(workspace.CurrentCamera)
     State.LastGunInput={At=os.clock(),Anchor=inputAnchor,Mode=inputMode,
-        Request=onScreenOnly and "Trigger" or "ManualOrLocked",
+        Request=requestedTrigger and "Trigger" or "ManualOrLocked",
         Controller=State.GunControllerStatus}
-    if not inputAnchor then return skip("Shot skipped: gun cursor is outside the game viewport") end
+    if not inputAnchor and (not State.Config.TargetSideShot or requestedTrigger) then
+        return skip("Shot skipped: gun cursor is outside the game viewport")
+    end
     State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
         Mode=inputMode,At=os.clock()}
     if not record.Item.Enabled then return skip("Gun is not ready to fire") end
@@ -25976,7 +25995,8 @@ local function startThrow(record, preferred, strict, canRelease)
             -- A torso/handle can move ~0.5 stud during a single full-body
             -- solve. Avoid chasing sub-stud drift through repeated scans.
             local muzzleDriftTolerance=strict and .8 or .55
-            -- Manual input chooses a fresh, on-screen candidate at release.
+            -- Manual input chooses a fresh eligible candidate at release.
+            -- M-mode also permits targets outside the camera view.
             -- Strict automatic actions keep their explicitly charged target.
             if not usingAlternate and (strict or State.Config.KnifeAim) then
                 targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
@@ -26069,7 +26089,7 @@ local function startThrow(record, preferred, strict, canRelease)
             -- Ordinary assisted throws keep the actual equipped handle source.
             if solution and State.Config.KnifeFullBodyRaycast and not manual and not usingAlternate then
                 local ok,corrected=pcall(tryFullBodyKnifeRaycast,
-                    originFrame.Position,solution,not strict and not State.Config.KnifeAllDirections)
+                    originFrame.Position,solution,State.MModeScreenOnly(strict))
                 if ok and corrected then
                     targetFrame=CFrame.new(solution.Position)
                 elseif not ok then
@@ -26085,14 +26105,14 @@ local function startThrow(record, preferred, strict, canRelease)
                 originFrame=handle.CFrame
                 local refreshed,refreshedName,refreshedSolution=aimPoint(
                     record,chargedTarget,lockTarget,originFrame.Position,
-                    not strict and not State.Config.KnifeAllDirections)
+                    State.MModeScreenOnly(strict))
                 State.Stats.KnifeReleaseRescans=(State.Stats.KnifeReleaseRescans or 0)+1
                 if refreshed and refreshedSolution then
                     targetFrame,targetName,solution=refreshed,refreshedName,refreshedSolution
                     if State.Config.KnifeFullBodyRaycast then
                         local ok,corrected=pcall(tryFullBodyKnifeRaycast,
                             originFrame.Position,solution,
-                            not strict and not State.Config.KnifeAllDirections)
+                            State.MModeScreenOnly(strict))
                         if ok and corrected then targetFrame=CFrame.new(solution.Position)
                         elseif not ok then
                             State.Stats.KnifeFullBodyErrors=(State.Stats.KnifeFullBodyErrors or 0)+1
@@ -32797,8 +32817,8 @@ local installTriggerbot=function(C)
             -- policy. Both the visible body point and the lead point must stay on screen.
             local scanStarted=os.clock()
             local preferred,virtual
-            if State.Config.GunTriggerMode=="Crosshair ray"
-                or State.Config.GunTriggerMode=="Expanded hitbox" then
+            if not State.Config.TargetSideShot and (State.Config.GunTriggerMode=="Crosshair ray"
+                or State.Config.GunTriggerMode=="Expanded hitbox") then
                 preferred,virtual=C.CrosshairTarget()
                 if not preferred then
                     recordGunScan(scanStarted)
@@ -35063,7 +35083,7 @@ local createMobileUI = function(C)
     mobile.SmartNormalShotStatus=combat:Paragraph({Title="Normal shot validation",
         Desc="Smart normal shots are enabled. Waiting for an eligible visible murderer."})
     option(combat, "Magic bullet (P, 360 degrees)", "TargetSideShot",
-        "P alone can select an eligible opponent at any camera angle, including behind you. Keeps solid-cover, other-player and server-hit checks. Normal gun aim is unchanged; server acceptance unverified.")
+        "P selects eligible targets at any camera angle, including behind you. While P is ON, gun triggerbot overrides its screen FOV and crosshair-only modes, but pauses if your cursor leaves the game window. Solid-cover and player-path checks remain; server hits are unverified.")
     mobile.Sliders.TargetSideStuds=combat:Slider({Title="Magic bullet offset (studs)",
         Desc="3-1000 studs. Default 10. The actual offset may be shorter if geometry blocks your choice; server acceptance is not guaranteed.",
         Step=1,Value={Min=3,Max=1000,Default=State.Config.TargetSideStuds},
@@ -35076,12 +35096,12 @@ local createMobileUI = function(C)
         Desc="OFF by default. Only server shot feedback can confirm a reported ray contact."})
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
-    option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent. With target-side shots (P), eligible projected targets inside the trigger FOV may be considered behind cover; server acceptance remains unverified. Requires Aim assist and Gun aim.")
+    option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent in the chosen screen FOV or crosshair mode. With P enabled, automatically selects eligible targets at any camera angle instead. Pauses with cursor outside the game viewport; requires Aim assist and Gun aim. Server acceptance unverified.")
     combat:Paragraph({Title="Invisible geometry",
         Desc="Assisted gun paths can skip fully transparent geometry, including invisible collision shells, but preserve learned blockers and other-player protection. Server hit acceptance is unverified. Client-only invisible torsos remain valid when their server Transparency is below 1."})
     mobile.FeaturePickers.GunTriggerMode={Value=State.Config.GunTriggerMode,Widget=combat:Dropdown({
         Title="Gun trigger mode",
-        Desc="Center FOV follows your real cursor in free third-person and screen center in mouse lock / first-person. Zero radius means full visible screen. Crosshair ray uses the same reticle; expanded hitbox adds a small margin.",
+        Desc="With P OFF: center FOV follows the cursor or locked screen center. Zero radius means full visible screen; crosshair ray requires body contact and expanded hitbox adds a margin. P ON overrides these modes with 360-degree gun selection.",
         Values={"Center FOV","Full screen","Crosshair ray","Expanded hitbox"},Value=State.Config.GunTriggerMode,
         Multi=false,Callback=function(value)
             if mobile.PickerSyncing or syncing or value==State.Config.GunTriggerMode then return end

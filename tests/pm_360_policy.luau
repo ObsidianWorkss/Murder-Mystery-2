@@ -3,6 +3,7 @@ local State={Config={TargetSideShot=false,KnifeTargetSideShot=false,
     KnifeAllDirections=false,SheriffPScreenOnly=true}}
 
 -- INSERT_PM_SCREEN_POLICY
+-- INSERT_PM_SCORE_POLICY
 
 local passed=0
 local function check(ok,why)
@@ -21,7 +22,15 @@ check(State.PModeScreenOnly(false)==false,
     "manual P-mode can select an opponent behind the camera")
 check(State.Config.SheriffPScreenOnly==true and State.PModeScreenOnly(true)==false,
     "outdated saved Sheriff P screen-only preference cannot defeat P's 360-degree behavior")
+check(State.GunSelectionScore(false,false,nil,nil,42)==42,
+    "offscreen P selection ranks by world distance with no cursor available")
+check(State.GunSelectionScore(false,true,{X=100,Y=100},nil,57)==57,
+    "P selection ignores screen position even when the target is visible")
 State.Config.TargetSideShot=false
+check(State.GunSelectionScore(true,false,nil,{X=0,Y=0},42)==1000042,
+    "ordinary gun selection retains its offscreen cursor penalty")
+check(State.GunSelectionScore(true,false,nil,nil,42)==nil,
+    "ordinary gun selection still rejects an unavailable reticle")
 check(State.PModeScreenOnly(true)==true,
     "turning P off immediately restores the normal trigger viewport rule")
 check(State.MModeScreenOnly(false)==true,
@@ -37,4 +46,58 @@ check(State.MModeScreenOnly(false)==true,
 State.Config.KnifeAllDirections=true
 check(State.MModeScreenOnly(false)==false,
     "normal knife all-directions option continues to work independently")
+
+local vector
+local vectorMeta={}
+function vectorMeta.__index(a,key)
+    if key=="Magnitude" then return math.sqrt(a.X*a.X+a.Y*a.Y+a.Z*a.Z) end
+end
+function vectorMeta.__add(a,b) return vector(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
+function vectorMeta.__sub(a,b) return vector(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
+function vectorMeta.__mul(a,b)
+    if type(b)=="number" then return vector(a.X*b,a.Y*b,a.Z*b) end
+    return vector(a.X*b.X,a.Y*b.Y,a.Z*b.Z)
+end
+vector=function(x,y,z) return setmetatable({X=x,Y=y,Z=z},vectorMeta) end
+local Vector3={zero=vector(0,0,0)}
+local hitOffsets={Vector3.zero}
+local hitPartNames={Gun={"UpperTorso"},Knife={"UpperTorso"}}
+local COMBAT_QUERY_LIMIT=1000
+local player={Character={FindFirstChild=function() return nil end}}
+local function clearPath() return true end
+State.IsGhostMurderer=function() return false end
+State.GunTargetBodyEligible=function() return true end
+State.TriggerbotScreenPolicy=function() return 500,400,0 end
+State.Config.UnlimitedCombatRange=true
+local part={Size=vector(2,2,2),Position=vector(0,0,10),CanQuery=true,Transparency=0}
+part.CFrame={Position=part.Position,VectorToWorldSpace=function(_,offset) return offset end}
+function part:IsA(class) return class=="BasePart" end
+local character={FindFirstChild=function(_,name)
+    if name=="UpperTorso" then return part end
+    return nil
+end}
+local camera={WorldToViewportPoint=function() return vector(500,400,-5),false end}
+-- INSERT_PM_BODY_SAMPLES
+
+State.Config.TargetSideShot=true
+State.Config.KnifeTargetSideShot=false
+State.Config.KnifeAllDirections=false
+local gunDistance,gunBody=visibleBodySamples(character,"Gun",Vector3.zero,camera,nil,nil,nil,false)
+check(gunDistance==10 and #gunBody.UpperTorso.Samples==1,
+    "production gun sampler includes a target behind the camera without a cursor in P-mode")
+State.Config.TargetSideShot=false
+local ordinaryDistance,ordinaryBody=visibleBodySamples(character,"Gun",Vector3.zero,camera,
+    {X=500,Y=400},nil,nil,true)
+check(ordinaryDistance==nil and #ordinaryBody.UpperTorso.Samples==0,
+    "production normal gun sampler still excludes a target behind the camera")
+State.Config.KnifeTargetSideShot=true
+local knifeDistance,knifeBody=visibleBodySamples(character,"Knife",Vector3.zero,camera,
+    {X=500,Y=400},nil,true,false)
+check(knifeDistance==1000010 and #knifeBody.UpperTorso.Samples==1,
+    "production knife sampler retains an offscreen target when M-mode opts in")
+State.Config.KnifeTargetSideShot=false
+local ordinaryKnifeDistance=visibleBodySamples(character,"Knife",Vector3.zero,camera,
+    {X=500,Y=400},nil,false,false)
+check(ordinaryKnifeDistance==nil,
+    "normal knife sampler still excludes an offscreen target with all-directions disabled")
 print(("P/M direction-policy tests passed: %d"):format(passed))

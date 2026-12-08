@@ -84,6 +84,22 @@ do
 end
 do
     local f=fixture()
+    f.State.Config.TargetSideShot=true
+    f.State.SetGunTriggerMode("Crosshair ray")
+    f.State.SetTriggerbot(true)
+    f.Step(.02)
+    check(f.Attempts==1 and not f.CrosshairReads and f.Preferred==nil and f.ScreenOnly==true,
+        "P-mode gun trigger bypasses the crosshair target prefilter for offscreen acquisition")
+    f=fixture()
+    f.State.Config.TargetSideShot=true
+    f.State.SetGunTriggerMode("Expanded hitbox")
+    f.State.SetTriggerbot(true)
+    f.Step(.02)
+    check(f.Attempts==1 and not f.CrosshairReads and f.Preferred==nil and f.ScreenOnly==true,
+        "P-mode gun trigger bypasses the expanded-hitbox prefilter for offscreen acquisition")
+end
+do
+    local f=fixture()
     local ok,message=f.State.SetGunTriggerMode("Crosshair ray")
     check(ok and message=="Crosshair ray" and f.State.Config.GunTriggerMode=="Crosshair ray",
         "crosshair-ray trigger mode can be selected without auto-enabling combat")
