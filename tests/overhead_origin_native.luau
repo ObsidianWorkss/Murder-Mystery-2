@@ -68,6 +68,44 @@ local ok,why=xpcall(function()
     check(#closeMagic>0,"native close-target P/M origin search works within six studs")
     check(#targetSideGunFrames(closeMuzzle,location,target,10,false,true)==0,
         "native ordinary origin policy still refuses the optional close-target mode")
+    local rearCandidates=targetSideGunFrames(muzzle,location,target,10,false,true,true,true,true)
+    local hasRear=false
+    for _,candidate in ipairs(rearCandidates) do
+        if candidate.BehindTarget and candidate.Frame.Position.Z>location.Z then
+            hasRear=true
+        end
+    end
+    check(hasRear,"native M-only rear-side virtual origin exists behind the target")
+    local coverWall=Instance.new("Part")
+    coverWall.Name="FullyOccludingWall"
+    coverWall.Anchored=true
+    coverWall.CanCollide=true
+    coverWall.Size=Vector3.new(12,12,2)
+    coverWall.Position=location+Vector3.new(0,0,-15)
+    coverWall.Parent=container
+    check(not clearPath(muzzle.Position,location,target),
+        "native world wall fully blocks the real knife handle to torso")
+    local hiddenRear=targetSideGunFrames(muzzle,location,target,10,false,true,true,true,true)
+    local rearBehindCover=false
+    for _,candidate in ipairs(hiddenRear) do
+        if candidate.BehindTarget and candidate.Frame.Position.Z>location.Z then
+            rearBehindCover=true
+        end
+    end
+    check(rearBehindCover,
+        "native M rear-side path remains locally clear when shooter-to-target line is completely covered")
+    coverWall:Destroy()
+    for _,height in ipairs({240,-240}) do
+        local raised=location+Vector3.new(0,height,0)
+        local choices=targetSideGunFrames(muzzle,raised,target,10,false,true,true,true,true)
+        local displacedRear=false
+        for _,candidate in ipairs(choices) do
+            if candidate.BehindTarget and math.abs(candidate.Frame.Position.Y-location.Y)>220 then
+                displacedRear=true
+            end
+        end
+        check(displacedRear,"native M search accepts a target 240 studs above or below the handle")
+    end
     local grownHeights={}
     for _,candidate in ipairs(grown) do
         if candidate.Overhead then

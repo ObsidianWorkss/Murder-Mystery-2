@@ -38,10 +38,20 @@ function character:FindFirstChild(name)
 end
 local victim={Name="MovingTarget",UserId=2,Character=character}
 local player={Name="Own",UserId=1,Character={}}
-local Players={GetPlayers=function() return {player,victim} end}
+local spectatorCharacter={}
+local spectatorRoot={Position=Vector3.new(20,240,0)}
+function spectatorCharacter:FindFirstChild(name)
+    if name=="HumanoidRootPart" then return spectatorRoot end
+end
+function spectatorCharacter:FindFirstChildOfClass(name)
+    if name=="Humanoid" then return {Health=100} end
+end
+local spectator={Name="AliveOutsideRound",UserId=3,Character=spectatorCharacter}
+local Players={GetPlayers=function() return {player,victim,spectator} end}
 local State={Config={KnifeTargetSideStuds=10,KnifeAim=true},
-    Invis={Active=false,Phase="Off"},LastKnifeTargetSideScan=nil}
-State.IsCombatTarget=function() return true end
+    Invis={Active=false,Phase="Off"},LastKnifeTargetSideScan=nil,
+    GameContext={InRound=function(who) return who~=spectator end}}
+State.IsCombatTarget=function(_,who) return who==victim end
 State.IsPlayerExcluded=function(who) return who.Excluded==true end
 State.ExcludedPlayerInShotPath=function(origin,point)
     if State.BystanderBlocksMoving and origin.X>16 then return true end
@@ -57,9 +67,14 @@ local function sampleMotion(_,force)
     sampleCount+=1
 end
 local targetSideEffectiveLimit=function() return 10 end
-local function targetSideGunFrames(_,bodyPosition,character,maxDistance,invis,overhead,allowObstructed,allowClose)
+local function targetSideGunFrames(_,bodyPosition,character,maxDistance,invis,overhead,allowObstructed,allowClose,allowRear)
     assert(allowObstructed==true and allowClose==true and overhead==true,
-        "M-mode candidate search must support close targets and blocked real-handle corridors")
+        "M-mode candidate search must include close and obstructed virtual origins")
+    assert(allowRear==(State.MuzzleOccluded==true or State.CoverBlocksMoving==true),
+        "rear-side origins must be enabled only while the real handle path is blocked")
+    if State.MuzzleOccluded then
+        return {{Frame=CFrame.new(bodyPosition+Vector3.new(3,0,0)),Studs=3,BehindTarget=true}}
+    end
     if State.ShortestCase then
         return {
             {Frame=CFrame.new(bodyPosition-Vector3.new(12,0,0)),Studs=12},
@@ -110,6 +125,7 @@ local function chooseTarget(kind,origin,tool,other,strict,screen)
     return solution
 end
 local function clearPath(muzzle,destination)
+    if State.MuzzleOccluded and muzzle.X==0 and destination.X==torso.Position.X then return false end
     if State.CoverBlocksMoving and destination.X>16 then return false end
     return true
 end
@@ -259,6 +275,16 @@ check(blocked==nil and State.LastKnifeTargetSideScan.WallRejected>0,
     "moving-origin adjustment cannot bypass cover checks")
 State.CoverBlocksMoving=false
 
+State.MuzzleOccluded=true
+local rearFrame,rearTarget=targetSideKnifeThrow(record,muzzle,nil,false)
+check(rearFrame and rearTarget and rearFrame.Position.X>torso.Position.X
+    and State.LastKnifeTargetSideScan.SelectedBehindTarget,
+    "M uses a rear-side candidate when the original handle-to-body path is covered")
+State.MuzzleOccluded=false
+local ordinaryFrame=targetSideKnifeThrow(record,muzzle,nil,false)
+check(ordinaryFrame and not State.LastKnifeTargetSideScan.SelectedBehindTarget,
+    "ordinary exposed targets retain front/side M candidate policy")
+
 State.ProjectileBlocksMoving=true
 blocked=targetSideKnifeThrow(record,muzzle,nil,false)
 check(blocked==nil and State.LastKnifeTargetSideScan.WallRejected>0,
@@ -288,8 +314,10 @@ State.AllCandidatesFail=false
 
 State.Rootless=true
 local missingRoot=targetSideKnifeThrow(record,muzzle,nil,false)
-check(missingRoot==nil and State.LastKnifeTargetSideScan.Eligible==0,
-    "rootless characters remain ineligible before any trajectory probing")
+check(missingRoot==nil and State.LastKnifeTargetSideScan.Eligible==0
+    and State.LastKnifeTargetSideScan.LivingOutsideDetectedRoundArea==1
+    and State.LastKnifeTargetSideScan.Status:find("outside the client-detected round area",1,true),
+    "rootless target remains ineligible while healthy avatars outside detected areas are diagnosed separately")
 State.Rootless=false
 
 victim.Excluded=true

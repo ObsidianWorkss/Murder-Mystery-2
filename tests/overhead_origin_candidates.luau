@@ -53,9 +53,16 @@ local function targetSideEffectiveLimit(distance)
 end
 local pathChecks=0
 local blockMuzzleCorridor=false
+local onlyRearSide=false
 local function clearPath(a,b)
     pathChecks+=1
     if blockMuzzleCorridor and a.X==0 and a.Y==0 and a.Z==0 then return false end
+    if onlyRearSide then
+        local function inClearSide(point)
+            return point.X>=29.9 and math.abs(point.Y)<.01 and math.abs(point.Z)<.01
+        end
+        if not inClearSide(a) or not inClearSide(b) then return false end
+    end
     if maxCeiling and (a.Y>maxCeiling or b.Y>maxCeiling) then return false end
     return true
 end
@@ -104,6 +111,29 @@ for _,candidate in ipairs(overhead) do
         "normally exposed gun origins retain their clear real-muzzle corridor")
 end
 blockMuzzleCorridor=false
+onlyRearSide=true
+local coveredWithoutRear=targetSideGunFrames(muzzle,body,character,10,false,true,true,true)
+check(#coveredWithoutRear==0,
+    "fully covered target has no usable shooter-side, lateral or overhead origin")
+local coveredWithRear=targetSideGunFrames(muzzle,body,character,10,false,true,true,true,true)
+check(#coveredWithRear>0,
+    "M-only rear-side origin can find a locally clear target ray behind complete shooter-side cover")
+for _,candidate in ipairs(coveredWithRear) do
+    check(candidate.BehindTarget and candidate.Frame.Position.X>body.X,
+        "fully obscured target selection uses a genuine rear-side candidate")
+end
+onlyRearSide=false
+for _,height in ipairs({240,-240}) do
+    local displaced=Vector3.new(30,height,0)
+    local vertical=targetSideGunFrames(muzzle,displaced,character,10,false,true,true,true,true)
+    local backFound=false
+    for _,candidate in ipairs(vertical) do
+        if candidate.BehindTarget and math.abs(candidate.Frame.Position.Y)>math.abs(height) then
+            backFound=true
+        end
+    end
+    check(backFound,"M virtual source supports a target more than 200 studs above or below the shooter")
+end
 local function overheadHeights(candidates)
     local heights={}
     for _,candidate in ipairs(candidates) do

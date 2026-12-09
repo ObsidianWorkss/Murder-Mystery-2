@@ -24211,7 +24211,7 @@ local function targetSideEffectiveLimit(value)
 end
 State.OverheadOriginEngine="AdaptiveOrigin-v3"
 local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxDistance,
-    allowDistantSource,allowOverhead,allowObstructedMuzzle,allowCloseTarget)
+    allowDistantSource,allowOverhead,allowObstructedMuzzle,allowCloseTarget,allowBehindTarget)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
     local travel=bodyPosition-muzzleFrame.Position
@@ -24254,7 +24254,7 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
         overheadOverlap.RespectCanCollide=true
         overheadOverlap.MaxParts=1
     end
-    local function tryDirection(direction,distance,overhead)
+    local function tryDirection(direction,distance,overhead,behindTarget)
         local origin=bodyPosition-direction*distance
         local key=("%d/%d/%d"):format(math.floor(origin.X*100+.5),
             math.floor(origin.Y*100+.5),math.floor(origin.Z*100+.5))
@@ -24271,9 +24271,9 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
                 end)
                 originFree=ok and #overlap==0
             end
-            -- P-mode optionally evaluates a virtual origin without requiring
-            -- access from the real muzzle. Keep the ordinary gun/knife muzzle
-            -- check by default; only P requests this alternative geometry.
+            -- Experimental P/M modes may evaluate a virtual source without
+            -- direct access from the real weapon muzzle or knife handle.
+            -- Ordinary shots retain the real-muzzle corridor requirement.
             -- The server may still reject a displaced shot origin.
             local muzzleCorridorClear=originFree
                 and clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
@@ -24282,6 +24282,7 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
                 and clearPath(origin,bodyPosition,targetCharacter,true,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),
                     Studs=distance,Overhead=overhead==true,
+                    BehindTarget=behindTarget==true,
                     MuzzleCorridorClear=muzzleCorridorClear==true})
             end
         end
@@ -24311,6 +24312,16 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
                     tryDirection(-Vector3.yAxis,height,true)
                 end
             end
+        end
+    end
+    if allowBehindTarget then
+        -- M-only: fully obscured opponents may have a clear projectile lane
+        -- on the opposite side of their body. Probe that side as well as the
+        -- ordinary shooter-facing/side/overhead positions. This finds valid
+        -- LOCAL paths; the server still decides whether a displaced source
+        -- and any eventual hit are accepted.
+        for _,distance in ipairs({3,math.min(10,maxStuds),math.min(30,maxStuds)}) do
+            tryDirection(-travel.Unit,distance,false,true)
         end
     end
     for _,choice in ipairs(directions) do
@@ -25845,6 +25856,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
     local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
         SolveErrors=0,MovingRefinements=0,MovingShiftStuds=0,FutureCandidates=0,
         Solves=0,BudgetExceeded=false,
+        LivingOutsideDetectedRoundArea=0,
         Selected=false,RequestedStuds=maxStuds,
         InvisibilityPhase=invis and invis.Phase or "Off",OtherClientsVerified=false}
     local best,foundFrame,foundTarget,foundSolution,foundName
@@ -25852,6 +25864,18 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
     -- the last background motion sample. Refresh before predicting a runner.
     sampleMotion(os.clock(),true)
     for _,other in ipairs(Players:GetPlayers()) do
+        if other~=player and State.GameContext and State.GameContext.InRound
+            and not State.IsPlayerExcluded(other) then
+            local char=other.Character
+            local hum=char and char.FindFirstChildOfClass and char:FindFirstChildOfClass("Humanoid")
+            local root=char and char:FindFirstChild("HumanoidRootPart")
+            if hum and hum.Health>0 and root and not State.GameContext.InRound(other) then
+                -- The client may have missed or mis-sized the current map.
+                -- Report a living avatar whose round area is not confirmed,
+                -- without asserting server eligibility or targeting spectators.
+                scan.LivingOutsideDetectedRoundArea+=1
+            end
+        end
         if other~=player and (not strict or other==chargedTarget)
             and alive(other) and not State.IsPlayerExcluded(other)
             and State.IsCombatTarget("Knife",other) then
@@ -25862,8 +25886,12 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
             -- still has to pass ray, width, origin, and excluded-player checks.
             if torso then
                 scan.Eligible+=1
+                -- Only probe rear-side virtual origins when the REAL knife
+                -- handle cannot see the current body. Preserve the original
+                -- source policy for ordinary clear/open-sky M-mode throws.
+                local rearNeeded=not clearPath(muzzleFrame.Position,torso.Position,char,true,true)
                 local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
-                    maxStuds,invis and invis.Active==true,true,true,true)
+                    maxStuds,invis and invis.Active==true,true,true,true,rearNeeded)
                 -- If the current torso's origins are blocked while the
                 -- opponent is running toward an opening, seed a few candidates
                 -- around the predicted torso as well. The existing wall checks
@@ -25895,7 +25923,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                             and (point-torso.Position).Magnitude>.75 then
                             scan.ForecastShiftStuds=(point-torso.Position).Magnitude
                             local forward=targetSideGunFrames(muzzleFrame,point,char,
-                                maxStuds,invis and invis.Active==true,true,true,true)
+                                maxStuds,invis and invis.Active==true,true,true,true,rearNeeded)
                             scan.FutureCandidates=#forward
                             if #forward>0 then
                                 local combined={}
@@ -26010,6 +26038,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                         selectedFrame,CFrame.new(solution.Position),solution,other.Name
                                     scan.SelectedStuds=candidate.Studs
                                     scan.SelectedOverhead=candidate.Overhead==true
+                                    scan.SelectedBehindTarget=candidate.BehindTarget==true
                                     scan.SourceDisplacement=(origin-muzzleFrame.Position).Magnitude
                                     scan.MovingShiftStuds=(seedShift+currentShift).Magnitude
                                     local projectileSpeed=solution.KnifePredictionSpeed
@@ -26030,9 +26059,12 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
     scan.Selected=foundFrame~=nil
     scan.ElapsedMs=(os.clock()-scan.At)*1000
     scan.Status=scan.Selected and (("%s candidate offset: %d studs; handle displacement %.1f studs; motion lead %.1f studs; estimated flight %.0f ms. Server hit unknown")
-        :format(scan.SelectedOverhead and "Overhead" or "Standard",
+        :format(scan.SelectedBehindTarget and "Rear-side" or scan.SelectedOverhead and "Overhead" or "Standard",
             scan.SelectedStuds or 0,scan.SourceDisplacement or 0,
             scan.MovingShiftStuds or 0,scan.EstimatedFlightMs or 0))
+        or scan.Eligible==0 and scan.LivingOutsideDetectedRoundArea>0
+            and ("No eligible knife opponent; %d living avatar(s) outside the client-detected round area (server status unknown)")
+                :format(scan.LivingOutsideDetectedRoundArea)
         or scan.Eligible==0 and "No eligible knife opponent"
         or scan.OpenOrigin==0 and "No locally clear knife origin"
         or scan.BudgetExceeded and "Magic throw scan budget exhausted; try again after movement settles"

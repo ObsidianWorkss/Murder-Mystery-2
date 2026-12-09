@@ -4,6 +4,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 import shutil
+import sys
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--luau", default="luau")
@@ -12,6 +13,8 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+subprocess.run([sys.executable,str(root / "tests" / "run_magic_throw_moving.py"),
+    "--luau",args.luau], check=True, timeout=60)
 assert 'option(sheriffDefense,"Enemy gun-lane dodge (F1)","SheriffShotDodge"' in source, (
     "Sheriff Dodge must use the ordinary saved menu-toggle path"
 )
