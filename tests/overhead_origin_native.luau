@@ -63,6 +63,31 @@ local ok,why=xpcall(function()
     tallHead.Size=Vector3.new(2,2,2)
     tallHead.Parent=target
     local grown=targetSideGunFrames(muzzle,location,target,10,false,true)
+    -- The real shooter sees a solid wall in front of the torso but can see
+    -- the taller head above it. A torso-only precheck rejects this valid
+    -- body opening before the full-body solver can examine it.
+    local partialWall=Instance.new("Part")
+    partialWall.Name="TorsoOnlyCover"
+    partialWall.Anchored=true
+    partialWall.CanCollide=true
+    partialWall.Size=Vector3.new(12,2.5,1.2)
+    partialWall.Position=location+Vector3.new(0,0,-4)
+    partialWall.Parent=container
+    check(not clearPath(muzzle.Position,location,target),
+        "native torso center is obstructed from the actual knife handle")
+    check(clearPath(muzzle.Position,tallHead.Position,target),
+        "native tall head is still visible above the same piece of cover")
+    local headOrigins=targetSideGunFrames(muzzle,tallHead.Position,target,
+        10,false,true,true,true,true)
+    local headOriginOpen=false
+    for _,candidate in ipairs(headOrigins) do
+        if clearPath(candidate.Frame.Position,tallHead.Position,target) then
+            headOriginOpen=true
+        end
+    end
+    check(headOriginOpen,
+        "native M body-point search finds a clear head route despite covered torso")
+    partialWall:Destroy()
     local closeMuzzle=CFrame.new(location+Vector3.new(0,0,-4))
     local closeMagic=targetSideGunFrames(closeMuzzle,location,target,10,false,true,true,true)
     check(#closeMagic>0,"native close-target P/M origin search works within six studs")

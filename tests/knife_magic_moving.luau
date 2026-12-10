@@ -22,6 +22,9 @@ local CFrame={
 local function typeof(value)
     return type(value)=="table" and value.Kind or type(value)
 end
+local actualClock=os.clock
+local clockOffset=0
+local os={clock=function() return actualClock()+clockOffset end}
 local passed=0
 local function check(condition,message)
     assert(condition,message)
@@ -30,11 +33,17 @@ local function check(condition,message)
 end
 
 local torso={Position=Vector3.new(20,0,0)}
+local head={Name="Head",Position=Vector3.new(20,2,0),CanQuery=true,Transparency=0}
+local shoulder={Name="LeftUpperArm",Position=Vector3.new(20,1.1,1.5),CanQuery=true,Transparency=0}
+function head:IsA(className) return className=="BasePart" end
+function shoulder:IsA(className) return className=="BasePart" end
 local root={AssemblyLinearVelocity=Vector3.zero}
 local character={}
 function character:FindFirstChild(name)
     if name=="UpperTorso" then return torso end
     if name=="HumanoidRootPart" then return root end
+    if name=="Head" then return head end
+    if name=="LeftUpperArm" then return shoulder end
 end
 local victim={Name="MovingTarget",UserId=2,Character=character}
 local player={Name="Own",UserId=1,Character={}}
@@ -65,13 +74,28 @@ local sampleCount=0
 local function sampleMotion(_,force)
     assert(force==true,"Magic Throw must refresh live motion")
     sampleCount+=1
+    if State.ForceBudgetTimeout then clockOffset+=.10 end
 end
 local targetSideEffectiveLimit=function() return 10 end
 local function targetSideGunFrames(_,bodyPosition,character,maxDistance,invis,overhead,allowObstructed,allowClose,allowRear)
     assert(allowObstructed==true and allowClose==true and overhead==true,
         "M-mode candidate search must include close and obstructed virtual origins")
-    assert(allowRear==(State.MuzzleOccluded==true or State.CoverBlocksMoving==true),
+    assert(allowRear==(State.MuzzleOccluded==true or State.CoverBlocksMoving==true
+        or State.HeadOnly==true or State.ShoulderOnly==true),
         "rear-side origins must be enabled only while the real handle path is blocked")
+    if State.LateTorsoCase then
+        local choices={}
+        if bodyPosition.Y>1 or bodyPosition.X>20.5 then
+            for i=1,2 do
+                choices[#choices+1]={Frame=CFrame.new(30+i,0,0),Studs=4}
+            end
+        else
+            for i=1,12 do
+                choices[#choices+1]={Frame=CFrame.new(10+i,0,0),Studs=5}
+            end
+        end
+        return choices
+    end
     if State.MuzzleOccluded then
         return {{Frame=CFrame.new(bodyPosition+Vector3.new(3,0,0)),Studs=3,BehindTarget=true}}
     end
@@ -112,24 +136,38 @@ local function predict()
     end
     return nil,State.ForecastUseLead and .35 or nil,false,"Mock",positionAt,projectileSpeed,.08
 end
-local function chooseTarget(kind,origin,tool,other,strict,screen)
+local function chooseTarget(kind,origin,tool,other,strict,screen,partial)
     assert(kind=="Knife" and other==victim and strict==true and screen==false,
         "prediction must remain locked to the eligible target")
+    assert(partial==(State.MuzzleOccluded==true or State.CoverBlocksMoving==true
+        or State.HeadOnly==true or State.ShoulderOnly==true),
+        "only the covered M-origin solver may ask for the expanded limb body policy")
     solves+=1
+    if State.DelaySolverPastBudget then clockOffset+=.10 end
     local lead=0.08+(torso.Position-origin).Magnitude/projectileSpeed
+    local body=State.HeadOnly and head.Position
+        or State.ShoulderOnly and shoulder.Position or torso.Position
     local solution={Player=victim,Character=character,
-        BodyPoint=torso.Position,
-        Position=torso.Position+movingVelocity*lead,LeadTime=lead,
+        BodyPoint=body,
+        Position=body+movingVelocity*lead,LeadTime=lead,
         CursorDistance=0,KnifePredictionSpeed=projectileSpeed}
+    if State.LateTorsoCase then solution.BodyPoint=nil;solution.Position=torso.Position end
     if State.FallbackCase then solution.BodyPoint=nil end
     return solution
 end
 local function clearPath(muzzle,destination)
+    if State.HeadOnly or State.ShoulderOnly then
+        if destination.Y<1 then return false end
+    end
     if State.MuzzleOccluded and muzzle.X==0 and destination.X==torso.Position.X then return false end
     if State.CoverBlocksMoving and destination.X>16 then return false end
     return true
 end
 local function knifeProjectilePathClear(origin,point)
+    if State.LateTorsoCase and math.abs(origin.X-22)>.01 then return false end
+    if State.HeadOnly and point and point.Y<1 then return false end
+    if State.ShoulderOnly and point and math.abs(point.Z-shoulder.Position.Z)>.2 then return false end
+    if State.AllBodyCover then return false end
     if State.FallbackCase and math.abs(origin.X-15)>.01 then return false end
     if State.AllCandidatesFail and point and point.X>20.2 then return false end
     if State.ProjectileStaleOnly and origin.X>17 and point and point.X>24 then return false end
@@ -285,6 +323,43 @@ local ordinaryFrame=targetSideKnifeThrow(record,muzzle,nil,false)
 check(ordinaryFrame and not State.LastKnifeTargetSideScan.SelectedBehindTarget,
     "ordinary exposed targets retain front/side M candidate policy")
 
+State.LateTorsoCase=true
+State.MuzzleOccluded=true
+local beforeLateMoving,beforeLateRoot=movingVelocity,root.AssemblyLinearVelocity
+movingVelocity=Vector3.new(5,0,0)
+root.AssemblyLinearVelocity=movingVelocity
+local lateFrame,lateTarget=targetSideKnifeThrow(record,muzzle,nil,false)
+check(lateFrame and lateTarget and math.abs(lateFrame.Position.X-22)<.01
+    and State.LastKnifeTargetSideScan.FutureCandidates>0,
+    "motion and head/limb seeds cannot discard the last previously eligible torso origin")
+State.LateTorsoCase=false
+State.MuzzleOccluded=false
+movingVelocity=beforeLateMoving
+root.AssemblyLinearVelocity=beforeLateRoot
+
+State.HeadOnly=true
+local headFrame,headTarget,headSolution=targetSideKnifeThrow(record,muzzle,nil,false)
+check(headFrame and headTarget and headSolution.Position.Y==head.Position.Y
+    and State.LastKnifeTargetSideScan.SelectedSeedPart=="Head"
+    and State.LastKnifeTargetSideScan.PartialBodySeeds>0,
+    "torso occlusion does not reject an exposed head from a verified knife origin")
+State.HeadOnly=false
+
+State.ShoulderOnly=true
+local shoulderFrame,shoulderTarget,shoulderSolution=targetSideKnifeThrow(record,muzzle,nil,false)
+check(shoulderFrame and shoulderTarget and math.abs(shoulderSolution.Position.Z-shoulder.Position.Z)<.01
+    and State.LastKnifeTargetSideScan.SelectedSeedPart=="LeftUpperArm",
+    "partially exposed shoulder can supply a valid throw when torso and head are hidden")
+State.ShoulderOnly=false
+
+State.HeadOnly=true
+State.AllBodyCover=true
+local allBlocked=targetSideKnifeThrow(record,muzzle,nil,false)
+check(allBlocked==nil and State.LastKnifeTargetSideScan.WallRejected>0,
+    "fully covered opponent is not falsely labelled locally hittable without a valid path")
+State.AllBodyCover=false
+State.HeadOnly=false
+
 State.ProjectileBlocksMoving=true
 blocked=targetSideKnifeThrow(record,muzzle,nil,false)
 check(blocked==nil and State.LastKnifeTargetSideScan.WallRejected>0,
@@ -309,8 +384,29 @@ local exhausted=targetSideKnifeThrow(record,muzzle,nil,false)
 check(exhausted==nil and State.LastKnifeTargetSideScan.Solves<=18
     and State.LastKnifeTargetSideScan.BudgetExceeded,
     "worst-case rejected targets cannot trigger unbounded full prediction scans")
+check(State.LastKnifeTargetSideScan.BudgetReason=="Solve limit"
+    and State.LastKnifeTargetSideScan.Status:find("scan incomplete",1,true),
+    "solve-budget exhaustion cannot be mislabeled as complete geometry rejection")
 State.MaxCostCase=false
 State.AllCandidatesFail=false
+
+State.ForceBudgetTimeout=true
+local expired=targetSideKnifeThrow(record,muzzle,nil,false)
+check(expired==nil and State.LastKnifeTargetSideScan.BudgetExceeded
+    and State.LastKnifeTargetSideScan.BudgetReason=="Time limit"
+    and State.LastKnifeTargetSideScan.PlayersChecked==0
+    and State.LastKnifeTargetSideScan.Status:find("scan incomplete",1,true),
+    "whole-roster deadline stops before geometry when the motion refresh consumes the budget")
+State.ForceBudgetTimeout=false
+clockOffset=0
+
+State.DelaySolverPastBudget=true
+local overdue=targetSideKnifeThrow(record,muzzle,nil,false,.01)
+check(overdue==nil and State.LastKnifeTargetSideScan.Selected==false
+    and State.LastKnifeTargetSideScan.BudgetReason=="Time limit",
+    "a successful body solve that returns after the deadline cannot be dispatched")
+State.DelaySolverPastBudget=false
+clockOffset=0
 
 State.Rootless=true
 local missingRoot=targetSideKnifeThrow(record,muzzle,nil,false)

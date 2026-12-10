@@ -15,6 +15,12 @@ root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
 subprocess.run([sys.executable,str(root / "tests" / "run_magic_throw_moving.py"),
     "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_partial_body_priority.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_limb_release_evidence.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_spectator_eligibility.py"),
+    "--luau",args.luau], check=True, timeout=60)
 assert 'option(sheriffDefense,"Enemy gun-lane dodge (F1)","SheriffShotDodge"' in source, (
     "Sheriff Dodge must use the ordinary saved menu-toggle path"
 )

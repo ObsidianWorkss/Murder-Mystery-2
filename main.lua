@@ -18655,6 +18655,9 @@ local createGameContext=function(C)
     end
     function context.Target(own,target,kind)
         if own==target or not context.CanUse(own,kind) or not context.Alive(target) or context.Frozen(target) then return false end
+        local row=context.Data(target)
+        if row and (row.Role=="Spectator" or row.Role=="Spectating"
+            or row.Spectating==true or row.Spectator==true) then return false end
         local mode,role=context.Mode(),context.Role(target)
         if mode=="Classic" then return kind=="Gun" and role=="Murderer" or kind=="Knife" and role~="Murderer" end
         if mode=="Infection" then return kind=="Gun" and role=="Zombie" or kind=="Knife" and role=="Survivor" end
@@ -22658,12 +22661,22 @@ function State.GunTimingShifts(positionAt, lead, position)
     end
     return shifts
 end
-local function gunPartAimPriority(kind,name,profile)
+local function gunPartAimPriority(kind,name,profile,allowKnifePartial)
     if kind=="Knife" then
         if name=="UpperTorso" or name=="Torso" then return 4 end
         if name=="LowerTorso" then return 3 end
         if name=="Head" then return 2 end
-        -- Avoid skimming a player's feet or the floor on long throws.
+        -- Ordinary knife aim avoids limb/floor skims. Experimental M mode
+        -- may consider a genuinely exposed *major* limb when the core is
+        -- covered; its lower priority still requires the identical body hit,
+        -- path, protected-player and swept projectile tests before release.
+        if allowKnifePartial==true then
+            if name=="RightUpperArm" or name=="LeftUpperArm"
+                or name=="Right Arm" or name=="Left Arm" then return 0.9 end
+            if name=="RightUpperLeg" or name=="LeftUpperLeg"
+                or name=="Right Leg" or name=="Left Leg" then return 0.55 end
+        end
+        -- Tiny extremities are still rejected to avoid floor/edge skims.
         return 0
     end
     if kind~="Gun" then return 0 end
@@ -22726,11 +22739,18 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
         names=State.GunAutoPartNames(names,root,onScreenOnly)
         names=State.GunReliablePartNames(names)
     end
+    local function knifePartEligible(name,part)
+        if kind~="Knife" then return true end
+        if gunPartAimPriority(kind,name,nil,bodySamples._KnifePartial)<=0 then return false end
+        -- M-only major limbs must be physically queryable and visibly opaque.
+        -- Core target rules remain unchanged, including invisible-perk rigs.
+        return not bodySamples._KnifePartial or reliableGunPart(name)
+            or (part.CanQuery and part.Transparency<.95)
+    end
     local queryParts = {}
     for _, name in ipairs(names) do
         local info = bodySamples[name]
-        if info and info.Part.Parent == char
-            and (kind~="Knife" or gunPartAimPriority(kind,name)>0) then
+        if info and info.Part.Parent == char and knifePartEligible(name,info.Part) then
             table.insert(queryParts,info.Part)
         end
     end
@@ -22746,9 +22766,10 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
     for _, name in ipairs(names) do
         local info = bodySamples[name]
         local part = info and info.Part
-        if part and part.Parent == char and (kind~="Knife" or gunPartAimPriority(kind,name)>0) then
+        if part and part.Parent == char and knifePartEligible(name,part) then
             local maximumQuality = projectedArea(part, origin, info.Frame, info.Size) * bodyWeight(name)
-            local partPriority=gunPartAimPriority(kind,name,bodySamples._GunProfile)
+            local partPriority=gunPartAimPriority(kind,name,bodySamples._GunProfile,
+                bodySamples._KnifePartial)
             if aimPartUtility(maximumQuality,partPriority)>bestQuality then
                 local predicted, lead, airborne, source, positionAt, knifeSpeed, knifeDelay, aimAction, aimContext
                 local timingShifts
@@ -22991,7 +23012,7 @@ end
 
 installTargetContinuity({State=State,Player=player})
 end
-local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
+local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly, knifePartial)
     if not origin then return nil end
     local started = os.clock()
     local camera = workspace.CurrentCamera
@@ -23021,6 +23042,12 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly)
             local lower, body, outsideFOV = visibleBodySamples(char, kind, origin, camera, cursor, nil,
                 strict or (kind == "Knife" and (State.Config.KnifeAllDirections
                     or State.Config.KnifeTargetSideShot)),onScreenOnly)
+            -- Never change ordinary preview or real-handle knife selection
+            -- merely because M-mode is toggled on. The experimental path
+            -- opts into covered-body limb analysis on this call only.
+            if kind=="Knife" then
+                body._KnifePartial=knifePartial==true and State.Config.KnifeTargetSideShot==true
+            end
             if trace then trace.OutsideFOV+=outsideFOV end
             if lower then
                 local bias = State.TargetContinuityBias(kind,other,char,preferred,strict,started)
@@ -25849,21 +25876,42 @@ end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
 -- authoritative. This mode only tests locally clear candidate origins.
 State.KnifeMagicEngine="MovingOrigin-v6-Adaptive"
+local knifePartialSeedPartNames={"Head","LeftUpperArm","RightUpperArm",
+    "Left Arm","Right Arm","LeftUpperLeg","RightUpperLeg","Left Leg","Right Leg"}
 local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budget)
     local maxStuds=targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds)
     local scanBudget=type(budget)=="number" and math.clamp(budget,.01,.04) or .04
     local invis=State.Invis
     local scan={At=os.clock(),Eligible=0,OpenOrigin=0,CandidatesTried=0,WallRejected=0,
         SolveErrors=0,MovingRefinements=0,MovingShiftStuds=0,FutureCandidates=0,
-        Solves=0,BudgetExceeded=false,
+        Solves=0,BudgetExceeded=false,BudgetReason=nil,
+        PlayersChecked=0,PartialBodySeeds=0,PartialBodyPrechecks=0,
         LivingOutsideDetectedRoundArea=0,
         Selected=false,RequestedStuds=maxStuds,
         InvisibilityPhase=invis and invis.Phase or "Off",OtherClientsVerified=false}
     local best,foundFrame,foundTarget,foundSolution,foundName
+    local function outOfBudget()
+        if scan.Solves>=18 then
+            scan.BudgetExceeded=true
+            scan.BudgetReason="Solve limit"
+            return true
+        end
+        if os.clock()-scan.At>=scanBudget then
+            scan.BudgetExceeded=true
+            scan.BudgetReason="Time limit"
+            return true
+        end
+        return false
+    end
     -- Unlike ordinary aimPoint(), this alternate-origin path used to read
     -- the last background motion sample. Refresh before predicting a runner.
     sampleMotion(os.clock(),true)
     for _,other in ipairs(Players:GetPlayers()) do
+        -- One deadline covers the complete roster, not just the inner
+        -- candidate loop. Large lobbies and head/limb probes must not begin
+        -- another geometry batch after the shared budget has expired.
+        if outOfBudget() then break end
+        scan.PlayersChecked+=1
         if other~=player and State.GameContext and State.GameContext.InRound
             and not State.IsPlayerExcluded(other) then
             local char=other.Character
@@ -25892,6 +25940,56 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                 local rearNeeded=not clearPath(muzzleFrame.Position,torso.Position,char,true,true)
                 local candidates=targetSideGunFrames(muzzleFrame,torso.Position,char,
                     maxStuds,invis and invis.Active==true,true,true,true,rearNeeded)
+                -- A covered torso does not imply a covered head or shoulder.
+                -- The original candidate generator and precheck used only the
+                -- torso center, rejecting real exposed-part lanes before the
+                -- full-body prediction could examine them. Add at most three
+                -- queryable, nontransparent part seeds only when torso LOS is
+                -- blocked, and keep all source/width/bystander checks intact.
+                local partialParts={}
+                if rearNeeded then
+                    local exposedParts,coveredParts={},{}
+                    for _,name in ipairs(knifePartialSeedPartNames) do
+                        if outOfBudget() then break end
+                        local part=char:FindFirstChild(name)
+                        if part and part:IsA("BasePart") and part.CanQuery
+                            and part.Transparency<.95 then
+                            local list=clearPath(muzzleFrame.Position,part.Position,char,true,true)
+                                and exposedParts or coveredParts
+                            list[#list+1]=part
+                        end
+                    end
+                    -- Prefer real observable openings before guessing through
+                    -- the covered core. Keep only three seeds to bound cost.
+                    for _,list in ipairs({exposedParts,coveredParts}) do
+                        for _,part in ipairs(list) do
+                            partialParts[#partialParts+1]=part
+                            if #partialParts>=3 then break end
+                        end
+                        if #partialParts>=3 then break end
+                    end
+                    local partialCandidates={}
+                    for _,part in ipairs(partialParts) do
+                        if os.clock()-scan.At>scanBudget*.65 then
+                            scan.BudgetExceeded=true
+                            scan.BudgetReason=scan.BudgetReason or "Partial seed limit"
+                            break
+                        end
+                        local seeded=targetSideGunFrames(muzzleFrame,part.Position,char,
+                            maxStuds,invis and invis.Active==true,true,true,true,true)
+                        for index=1,math.min(2,#seeded) do
+                            local candidate=seeded[index]
+                            candidate.SeedBody=part.Position
+                            candidate.SeedPart=part.Name
+                            partialCandidates[#partialCandidates+1]=candidate
+                            scan.PartialBodySeeds+=1
+                        end
+                    end
+                    for _,candidate in ipairs(candidates) do
+                        partialCandidates[#partialCandidates+1]=candidate
+                    end
+                    candidates=partialCandidates
+                end
                 -- If the current torso's origins are blocked while the
                 -- opponent is running toward an opening, seed a few candidates
                 -- around the predicted torso as well. The existing wall checks
@@ -25933,7 +26031,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                 end
                                 -- Keep every original candidate. Dropping the
                                 -- sixth current origin used to miss clear gaps.
-                                for i=1,math.min(9,#candidates) do
+                                for i=1,#candidates do
                                     combined[#combined+1]=candidates[i]
                                 end
                                 candidates=combined
@@ -25946,32 +26044,60 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
             -- first. This reduces predicted in-flight exposure without adding
             -- geometry queries or changing the candidate origin limits.
             table.sort(candidates,function(a,b)
-                local aBody=a.PredictedTorso or torso.Position
-                local bBody=b.PredictedTorso or torso.Position
+                local aBody=a.PredictedTorso or a.SeedBody or torso.Position
+                local bBody=b.PredictedTorso or b.SeedBody or torso.Position
                 local aFlight=(a.Frame.Position-aBody).Magnitude
                 local bFlight=(b.Frame.Position-bBody).Magnitude
                 if math.abs(aFlight-bFlight)<.001 then
+                    if a.SeedPart~=b.SeedPart then
+                        if a.SeedPart and not b.SeedPart then return true end
+                        if b.SeedPart and not a.SeedPart then return false end
+                    end
                     return a.PredictedTorso~=nil and b.PredictedTorso==nil
                 end
                 return aFlight<bFlight
             end)
-            for i=1,math.min(11,#candidates) do
-                    if scan.Solves>=18 or os.clock()-scan.At>scanBudget then
-                        scan.BudgetExceeded=true
+            -- Keep all previously eligible torso origins behind the bounded
+            -- new head/limb and forecast choices. Solve count and the shared
+            -- deadline still stop pathological scans.
+            for i=1,math.min(24,#candidates) do
+                    if outOfBudget() then
                         break
                     end
                     local candidate=candidates[i]
                     scan.CandidatesTried+=1
                     local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,
-                        candidate.PredictedTorso or torso.Position,char,true)
+                        candidate.PredictedTorso or candidate.SeedBody or torso.Position,char,true)
+                    if not unobstructed and rearNeeded and not candidate.PredictedTorso then
+                        -- A body part can remain exposed even from an origin
+                        -- whose torso-center ray is blocked. Probe at most three
+                        -- alternate part centers, never bypassing the swept
+                        -- blade/path check or an excluded player's hit lane.
+                        for index=1,math.min(3,#partialParts) do
+                            if outOfBudget() then
+                                break
+                            end
+                            local part=partialParts[index]
+                            if part.Position~=candidate.SeedBody
+                                and clearPath(candidate.Frame.Position,part.Position,char)
+                                and knifeProjectilePathClear(candidate.Frame.Position,
+                                    part.Position,char,true) then
+                                candidate.SeedBody=part.Position
+                                candidate.SeedPart=part.Name
+                                scan.PartialBodyPrechecks+=1
+                                unobstructed=true
+                                break
+                            end
+                        end
+                    end
                     if not unobstructed then
                         scan.WallRejected+=1
                     else
                         scan.Solves+=1
                         local ok,solution=pcall(chooseTarget,"Knife",candidate.Frame.Position,
-                            record.Item,other,true,false)
+                            record.Item,other,true,false,rearNeeded)
                         if not ok then scan.SolveErrors+=1 end
-                        if ok and solution and solution.Player==other
+                        if not outOfBudget() and ok and solution and solution.Player==other
                             and solution.Character==char and typeof(solution.Position)=="Vector3" then
                             local selectedFrame=candidate.Frame
                             local valid=true
@@ -25996,16 +26122,15 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                     -- swept projectile path is verified after
                                     -- the fresh solve; server acceptance is
                                     -- not implied by displaced origins.
-                                    if scan.Solves>=18 or os.clock()-scan.At>scanBudget then
-                                        scan.BudgetExceeded=true
+                                    if outOfBudget() then
                                         valid=false
                                         break
                                     end
                                     scan.Solves+=1
                                     local solved,fresh=pcall(chooseTarget,"Knife",shiftedOrigin,
-                                        record.Item,other,true,false)
+                                        record.Item,other,true,false,rearNeeded)
                                     if not solved then scan.SolveErrors+=1 end
-                                    if not solved or not fresh or fresh.Player~=other
+                                    if outOfBudget() or not solved or not fresh or fresh.Player~=other
                                         or fresh.Character~=char or typeof(fresh.Position)~="Vector3" then
                                         valid=false
                                         break
@@ -26039,6 +26164,8 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                     scan.SelectedStuds=candidate.Studs
                                     scan.SelectedOverhead=candidate.Overhead==true
                                     scan.SelectedBehindTarget=candidate.BehindTarget==true
+                                    scan.SelectedSeedPart=candidate.SeedPart
+                                    scan.SelectedAimPart=solution.AimPart
                                     scan.SourceDisplacement=(origin-muzzleFrame.Position).Magnitude
                                     scan.MovingShiftStuds=(seedShift+currentShift).Magnitude
                                     local projectileSpeed=solution.KnifePredictionSpeed
@@ -26061,18 +26188,55 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
     scan.Status=scan.Selected and (("%s candidate offset: %d studs; handle displacement %.1f studs; motion lead %.1f studs; estimated flight %.0f ms. Server hit unknown")
         :format(scan.SelectedBehindTarget and "Rear-side" or scan.SelectedOverhead and "Overhead" or "Standard",
             scan.SelectedStuds or 0,scan.SourceDisplacement or 0,
-            scan.MovingShiftStuds or 0,scan.EstimatedFlightMs or 0))
+            scan.MovingShiftStuds or 0,scan.EstimatedFlightMs or 0)
+        ..(scan.SelectedSeedPart and "; origin seed "..scan.SelectedSeedPart or "")
+        ..(scan.SelectedAimPart and "; predicted aim "..scan.SelectedAimPart or ""))
+        or scan.BudgetExceeded and ("M knife scan incomplete (%s); no clear-path conclusion")
+            :format(scan.BudgetReason or "scan budget")
         or scan.Eligible==0 and scan.LivingOutsideDetectedRoundArea>0
             and ("No eligible knife opponent; %d living avatar(s) outside the client-detected round area (server status unknown)")
                 :format(scan.LivingOutsideDetectedRoundArea)
         or scan.Eligible==0 and "No eligible knife opponent"
         or scan.OpenOrigin==0 and "No locally clear knife origin"
-        or scan.BudgetExceeded and "Magic throw scan budget exhausted; try again after movement settles"
         or scan.WallRejected>0 and "No selected trajectory; at least one path hit cover"
         or scan.SolveErrors>0 and "Knife prediction failed for candidate origins"
         or "Clear origins exist but none passed knife trajectory checks"
     State.LastKnifeTargetSideScan=scan
     return foundFrame,foundTarget,foundSolution,foundName
+end
+-- Revalidate experimental limb samples after the charged release delay.
+-- Humanoid/round eligibility alone cannot prove that a previously selected
+-- arm is still in the ray path or physically queryable on the current rig.
+local function knifeLimbReleaseEvidence(origin,point,solution)
+    if not solution or not solution.AimPart or reliableGunPart(solution.AimPart) then
+        return true
+    end
+    local char=solution.Character
+    local part=char and char:FindFirstChild(solution.AimPart)
+    if not part or not part:IsA("BasePart") or part.Parent~=char
+        or not part.CanQuery or part.Transparency>=.95
+        or typeof(solution.BodyPoint)~="Vector3" then
+        return false,"target limb no longer queryable"
+    end
+    local body=solution.BodyPoint
+    local localPoint=part.CFrame:PointToObjectSpace(body)
+    local half=part.Size*.5+Vector3.new(.08,.08,.08)
+    if math.abs(localPoint.X)>half.X or math.abs(localPoint.Y)>half.Y
+        or math.abs(localPoint.Z)>half.Z then
+        return false,"target limb moved after prediction"
+    end
+    local correctedOrigin=origin-(point-body)
+    local direction=body-correctedOrigin
+    if direction.Magnitude<.1 then return false,"invalid limb ray" end
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.FilterDescendantsInstances={part}
+    params.IgnoreWater=true
+    local ok,hit=pcall(function()
+        return workspace:Raycast(correctedOrigin,direction.Unit*(direction.Magnitude+.15),params)
+    end)
+    return ok and hit~=nil and hit.Instance==part,
+        "predicted limb ray no longer intersects current body"
 end
 local function startThrow(record, preferred, strict, canRelease)
     if record.Kind ~= "Knife" then return false end
@@ -26345,6 +26509,28 @@ local function startThrow(record, preferred, strict, canRelease)
             end
             if State.ExcludedPlayerInShotPath(originFrame.Position,targetFrame.Position) then
                 State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: excluded player in firing path"); return
+            end
+            if solution and solution.AimPart and not reliableGunPart(solution.AimPart) then
+                local eligible,reason=knifeLimbReleaseEvidence(originFrame.Position,
+                    targetFrame.Position,solution)
+                if not eligible then
+                    State.Stats.SkippedKnifeThrows+=1
+                    cancel("Throw cancelled: "..tostring(reason))
+                    return
+                end
+            end
+            if solution and not usingAlternate and solution.AimPart
+                and not reliableGunPart(solution.AimPart) then
+                -- A full-body correction may pick a major limb even from the
+                -- real handle. A clear center ray alone does not prove the
+                -- entire blade can fit through a small exposed opening.
+                local clear,reason=knifeProjectilePathClear(originFrame.Position,
+                    targetFrame.Position,solution.Character)
+                if not clear then
+                    State.Stats.SkippedKnifeThrows+=1
+                    cancel("Throw cancelled: real-handle blade clearance: "..tostring(reason))
+                    return
+                end
             end
             if usingAlternate and (handle.Position-selectedAt).Magnitude>1 then
                 State.Stats.SkippedKnifeThrows+=1
