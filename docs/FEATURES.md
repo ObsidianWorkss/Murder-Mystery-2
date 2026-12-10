@@ -55,6 +55,10 @@ The mode suppresses native script ESP in favor of projected companion boxes/labe
 | Stab sweep | Checks blade overlaps and movement during a stab. |
 | Kill aura | Automatically swings/reports contact for an eligible owned knife role and opponent; physical blade overlap is not required. Disabled by default. |
 
+**Hitbox-aware prediction:** The gun hybrid solver scores how far an aim point lies from the edges of the *actual rotated and scaled* body part, independently on each local axis. Initial body evidence must hit that exact part. The gun and knife full-body samplers use proportional inner margins for legitimately smaller avatar parts rather than erasing narrow hitboxes with a fixed inset. Knife prediction also checks inward body points when a torso center just exceeds the flight limit; on a fast turn, it searches for an earlier reachable interception. Full-body knife corrections refresh the motion model for each new body part. These are local geometric safeguards; animation, network replication and server hit validation still prevent any 100% accuracy guarantee.
+
+The size-aware fallback tests a bounded number of sample points, including points that start farther away but may be reachable after movement. Conservative gun timing evidence must strike the selected part itself, not an attached descendant. Complex knife interception searches stop at their scan deadline rather than blocking the client indefinitely.
+
 Clicking with a knife stabs; it does not automatically throw. Press **E or right-click** to throw. Knife prediction helps when a clear target is available, but a manual throw without a target still follows your cursor. With **Lock assisted throw target** enabled, a previously selected assisted target must remain valid through release; automatic attacks always require a valid target. Excluded-player checks still apply.
 
 Assistance does not move the camera or cursor. Gun shots retain wall, player-path, and exclusion checks. Nearby stab assistance respects range, exclusions, and line of sight. Target death, character replacement, weapon changes, or lost visibility can cancel a charged throw.

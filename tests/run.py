@@ -15,6 +15,14 @@ root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
     "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_sample_hitbox_intercept.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_part_motion_snapshot.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_gun_timing_exact_body.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_hitbox_size_insets.py"),
+    "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_snapshot_refresh.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_body_evidence.py"),

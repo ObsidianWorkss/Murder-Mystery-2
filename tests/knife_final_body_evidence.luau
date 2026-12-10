@@ -28,6 +28,7 @@ end
 local blocked=false
 local lastRayOrigin
 local workspace={}
+local State={}
 function workspace:Raycast(origin,direction,params)
     lastRayOrigin=origin
     if blocked or params.FilterDescendantsInstances[1]~=part or not part.CanQuery then return nil end

@@ -141,4 +141,38 @@ check(not tryHybridGunRaycast(muzzle,solution(vec(0,0,0)),nil,false)
     and State.Stats.HybridGunVerified>=2,
     "queryable ghost torso retains the existing special-case visibility rule")
 ghost=false
+torso.Transparency=0
+-- The score must respect the actual size of EACH local axis. The previous
+-- shortest-axis denominator gave a wide, shallow hitbox edge confidence 1.0.
+torso.Size=vec(8,2,.6)
+local nearWideFace=vec(3.7,0,0)
+check(math.abs(hybridGunBodyMargin(torso,nearWideFace)-.075)<.0001,
+    "wide shallow torso edge receives low confidence relative to its own X extent")
+check(math.abs(hybridGunBodyMargin(torso,vec(0,0,0))-1)<.0001,
+    "the center of a differently scaled torso has maximal local clearance")
+root.AssemblyLinearVelocity=vec(25,0,0)
+local wideEdge=solution(nearWideFace)
+check(tryHybridGunRaycast(muzzle,wideEdge,nil,false)
+    and math.abs(wideEdge.BodyPoint.X)<1
+    and wideEdge.HybridRaycast,
+    "fast motion on an unusually wide torso refines away from its long-axis edge")
+root.AssemblyLinearVelocity=vec(0,0,0)
+local angle=math.pi/4
+local cosine,sine=math.cos(angle),math.sin(angle)
+torso.CFrame={
+    PointToObjectSpace=function(_,p)
+        return vec(p.X*cosine+p.Z*sine,p.Y,-p.X*sine+p.Z*cosine)
+    end,
+    VectorToWorldSpace=function(_,v)
+        return vec(v.X*cosine-v.Z*sine,v.Y,v.X*sine+v.Z*cosine)
+    end,
+}
+local rotatedEdge=torso.CFrame:VectorToWorldSpace(nearWideFace)
+check(math.abs(hybridGunBodyMargin(torso,rotatedEdge)-.075)<.0001,
+    "rotated nonuniform hitbox uses its own local axes instead of world XYZ")
+check(hybridGunBodyMargin(torso,torso.CFrame:VectorToWorldSpace(vec(4.3,0,0)))<0,
+    "point outside a rotated resized hitbox cannot pass the margin gate")
+torso.Size=vec(0,2,.6)
+check(hybridGunBodyMargin(torso,vec(0,0,0))<0,
+    "degenerate or zero-width hitbox fails closed")
 print(("Hybrid gun correctness passed: %d"):format(passed))

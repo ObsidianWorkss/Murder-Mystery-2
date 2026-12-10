@@ -10,6 +10,7 @@ vecMeta.__index=function(a,key)
     if key=="Unit" then return vec(math.sign(a.X)) end
 end
 local workspace={}
+local State={}
 local exact={Name="Torso"}
 local child={Parent=exact}
 local result={Instance=exact}

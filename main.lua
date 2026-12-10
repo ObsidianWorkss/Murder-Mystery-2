@@ -21238,9 +21238,10 @@ local function futurePosition(position, velocity, airborne, gravity, floorY, dt)
     end
     return Vector3.new(position.X + velocity.X * dt, y, position.Z + velocity.Z * dt)
 end
-local function solveIntercept(positionAt, origin, speed, ping, maxLead)
+local function solveIntercept(positionAt, origin, speed, ping, maxLead, deadline)
     local horizon = math.max(maxLead - ping, 0)
     if horizon<=0 or type(speed)~="number" or speed<=0 then return nil end
+    if deadline and os.clock()>=deadline then return nil end
     local function gapAt(flight)
         return (positionAt(ping + flight) - origin).Magnitude - speed * flight
     end
@@ -21277,7 +21278,24 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
         end
         if candidate and math.abs(gapAt(candidate))
             <=math.max(.03,speed*candidate*.0005) then
-            return ping+candidate
+            -- A briefly linear motion window does not prove that the target
+            -- follows the same line until impact. A sudden turn or animation
+            -- clamp could offer an earlier interception than this late root.
+            -- Confirm intermediate motion before accepting the fast solution.
+            local stillLinear=true
+            if candidate>.04 then
+                for index=1,7 do
+                    if deadline and os.clock()>=deadline then return nil end
+                    local flight=candidate*index/8
+                    local expected=first+velocity*flight
+                    if (positionAt(ping+flight)-expected).Magnitude
+                        >math.max(.08,speed*candidate*.003) then
+                        stillLinear=false
+                        break
+                    end
+                end
+            end
+            if stillLinear then return ping+candidate end
         end
     end
     local low,lowGap=0,gapAt(0)
@@ -21285,6 +21303,7 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
     -- Inspect every interval in chronological order. A jump can create a
     -- reachable window *inside* one interval, before a later grid crossing.
     for step = 1, 32 do
+        if deadline and os.clock()>=deadline then return nil end
         local high = horizon * step / 32
         local highGap=gapAt(high)
         local firstReachable
@@ -21298,6 +21317,7 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
                 -- Only a local dip needs the bounded minimum search.
                 local left,right=low,high
                 for _=1,17 do
+                    if deadline and os.clock()>=deadline then return nil end
                     local first=left+(right-left)/3
                     local second=right-(right-left)/3
                     if gapAt(first)<=gapAt(second) then right=second else left=first end
@@ -21315,6 +21335,7 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
         if firstReachable then
             local left,right=low,firstReachable
             for _=1,17 do
+                if deadline and os.clock()>=deadline then return nil end
                 local middle=(left+right)*.5
                 if gapAt(middle)>0 then left=middle else right=middle end
             end
@@ -21324,11 +21345,13 @@ local function solveIntercept(positionAt, origin, speed, ping, maxLead)
     end
     return nil
 end
-local function refineKnifeIntercept(positionAt, offset, origin, speed, ping, initialLead, maxLead)
+local function refineKnifeIntercept(positionAt, offset, origin, speed, ping, initialLead, maxLead, deadline)
     if not initialLead or type(speed)~="number" or speed<=0 then return nil end
     local lead = initialLead
     local fallback = false
+    local earlierWindow=false
     for _ = 1, 8 do
+        if deadline and os.clock()>=deadline then return nil,nil,true end
         local point = positionAt(lead) + offset
         local nextLead = ping + (point - origin).Magnitude / speed
         if nextLead > maxLead or nextLead < ping then fallback = true; break end
@@ -21337,14 +21360,56 @@ local function refineKnifeIntercept(positionAt, offset, origin, speed, ping, ini
         if change < 0.00005 then break end
     end
     local point = positionAt(lead) + offset
+    -- In nonlinear or abruptly corrected replication, the fixed-point loop
+    -- can converge to a SECOND valid crossing. Probe earlier flight fractions:
+    -- if a shorter arrival is already reachable, use the chronological solver
+    -- instead of selecting a needlessly late projectile intercept.
+    if not fallback and lead>ping+.008 then
+        local flight=lead-ping
+        for _,fraction in ipairs({.25,.5,.75}) do
+            if deadline and os.clock()>=deadline then return nil,nil,true end
+            local earlier=ping+flight*fraction
+            local earlierPoint=positionAt(earlier)+offset
+            if (earlierPoint-origin).Magnitude<=speed*(earlier-ping) then
+                fallback=true
+                earlierWindow=true
+                break
+            end
+        end
+    end
     if fallback or math.abs((point - origin).Magnitude - speed * (lead - ping)) > 0.03 then
         -- Steep airborne motion can defeat the fast fixed-point refinement.
         -- Reuse the bounded interception search rather than discarding a valid throw.
-        lead = solveIntercept(function(t) return positionAt(t) + offset end, origin, speed, ping, maxLead)
-        if not lead then return nil end
+        local upper=earlierWindow and math.min(maxLead,lead) or maxLead
+        lead = solveIntercept(function(t) return positionAt(t) + offset end,
+            origin, speed, ping, upper, deadline)
+        if not lead then return nil,nil,true end
         point = positionAt(lead) + offset
+        return point,lead,true
     end
-    return point, lead
+    return point, lead,false
+end
+function State.KnifeSampleIntercept(positionAt,offset,origin,speed,delay,centerLead,maxLead,deadline)
+    if type(positionAt)~="function" or typeof(offset)~="Vector3"
+        or typeof(origin)~="Vector3" or type(speed)~="number" or speed<=0
+        or type(delay)~="number" or type(maxLead)~="number" then return nil end
+    if deadline and os.clock()>=deadline then return nil end
+    -- Keep the fast refinement when the center can be intercepted. However,
+    -- one edge of a wide R6/R15 torso can be reachable within MaxLead even
+    -- when the center is just outside it. Try that genuine sampled body point
+    -- on its own only when the main center solve had no solution.
+    if centerLead then
+        local point,lead,searched=refineKnifeIntercept(positionAt,offset,origin,speed,delay,
+            centerLead,maxLead,deadline)
+        if point then return point,lead end
+        -- If refinement already performed the bounded earliest-root search,
+        -- do not immediately repeat the same expensive failed search.
+        if searched then return nil end
+    end
+    local lead=solveIntercept(function(t) return positionAt(t)+offset end,
+        origin,speed,delay,maxLead,deadline)
+    if not lead then return nil end
+    return positionAt(lead)+offset,lead
 end
 local function selectMotionVelocity(reported, current, previous, cap, airborne, previousReported, verticalHistory)
     local horizontal = Vector3.new(reported.X, 0, reported.Z)
@@ -22588,6 +22653,16 @@ local function sampleRayHitsBody(origin, point, params, exactPart)
     local hit=workspace:Raycast(origin, direction.Unit * (direction.Magnitude + 0.15), params)
     return hit~=nil and (not exactPart or hit.Instance==exactPart)
 end
+function State.InteriorHitboxHalf(size,inset)
+    -- A constant 0.06/0.07-stud safety inset consumes most of a small rig's
+    -- real collision box. Cap each inset to 12% of its own local dimension;
+    -- large parts retain the original physical margin and tiny degenerate
+    -- parts still fail the existing per-axis minimum checks.
+    local function axis(v)
+        return math.max(0,v*.5-math.min(inset,v*.12))
+    end
+    return Vector3.new(axis(size.X),axis(size.Y),axis(size.Z))
+end
 -- A moving opponent's edge timing hypotheses are less repeatable than their
 -- nominal body intersection. Keep all five rays for stationary targets, and
 -- require the central three of five when the target has plausible live motion.
@@ -22611,7 +22686,7 @@ function State.GunTimingEvidenceValid(explicitClick,solution,required)
     return (solution.TimingCoverage or 0)>=required/5
         and (solution.TimingPassed or 0)>=required
 end
-local function gunTimingCoverage(origin, point, translations, params, minimumPasses)
+local function gunTimingCoverage(origin, point, translations, params, minimumPasses, exactPart)
     if not translations then return 1, 0 end
     local passed = 0
     local hits = {}
@@ -22623,7 +22698,7 @@ local function gunTimingCoverage(origin, point, translations, params, minimumPas
         for previous = 1, index - 1 do
             if shift == translations[previous] then hit = hits[previous]; break end
         end
-        if hit == nil then hit = sampleRayHitsBody(origin - shift, point - shift, params) end
+        if hit == nil then hit = sampleRayHitsBody(origin - shift, point - shift, params, exactPart) end
         hits[index] = hit
         if hit then passed += 1
         elseif passed + #translations - index < required then
@@ -22768,6 +22843,11 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
         local info = bodySamples[name]
         local part = info and info.Part
         if part and part.Parent == char and knifePartEligible(name,part) then
+            -- Credit the sampled body part itself, not some other part admitted
+            -- by the broad initial character filter. A torso crossing an arm
+            -- ray is still an overall body hit, but that is not evidence that
+            -- the arm's sampled point is stable at the predicted arrival.
+            bodyQuery.FilterDescendantsInstances = {part}
             local maximumQuality = projectedArea(part, origin, info.Frame, info.Size) * bodyWeight(name)
             local partPriority=gunPartAimPriority(kind,name,bodySamples._GunProfile,
                 bodySamples._KnifePartial)
@@ -22776,6 +22856,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                 local timingShifts
                 local predictionChecked = false
                 local exposedSamples, partBest, partBestQuality = 0, nil, 0
+                local knifeEdgeRecoveries=0
                 for _, candidate in ipairs(info.Samples) do
                     local offset, worldOffset, sample, screen = candidate.Offset, candidate.WorldOffset, candidate.Position, candidate.Screen
                     -- For gun aim, validate walls and other players without
@@ -22801,9 +22882,17 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                             end
                             local point = predicted and predicted + worldOffset
                             local sampleLead = lead
-                            if point and kind == "Knife" and positionAt then
-                                point, sampleLead = refineKnifeIntercept(positionAt, worldOffset, origin, knifeSpeed,
-                                    knifeDelay, lead, State.Config.MaxLead)
+                            if kind == "Knife" and positionAt and knifeSpeed and knifeDelay then
+                                -- The target can turn toward an initially
+                                -- farther body sample during flight. Do not
+                                -- reject it solely because its current-world
+                                -- distance exceeds the torso center; cap the
+                                -- additional independent solves instead.
+                                if lead or knifeEdgeRecoveries<10 then
+                                    if not lead then knifeEdgeRecoveries+=1 end
+                                point,sampleLead=State.KnifeSampleIntercept(positionAt,worldOffset,
+                                        origin,knifeSpeed,knifeDelay,lead,State.Config.MaxLead)
+                                end
                             end
                             -- Translate the ray back into the current body geometry
                             -- rather than accepting an empty corner of a mesh's box.
@@ -22821,7 +22910,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                             local leadClear=leadVisible and clearPath(origin,point,char,kind=="Gun",kind=="Gun")
                             local pathClear=leadClear and (kind~="Gun" or not State.GunPathClear
                                 or State.GunPathClear(State.GunPathSnapshot,origin,point,char))
-                            local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery)
+                            local bodyHit=pathClear and sampleRayHitsBody(origin-(point-sample),sample,bodyQuery,part)
                             if trace then
                                 if not point then trace.NoPrediction+=1
                                 elseif leadOutsideFOV then trace.PredictedOutsideFOV+=1
@@ -22836,7 +22925,7 @@ local function exposedSolution(char, root, kind, origin, item, camera, bodySampl
                                 local centreWeight = offset == Vector3.zero and 1 or 0.85
                                 if maximumQuality * centreWeight > partBestQuality then
                                 local timingCoverage, timingPassed = gunTimingCoverage(origin, point, timingShifts, bodyQuery,
-                                    kind=="Gun" and State.GunRequiredTimingPasses(root,onScreenOnly) or nil)
+                                    kind=="Gun" and State.GunRequiredTimingPasses(root,onScreenOnly) or nil,part)
                                 if trace then
                                     if timingCoverage<=0 then trace.TimingRejected+=1
                                     else trace.TimingPassed+=1 end
@@ -24464,12 +24553,15 @@ local hybridGunAlternateParts={"UpperTorso","Torso","LowerTorso","HumanoidRootPa
 local function hybridGunBodyMargin(part,bodyPoint)
     if not part or not part:IsA("BasePart") or typeof(bodyPoint)~="Vector3" then return -1 end
     local half=part.Size*.5
+    if half.X<=.001 or half.Y<=.001 or half.Z<=.001 then return -1 end
     local localPoint=part.CFrame:PointToObjectSpace(bodyPoint)
-    local inner=math.min(half.X-math.abs(localPoint.X),
-        half.Y-math.abs(localPoint.Y),half.Z-math.abs(localPoint.Z))
-    -- A sampled point outside the actual body is invalid even if the ray
-    -- helper's .15-stud tolerance can reach the box just beyond the point.
-    return inner/math.max(.05,math.min(half.X,half.Y,half.Z))
+    -- Normalize clearance separately by each local half-extent. Dividing the
+    -- nearest face distance by the SHORTEST axis incorrectly calls a sample
+    -- near the long edge of a wide, shallow torso a perfect central hit.
+    -- This is invariant under part rotation and works on scaled R6/R15 rigs.
+    return math.min((half.X-math.abs(localPoint.X))/half.X,
+        (half.Y-math.abs(localPoint.Y))/half.Y,
+        (half.Z-math.abs(localPoint.Z))/half.Z)
 end
 local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFOV)
     if not State.Config.HybridGunRaycast or not solution
@@ -24493,7 +24585,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFO
     local nominalMargin=originalQueryable
         and hybridGunBodyMargin(originalPart,solution.BodyPoint) or -1
     local nominalBodyHit=originalQueryable and nominalMargin>=0
-        and sampleRayHitsBody(origin-shift,solution.BodyPoint,originalParams)==true
+        and sampleRayHitsBody(origin-shift,solution.BodyPoint,originalParams,originalPart)==true
     if nominalBodyHit then
         State.Stats.HybridGunVerified=(State.Stats.HybridGunVerified or 0)+1
     end
@@ -24545,7 +24637,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFO
         params.FilterDescendantsInstances={part}
         local baseBody=isOriginal and solution.BodyPoint or part.Position
         local basePoint=isOriginal and original or part.Position+shift
-        local half=part.Size*.5-Vector3.new(.06,.06,.06)
+        local half=State.InteriorHitboxHalf(part.Size,.06)
         if half.X<=.02 or half.Y<=.02 or half.Z<=.02 then return end
         local bodyLocal=part.CFrame:PointToObjectSpace(baseBody)
         local bestScore
@@ -24571,9 +24663,12 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFO
                 -- the outgoing shot uses the unmodified muzzle and one request.
                 local ray=workspace:Raycast(origin-shift,direction.Unit*(direction.Magnitude+.15),params)
                 if ray and ray.Instance==part then
-                    local margin=math.min(half.X-math.abs(localPoint.X),
-                        half.Y-math.abs(localPoint.Y),half.Z-math.abs(localPoint.Z))
-                    local score=margin/math.min(half.X,half.Y,half.Z)-offset.Magnitude*.06
+                    -- Compare normalized clearance on each local axis, not
+                    -- world-space stud distance across different avatar sizes.
+                    local margin=math.min((half.X-math.abs(localPoint.X))/half.X,
+                        (half.Y-math.abs(localPoint.Y))/half.Y,
+                        (half.Z-math.abs(localPoint.Z))/half.Z)
+                    local score=margin-offset.Magnitude/math.max(.25,part.Size.Magnitude)*.18
                     if not bestScore or score>bestScore then
                         local coverage,passed
                         local shifts=solution.TimingShifts
@@ -24581,7 +24676,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFO
                             if timingChecks>=32 then return end
                             timingChecks+=1
                             local required=math.max(3,math.min(#shifts,solution.TimingPassed or #shifts))
-                            coverage,passed=gunTimingCoverage(origin,point,shifts,params,required)
+                            coverage,passed=gunTimingCoverage(origin,point,shifts,params,required,part)
                             if coverage<=0 or passed<required then return end
                         end
                         bestPoint,bestBody,bestOffset,bestPart=point,baseBody+delta,offset,part
@@ -25954,7 +26049,18 @@ local knifeBodyFractions={
     Vector3.new(.60,0,.30),Vector3.new(-.60,0,.30),
     Vector3.new(0,.60,-.30),Vector3.new(0,-.60,-.30),
 }
-local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
+function State.KnifeBodyPartMotion(part,root,origin,item,frame)
+    -- A different R15 limb or newly exposed torso needs its OWN freshly
+    -- sampled motion anchor. Reusing the originally selected body's closure
+    -- with the replacement part's live position mixes timestamps and can
+    -- shift a fast/accelerating runner well beyond their hitbox at impact.
+    local anchor=(frame or part.CFrame).Position
+    local _,lead,_,_,at,speed,delay=predict(part,root,origin,"Knife",item,anchor)
+    if type(at)~="function" or type(speed)~="number" or speed<=0
+        or type(delay)~="number" then return nil end
+    return {Anchor=anchor,PositionAt=at,Lead=lead,Speed=speed,Delay=delay}
+end
+local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly,item)
     if not State.Config.KnifeFullBodyRaycast or not State.Config.KnifeAim or not solution
         or typeof(origin)~="Vector3" or typeof(solution.Position)~="Vector3"
         or typeof(solution.BodyPoint)~="Vector3" then return false end
@@ -25974,7 +26080,8 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     -- the same target, just as the gun's hybrid correction does.
     if originalClear and originalPart and reliableGunPart(originalPart.Name)
         and originalPart:IsA("BasePart") and originalPart.Parent==char
-        and originalPart.CanQuery and originalPart.Transparency<.95 then
+        and originalPart.CanQuery and originalPart.Transparency<.95
+        and hybridGunBodyMargin(originalPart,solution.BodyPoint)>=0 then
         local direction=original-origin
         if direction.Magnitude>=1 and direction.Magnitude<=maxRange then
             params.FilterDescendantsInstances={originalPart}
@@ -25988,36 +26095,33 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     local candidates,partsTried=0,0
     local bestPoint,bestPart,bestBody,bestOffset
     local maxCandidates,maxSeconds=144,.012
-    local function refineCandidate(body,roughPoint)
-        local at=solution.KnifePositionAt
-        local anchor=solution.KnifePredictionOrigin
-        local speed=solution.KnifePredictionSpeed
-        local delay=solution.KnifePredictionDelay
-        if type(at)~="function" or typeof(anchor)~="Vector3"
-            or type(speed)~="number" or type(delay)~="number" then
-            return roughPoint,solution.LeadTime
-        end
-        return refineKnifeIntercept(at,body-anchor,origin,speed,delay,
-            solution.LeadTime,State.Config.MaxLead)
-    end
-    local bestLead
+    local bestLead,bestMotion
     local function scanPart(part)
+        if candidates>=maxCandidates or os.clock()-started>=maxSeconds then return end
         if not part or not part:IsA("BasePart") or part.Parent~=char
             or not part.CanQuery or part.Transparency>=.95 then return end
-        local half=part.Size*.5-Vector3.new(.07,.07,.07)
+        local half=State.InteriorHitboxHalf(part.Size,.07)
         if half.X<=.05 or half.Y<=.05 or half.Z<=.05 then return end
         partsTried+=1
+        local root=char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        local frame=part.CFrame
+        local motion=State.KnifeBodyPartMotion(part,root,origin,item,frame)
+        if not motion then return end
+        State.Stats.KnifePartMotionResamples=(State.Stats.KnifePartMotionResamples or 0)+1
         params.FilterDescendantsInstances={part}
         for _,fraction in ipairs(knifeBodyFractions) do
             if candidates>=maxCandidates or os.clock()-started>=maxSeconds then return end
             candidates+=1
             local offset=Vector3.new(half.X*fraction.X,half.Y*fraction.Y,half.Z*fraction.Z)
-            local delta=part.CFrame:VectorToWorldSpace(offset)
-            local body=part.Position+delta
+            local delta=frame:VectorToWorldSpace(offset)
+            local body=frame.Position+delta
             -- Compute the actual time-to-impact BEFORE rejecting a ray. A
             -- jumping body's earlier offset can hit cover even though the
             -- newly solved trajectory reaches an exposed body part.
-            local point,lead=refineCandidate(body,body+shift)
+            local point,lead=State.KnifeSampleIntercept(motion.PositionAt,delta,
+                origin,motion.Speed,motion.Delay,motion.Lead,State.Config.MaxLead,
+                started+maxSeconds)
             local direction=point and point-origin
             if direction and direction.Magnitude>=1 and direction.Magnitude<maxRange-.2
                 and (not onScreenOnly or State.IsAimPointOnScreen(point,char))
@@ -26031,7 +26135,7 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
                 if hit and hit.Instance==part
                     and knifeProjectilePathClear(origin,point,char) then
                     bestPoint,bestBody,bestPart,bestOffset=point,body,part,offset
-                    bestLead=lead
+                    bestLead,bestMotion=lead,motion
                     return
                 end
             end
@@ -26055,6 +26159,12 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
     local switched=bestPart~=originalPart
     solution.Position,solution.BodyPoint,solution.AimPart=bestPoint,bestBody,bestPart.Name
     if bestLead then solution.LeadTime=bestLead end
+    if bestMotion then
+        solution.KnifePositionAt=bestMotion.PositionAt
+        solution.KnifePredictionOrigin=bestMotion.Anchor
+        solution.KnifePredictionSpeed=bestMotion.Speed
+        solution.KnifePredictionDelay=bestMotion.Delay
+    end
     solution.SampleOffset=Vector3.new(bestOffset.X/bestPart.Size.X,
         bestOffset.Y/bestPart.Size.Y,bestOffset.Z/bestPart.Size.Z)
     solution.KnifeFullBodyRaycast=true
@@ -26109,6 +26219,7 @@ function State.GetKnifeFullBodySnapshot()
         Candidates=State.Stats.KnifeFullBodyCandidates or 0,
         Corrections=State.Stats.KnifeFullBodyCorrections or 0,
         PartSwitches=State.Stats.KnifeFullBodyPartSwitches or 0,
+        PartMotionResamples=State.Stats.KnifePartMotionResamples or 0,
         FinalBodyRejections=State.Stats.KnifeFinalBodyRejections or 0,
         Last=State.LastKnifeFullBodyScan}
 end
@@ -26706,7 +26817,7 @@ local function startThrow(record, preferred, strict, canRelease)
             -- Ordinary assisted throws keep the actual equipped handle source.
             if solution and State.Config.KnifeFullBodyRaycast and not manual and not usingAlternate then
                 local ok,corrected=pcall(tryFullBodyKnifeRaycast,
-                    originFrame.Position,solution,State.MModeScreenOnly(strict))
+                    originFrame.Position,solution,State.MModeScreenOnly(strict),record.Item)
                 if ok and corrected then
                     targetFrame=CFrame.new(solution.Position)
                 elseif not ok then
@@ -26729,7 +26840,7 @@ local function startThrow(record, preferred, strict, canRelease)
                     if State.Config.KnifeFullBodyRaycast then
                         local ok,corrected=pcall(tryFullBodyKnifeRaycast,
                             originFrame.Position,solution,
-                            State.MModeScreenOnly(strict))
+                            State.MModeScreenOnly(strict),record.Item)
                         if ok and corrected then targetFrame=CFrame.new(solution.Position)
                         elseif not ok then
                             State.Stats.KnifeFullBodyErrors=(State.Stats.KnifeFullBodyErrors or 0)+1
