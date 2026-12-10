@@ -23822,7 +23822,9 @@ end
 function State.GetGunMissDiagnostics()
     local summary={Recent={},Hits=0,Misses=0,Unknown=0,HybridHits=0,HybridMisses=0,
         HybridUnknown=0,OtherAvatar=0,CoverOrObject=0,
-        NoReportedHit=0,TargetEquipment=0,MissesWhileMoving=0,Responses=0,MeanResponseMs=0}
+        NoReportedHit=0,TargetEquipment=0,MissesWhileMoving=0,
+        MissesWithShooterMoving=0,MissesWithTargetMoving=0,
+        Responses=0,MeanResponseMs=0}
     local totalResponse=0
     for _,shot in ipairs(State.ShotLog) do
         local outcome=shot.Outcome or (shot.TargetHit==true and "TargetHit"
@@ -23830,7 +23832,11 @@ function State.GetGunMissDiagnostics()
         if shot.TargetHit==true then summary.Hits+=1
         elseif shot.TargetHit==false then
             summary.Misses+=1
-            if (shot.ShooterSpeedAtFire or 0)>=12 or (shot.TargetSpeedAtFire or 0)>=12 then
+            local shooterMoving=(shot.ShooterSpeedAtFire or 0)>=12
+            local targetMoving=(shot.TargetSpeedAtFire or 0)>=12
+            if shooterMoving then summary.MissesWithShooterMoving+=1 end
+            if targetMoving then summary.MissesWithTargetMoving+=1 end
+            if shooterMoving or targetMoving then
                 summary.MissesWhileMoving+=1
             end
         else summary.Unknown+=1 end
@@ -23863,6 +23869,7 @@ function State.GetGunMissDiagnostics()
             ResponseMs=shot.ResponseSeconds and shot.ResponseSeconds*1000 or nil})
     end
     summary.MeanResponseMs=summary.Responses>0 and totalResponse/summary.Responses or 0
+    summary.MeanShotReplyMs=summary.MeanResponseMs
     return summary
 end
 local victory = gameplayRemotes and gameplayRemotes:FindFirstChild("VictoryScreen")
@@ -24157,8 +24164,17 @@ local installGunPathGuard=function(C)
                         if not ok or not finite(velocity) then velocity=root.AssemblyLinearVelocity end
                         if not finite(velocity) then velocity=Vector3.zero end
                         if velocity.Magnitude>900 then velocity=velocity.Unit*900 end
-                        local radius=(part.Position-group.Centre).Magnitude+part.Size.Magnitude*.5
-                            +velocity.Magnitude*times[4]+.05
+                        -- Broad-phase must cover the SAME full motion horizon
+                        -- as the continuous swept collision below. The old
+                        -- times[4] radius was shorter than snapshot.Horizon
+                        -- and discarded players who could cross the shot.
+                        -- Enclose the entire PADDED rotated box used by
+                        -- sweptIntersects, not only its unpadded half-diagonal.
+                        -- A per-axis .3-stud clearance expands the diagonal
+                        -- by more than .35 studs for small rotated parts.
+                        local paddedHalfDiagonal=(part.Size+Vector3.new(.6,.6,.6)).Magnitude*.5
+                        local radius=(part.Position-group.Centre).Magnitude+paddedHalfDiagonal
+                            +velocity.Magnitude*snapshot.Horizon+.05
                         group.Radius=math.max(group.Radius,radius)
                         group.MaxSpeed=math.max(group.MaxSpeed,velocity.Magnitude)
                         table.insert(group.Parts,{Part=part,Frame=part.CFrame,Size=part.Size,Velocity=velocity,Time=clock()})
@@ -24172,7 +24188,7 @@ local installGunPathGuard=function(C)
                     local velocity=root.AssemblyLinearVelocity
                     group.Untracked=true
                     group.MaxSpeed=finite(velocity) and math.min(velocity.Magnitude,80) or 0
-                    group.Radius=2.75+group.MaxSpeed*times[4]
+                    group.Radius=2.75+group.MaxSpeed*snapshot.Horizon
                 end
                 table.insert(snapshot.Groups,group)
                 if snapshot.Truncated then break end
@@ -24203,17 +24219,18 @@ local installGunPathGuard=function(C)
                         return false
                     end
                     for _,entry in ipairs(group.Parts) do
-                        -- This guard protects OTHER players only. The target
-                        -- is intentionally intersected, and their equipped
-                        -- knife/gun handle can overlap every torso ray,
-                        -- incorrectly blocking all assisted shots.
-                        if group.Character~=targetCharacter
+                        -- The intended body may be intersected, but a held
+                        -- tool/accessory is not proof of body damage. It can
+                        -- intercept the ray just like unrelated equipment.
+                        local targetEquipment=group.Character==targetCharacter
+                            and entry.Part.Parent~=targetCharacter
+                        if (group.Character~=targetCharacter or targetEquipment)
                             and entry.Part:IsDescendantOf(group.Character) then
                             local elapsed=math.max(0,now-(entry.Time or snapshot.Time))
                             local horizon=snapshot.Horizon or snapshot.Times[4]
                             if sweptIntersects(origin,point,entry,elapsed,horizon) then
                                 State.LastGunPathBlock={Player=group.Name,Part=entry.Part.Name,
-                                    Kind="OtherAvatar",
+                                    Kind=targetEquipment and "TargetEquipment" or "OtherAvatar",
                                     LookAhead=horizon,SnapshotAge=elapsed,Continuous=true}
                                 return false
                             end
@@ -24426,26 +24443,72 @@ end
 -- avatar scale. Search deeper only when the first surface has no valid ray.
 local hybridGunRings={0,.36,.70,.92}
 local hybridGunAlternateParts={"UpperTorso","Torso","LowerTorso","HumanoidRootPart","Head"}
-local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
+local function hybridGunBodyMargin(part,bodyPoint)
+    if not part or not part:IsA("BasePart") or typeof(bodyPoint)~="Vector3" then return -1 end
+    local half=part.Size*.5
+    local localPoint=part.CFrame:PointToObjectSpace(bodyPoint)
+    local inner=math.min(half.X-math.abs(localPoint.X),
+        half.Y-math.abs(localPoint.Y),half.Z-math.abs(localPoint.Z))
+    -- A sampled point outside the actual body is invalid even if the ray
+    -- helper's .15-stud tolerance can reach the box just beyond the point.
+    return inner/math.max(.05,math.min(half.X,half.Y,half.Z))
+end
+local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly,triggerFOV)
     if not State.Config.HybridGunRaycast or not solution
         or typeof(origin)~="Vector3" or typeof(solution.Position)~="Vector3"
         or typeof(solution.BodyPoint)~="Vector3" then return false end
     local char=solution.Character
-    if not char then return false end
+    if not char or not char.Parent then return false end
+    State.Stats.HybridGunChecks=(State.Stats.HybridGunChecks or 0)+1
     local ghost=State.IsGhostMurderer(char)
     local originalPart=char:FindFirstChild(solution.AimPart or "")
     local original=solution.Position
+    local shift=original-solution.BodyPoint
+    local originalParams=RaycastParams.new()
+    originalParams.FilterType=Enum.RaycastFilterType.Include
+    originalParams.IgnoreWater=true
+    originalParams.FilterDescendantsInstances=originalPart and {originalPart} or {}
+    local originalQueryable=originalPart and originalPart:IsA("BasePart")
+        and originalPart.Parent==char and originalPart.CanQuery
+        and (originalPart.Transparency<1 or ghost and reliableGunPart(originalPart.Name)
+            and originalPart.Name~="HumanoidRootPart")
+    local nominalMargin=originalQueryable
+        and hybridGunBodyMargin(originalPart,solution.BodyPoint) or -1
+    local nominalBodyHit=originalQueryable and nominalMargin>=0
+        and sampleRayHitsBody(origin-shift,solution.BodyPoint,originalParams)==true
+    if nominalBodyHit then
+        State.Stats.HybridGunVerified=(State.Stats.HybridGunVerified or 0)+1
+    end
+    nominalMargin=nominalBodyHit and nominalMargin or 0
+    local targetRoot=char:FindFirstChild("HumanoidRootPart")
+    local speed=targetRoot and targetRoot.AssemblyLinearVelocity.Magnitude or 0
+    local movingTarget=type(speed)=="number" and speed>=12 and speed<=350
+    local fovAnchor,fovRadius
+    if triggerFOV and State.Config.GunTriggerMode=="Center FOV"
+        and not State.Config.TargetSideShot then
+        fovAnchor=State.GunSelectionInput and State.GunSelectionInput.Anchor
+        fovRadius=State.Config.TriggerbotFOV
+        if type(fovRadius)~="number" or fovRadius<=0 then fovRadius=nil end
+    end
     -- A clear map ray can still collide with another avatar. Search another
     -- point on the SAME intended body if the crossfire snapshot rejects it.
-    if clearPath(origin,original,char,true,true) and gunCoverCorridorClear(origin,original,char)
+    local nominalSafe=clearPath(origin,original,char,true,true) and gunCoverCorridorClear(origin,original,char)
         and (not State.GunPathClear or State.GunPathClear(snapshot,origin,original,char))
-        and not State.ExcludedPlayerInShotPath(origin,original) then return false end
+        and not State.ExcludedPlayerInShotPath(origin,original)
+    -- A clear MAP ray is not proof of a predicted BODY intersection. The old
+    -- fast path returned before that check, so Hybrid remained at zero scans
+    -- even when the saved point had drifted outside the queryable hitbox.
+    -- Also evaluate running targets for a deeper, more stable interior point,
+    -- but retain a valid nominal ray unless the replacement is strictly safer.
+    if nominalSafe and nominalBodyHit and not movingTarget then
+        State.Stats.HybridGunRetained=(State.Stats.HybridGunRetained or 0)+1
+        return false
+    end
     State.Stats.HybridGunScans=(State.Stats.HybridGunScans or 0)+1
-    local shift=original-solution.BodyPoint
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Include
     params.IgnoreWater=true
-    local bestPoint,bestBody,bestOffset,bestPart,bestCoverage,bestPassed
+    local bestPoint,bestBody,bestOffset,bestPart,bestCoverage,bestPassed,bestCandidateScore
     local candidates,timingChecks,partsTried=0,0,0
     local started=os.clock()
     local maxCandidates=256
@@ -24479,6 +24542,9 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
             local direction=point-origin
             if direction.Magnitude>.001 and direction.Magnitude<COMBAT_QUERY_LIMIT-.25
                 and (not screenOnly or State.IsAimPointOnScreen(point,char,true))
+                and (not (fovAnchor and fovRadius) or State.TriggerbotInFOV(
+                    workspace.CurrentCamera:WorldToViewportPoint(point),
+                    fovAnchor.X,fovAnchor.Y,fovRadius))
                 and clearPath(origin,point,char,true,true)
                 and gunCoverCorridorClear(origin,point,char)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,origin,point,char))
@@ -24503,6 +24569,7 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
                         bestPoint,bestBody,bestOffset,bestPart=point,baseBody+delta,offset,part
                         bestCoverage,bestPassed=coverage,passed
                         bestScore=score
+                        bestCandidateScore=score
                     end
                 end
             end
@@ -24519,6 +24586,15 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
             end
         end
         scanLayer(math.clamp(bodyLocal.Z,-half.Z,half.Z),deep and 4 or 2)
+        -- A moving target's near-face sample can already intersect the body
+        -- while leaving almost no depth margin. The old early success skipped
+        -- the centre-depth plane entirely. Evaluate a small central plane
+        -- only for verified but shallow original samples, under the same
+        -- 12 ms candidate budget, then require a meaningful score gain below.
+        if isOriginal and movingTarget and nominalBodyHit
+            and nominalMargin<.70 and math.abs(bodyLocal.Z)>.12 then
+            scanLayer(0,2)
+        end
         if deep and not bestPoint then scanLayer(0,3) end
         if deep and not bestPoint then scanLayer(-half.Z*.6,2) end
         if deep and not bestPoint then scanLayer(half.Z*.6,2) end
@@ -24552,6 +24628,11 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     State.Stats.HybridGunCandidates=(State.Stats.HybridGunCandidates or 0)+candidates
     State.Stats.HybridGunPartsTried=(State.Stats.HybridGunPartsTried or 0)+partsTried
     if not bestPoint then return false end
+    if nominalSafe and nominalBodyHit and (bestPart~=originalPart
+        or (bestCandidateScore or 0)<=nominalMargin+.10) then
+        State.Stats.HybridGunRetained=(State.Stats.HybridGunRetained or 0)+1
+        return false
+    end
     solution.Position=bestPoint
     solution.BodyPoint=bestBody
     local scaledOffset=Vector3.new(bestOffset.X/bestPart.Size.X,
@@ -24574,11 +24655,15 @@ local function tryHybridGunRaycast(origin,solution,snapshot,screenOnly)
     State.Stats.HybridGunCorrections=(State.Stats.HybridGunCorrections or 0)+1
     State.LastHybridGunCorrection={At=os.clock(),Offset=solution.HybridOffsetStuds,
         Samples=candidates,PartsTried=partsTried,AlternatePart=alternate,AimPart=bestPart.Name,
+        OriginalBodyHit=nominalBodyHit==true,MovingTarget=movingTarget,
         Status="Adjusted aim within body bounds; server hit unverified"}
     return true
 end
 function State.GetHybridGunSnapshot()
     return {Enabled=State.Config.HybridGunRaycast==true,
+        Checks=State.Stats.HybridGunChecks or 0,
+        LocalBodyIntersections=State.Stats.HybridGunVerified or 0,
+        Retained=State.Stats.HybridGunRetained or 0,
         Scans=State.Stats.HybridGunScans or 0,
         Candidates=State.Stats.HybridGunCandidates or 0,
         PartsTried=State.Stats.HybridGunPartsTried or 0,
@@ -25042,7 +25127,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         snapshot=State.CreateGunPathSnapshot()
     end
     if not manual and not alternateFrame and solution and State.Config.HybridGunRaycast then
-        if tryHybridGunRaycast(origin,solution,snapshot,onScreenOnly or smartNormal) then
+        if tryHybridGunRaycast(origin,solution,snapshot,onScreenOnly or smartNormal,
+            onScreenOnly) then
             targetFrame=CFrame.new(solution.Position)
         end
     end
@@ -25089,6 +25175,24 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         or not State.IsAimPointOnScreen(solution.BodyPoint,cameraLosCharacter,true)
         or not State.IsAimPointOnScreen(targetFrame.Position,cameraLosCharacter,true)) then
         return skip("Shot skipped: assisted target left the screen")
+    end
+    -- Hybrid must not turn a Center FOV trigger selection into a final point
+    -- outside the input-time reticle radius. A manual Smart Normal click and
+    -- experimental P-mode keep their separate selection policies.
+    if onScreenOnly and not State.Config.TargetSideShot
+        and State.Config.GunTriggerMode=="Center FOV"
+        and type(State.Config.TriggerbotFOV)=="number"
+        and State.Config.TriggerbotFOV>0 then
+        local anchor=State.GunSelectionInput and State.GunSelectionInput.Anchor
+        local camera=workspace.CurrentCamera
+        if not anchor or not camera then
+            return skip("Shot skipped: captured trigger FOV unavailable")
+        end
+        local projected,visible=camera:WorldToViewportPoint(targetFrame.Position)
+        if not visible or not State.TriggerbotInFOV(projected,anchor.X,anchor.Y,
+            State.Config.TriggerbotFOV) then
+            return skip("Shot skipped: refined aim point outside trigger FOV")
+        end
     end
     if not manual and (not targetPlayer or targetPlayer.Character~=targetCharacter
         or not alive(targetPlayer) or State.IsPlayerExcluded(targetPlayer)
@@ -25348,6 +25452,26 @@ local function resolveNativeGunShot(remote,originFrame)
     if State.Config.SmartNormalShot and not (State.IsAimPointOnScreen(solution.BodyPoint,solution.Character,true)
         or State.IsAimPointOnScreen(point,solution.Character,true)) then
         return noRedirect("Native shot held: no visible target")
+    end
+    -- Native interception must prove the same final current-body ray as a
+    -- normal gun send. The hybrid helper returns false for both "keep the
+    -- valid point" and "no replacement found"; neither result alone proves
+    -- that the original predicted endpoint still strikes an actual body.
+    local finalPart=solution.AimPart and solution.Character:FindFirstChild(solution.AimPart)
+    local body=solution.BodyPoint
+    if not finalPart or not finalPart:IsA("BasePart")
+        or finalPart.Parent~=solution.Character or not finalPart.CanQuery
+        or typeof(body)~="Vector3"
+        or (finalPart.Transparency>=1 and not (State.IsGhostMurderer(solution.Character)
+            and reliableGunPart(finalPart.Name) and finalPart.Name~="HumanoidRootPart")) then
+        return noRedirect("Native shot held: target body no longer queryable")
+    end
+    local bodyParams=RaycastParams.new()
+    bodyParams.FilterType=Enum.RaycastFilterType.Include
+    bodyParams.FilterDescendantsInstances={finalPart}
+    bodyParams.IgnoreWater=true
+    if not sampleRayHitsBody(originFrame.Position-(point-body),body,bodyParams) then
+        return noRedirect("Native shot held: final predicted ray misses body")
     end
     if State.Config.ConservativeGun and (solution.TimingPassed or 0)<5 then
         return noRedirect("Native shot held: timing samples not reliable")
@@ -28698,7 +28822,7 @@ function State.DebugSnapshot()
         LastGunFeedback = State.LastGunFeedback,
         LastGunOriginNotice = State.LastGunOriginNotice,
         MeasuredGunDelay = State.MeasuredGunDelay, CurrentGunLead = State.CurrentGunLead,
-        GunResponseSeconds = State.LastGunResponseSeconds, GunReplyCorrelation = State.LastGunReplyCorrelation, GunLeadBasis = "Half measured RTT estimate",
+        GunResponseSeconds = State.LastGunResponseSeconds, GunReplyCorrelation = State.LastGunReplyCorrelation, GunLeadBasis = "RTT, receive-age and jitter estimate",
         LastShotRecord = State.ShotLog[#State.ShotLog],
         InvisibilityStatus = State.Invis.Status,
         AutoPickup = State.Config.AutoPickup, VisualCount = count, Roles = roles,
@@ -37170,11 +37294,14 @@ local createMobileUI = function(C)
             local hybrid=State.GetHybridGunSnapshot()
             local feedback=State.GetGunMissDiagnostics()
             local summary=hybrid.Enabled
-                and ("ON | Scans: %d | Rays sampled: %d | Part switches: %d | Adjusted: %d")
-                    :format(hybrid.Scans,hybrid.Candidates,hybrid.PartSwitches,hybrid.Corrections)
+                and ("ON | Checks: %d | Local body intersections: %d | Refined: %d | Retained: %d")
+                    :format(hybrid.Checks,hybrid.LocalBodyIntersections,hybrid.Corrections,
+                        hybrid.Retained)
                 or "OFF | Existing normal gun aiming only"
             if hybrid.Enabled then
-                summary..=("\nServer-reported rays: %d hit, %d missed, %d unknown")
+                summary..=("\nDeep scans: %d | Samples: %d | Part switches: %d")
+                    :format(hybrid.Scans,hybrid.Candidates,hybrid.PartSwitches)
+                summary..=("\nRecent hybrid shots: %d target-hit reports, %d reported misses, %d unconfirmed/no matching reply")
                     :format(feedback.HybridHits,feedback.HybridMisses,feedback.HybridUnknown)
                 if hybrid.Last and type(hybrid.Last.Offset)=="number" then
                     summary..=("\nLast body correction: %.2f studs; real muzzle preserved")

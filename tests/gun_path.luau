@@ -56,6 +56,24 @@ local known={Character=other,Name="Bystander",Centre=vec(5,0,0),Radius=2,MaxSpee
 check(State.GunPathClear(snapshot({known}),origin,destination,target)==false
     and seenWidth>=1.6 and State.LastGunPathBlock.Part=="Torso",
     "stationary bystander receives a small conservative collision margin")
+local runnerPart={Name="UpperTorso",IsDescendantOf=function(_,char) return char==other end}
+local runnerCentre=vec(5,3,0)
+local runnerFrame={
+    PointToObjectSpace=function(_,point) return point-runnerCentre end,
+    VectorToObjectSpace=function(_,direction) return direction end,
+}
+local runner={Character=other,Name="CrossingBystander",Centre=runnerCentre,
+    Radius=4.7,MaxSpeed=15,
+    Parts={{Part=runnerPart,Frame=runnerFrame,Size=vec(1,1,1),
+        Velocity=vec(0,-15,0),Time=10}}}
+local shortWindow=snapshot({runner})
+check(State.GunPathClear(shortWindow,origin,destination,target)==true,
+    "bystander has not yet crossed the shot during a short prediction window")
+local longWindow=snapshot({runner})
+longWindow.Horizon=.22
+check(State.GunPathClear(longWindow,origin,destination,target)==false
+    and State.LastGunPathBlock.Kind=="OtherAvatar",
+    "bystander crossing later in the full prediction window blocks a shot")
 local targetBody={Name="Torso",Parent=target,IsDescendantOf=function(_,char) return char==target end}
 local targetEquipment={Name="KnifeHandle",Parent={Parent=target},
     IsDescendantOf=function(_,char) return char==target end}

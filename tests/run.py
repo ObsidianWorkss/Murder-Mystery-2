@@ -13,6 +13,12 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+subprocess.run([sys.executable,str(root / "tests" / "run_hybrid_gun_raycast.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_gun_path.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_native_gun_body_evidence.py"),
+    "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_magic_throw_moving.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_partial_body_priority.py"),
