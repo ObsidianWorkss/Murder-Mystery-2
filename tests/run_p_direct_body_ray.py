@@ -15,7 +15,7 @@ source = (ROOT / "main.lua").read_text(encoding="utf-8")
 fixture = (ROOT / "tests" / ("p_direct_body_native.luau" if args.native_output else "p_direct_body_ray.luau")).read_text(encoding="utf-8")
 sections = {
     "P_BODY_ELIGIBLE": ("function State.GunTargetBodyEligible(char,part,ghost)", "local function hiddenBodyPart(part)"),
-    "P_BODY_RAYCAST": ("local function sampleRayHitsBody(origin, point, params)", "-- A moving opponent's edge timing hypotheses"),
+    "P_BODY_RAYCAST": ("local function sampleRayHitsBody(", "-- A moving opponent's edge timing hypotheses"),
     "P_TIMING_EVIDENCE": ("function State.GunTimingEvidenceValid(explicitClick,solution,required)", "local function gunTimingCoverage("),
     "P_CURRENT_BODY_RAY": ("    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Manual clicks and non-locked trigger shots"),
 }

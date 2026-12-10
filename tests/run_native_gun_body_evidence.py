@@ -13,6 +13,10 @@ source=(ROOT/"main.lua").read_text(encoding="utf-8")
 begin=source.index("    local finalPart=solution.AimPart")
 end=source.index("    if State.Config.ConservativeGun and (solution.TimingPassed or 0)<5 then",begin)
 fixture=(ROOT/"tests"/"native_gun_body_evidence.luau").read_text(encoding="utf-8")
+margin_start=source.index("local function hybridGunBodyMargin(")
+margin_end=source.index("local function tryHybridGunRaycast(",margin_start)
+assert fixture.count("-- INSERT_PRODUCTION_GUN_BODY_MARGIN")==1
+fixture=fixture.replace("-- INSERT_PRODUCTION_GUN_BODY_MARGIN",source[margin_start:margin_end])
 assert fixture.count("-- INSERT_NATIVE_GUN_BODY_GATE")==1
 fixture=fixture.replace("-- INSERT_NATIVE_GUN_BODY_GATE",source[begin:end])
 assert 'remote:FireServer' not in fixture

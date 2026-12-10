@@ -22578,14 +22578,15 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
     end
     return minimum, body, outsideFOV
 end
-local function sampleRayHitsBody(origin, point, params)
+local function sampleRayHitsBody(origin, point, params, exactPart)
     local direction = point - origin
     if direction.Magnitude < 0.001 then return false end
     -- A validation ray only proves the sampled point if it reaches the body
     -- at (or immediately before) that point. Extending eight studs past the
     -- sample falsely accepted narrow limb and near-floor shots that continued
     -- into a body much farther down the ray.
-    return workspace:Raycast(origin, direction.Unit * (direction.Magnitude + 0.15), params) ~= nil
+    local hit=workspace:Raycast(origin, direction.Unit * (direction.Magnitude + 0.15), params)
+    return hit~=nil and (not exactPart or hit.Instance==exactPart)
 end
 -- A moving opponent's edge timing hypotheses are less repeatable than their
 -- nominal body intersection. Keep all five rays for stationary targets, and
@@ -25191,7 +25192,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         params.FilterType=Enum.RaycastFilterType.Include
         params.FilterDescendantsInstances={part}
         params.IgnoreWater=true
-        if not sampleRayHitsBody(origin-(targetFrame.Position-body),body,params) then
+        if not sampleRayHitsBody(origin-(targetFrame.Position-body),body,params,part) then
             return skip("Shot skipped: final predicted ray misses target body")
         end
     end
@@ -25478,12 +25479,17 @@ local function resolveNativeGunShot(remote,originFrame)
         tryHybridGunRaycast(originFrame.Position,solution,snapshot,State.Config.SmartNormalShot)
         point=solution.Position
     end
+    -- As with the custom gun controller, an in-flight hybrid scan can outlive
+    -- the captured bystander/equipment geometry. Check a fresh blocker set
+    -- after refinement, before deciding whether the native shot may forward.
+    if State.CreateGunPathSnapshot then snapshot=State.CreateGunPathSnapshot() end
     if typeof(point)~="Vector3" or not clearPath(originFrame.Position,point,solution.Character,true,true)
         or State.GunPathClear and not State.GunPathClear(snapshot,originFrame.Position,point,solution.Character)
         or State.ExcludedPlayerInShotPath(originFrame.Position,point) then
         return noRedirect("Native shot held: predicted firing path blocked")
     end
-    if State.Config.ConservativeGun and not gunCoverCorridorClear(originFrame.Position,point,solution.Character) then
+    if State.GunFinalCoverRequired(false,nil)
+        and not gunCoverCorridorClear(originFrame.Position,point,solution.Character) then
         return noRedirect("Native shot held: trajectory grazes map cover")
     end
     if State.Config.SmartNormalShot and not (State.IsAimPointOnScreen(solution.BodyPoint,solution.Character,true)
@@ -25503,11 +25509,14 @@ local function resolveNativeGunShot(remote,originFrame)
             and reliableGunPart(finalPart.Name) and finalPart.Name~="HumanoidRootPart")) then
         return noRedirect("Native shot held: target body no longer queryable")
     end
+    if State.Config.HybridGunRaycast and hybridGunBodyMargin(finalPart,body)<0 then
+        return noRedirect("Native shot held: predicted point outside current body bounds")
+    end
     local bodyParams=RaycastParams.new()
     bodyParams.FilterType=Enum.RaycastFilterType.Include
     bodyParams.FilterDescendantsInstances={finalPart}
     bodyParams.IgnoreWater=true
-    if not sampleRayHitsBody(originFrame.Position-(point-body),body,bodyParams) then
+    if not sampleRayHitsBody(originFrame.Position-(point-body),body,bodyParams,finalPart) then
         return noRedirect("Native shot held: final predicted ray misses body")
     end
     if State.Config.ConservativeGun and (solution.TimingPassed or 0)<5 then
@@ -25852,7 +25861,7 @@ local function knifeCursorFrame(origin)
     return changed and CFrame.new(lifted) or cursor,changed
 end
 -- Knife projectiles have width, so a thin ray alone can miss cover edges.
--- Check the ordinary weapon ray plus a collision-respecting swept sphere.
+-- Check the ordinary weapon ray plus a queryable swept sphere.
 -- A reverse cast also rejects origins embedded in a wall. Fail closed when
 -- the sweep cannot be evaluated; a blocked experimental throw is not sent.
 local function knifeProjectilePathClear(origin,point,targetCharacter,queryableOrigin)
@@ -25865,6 +25874,8 @@ local function knifeProjectilePathClear(origin,point,targetCharacter,queryableOr
     local params=RaycastParams.new()
     params.FilterType=Enum.RaycastFilterType.Exclude
     params.IgnoreWater=true
+    -- Preserve the original collision-lane sweep and separately test
+    -- queryable noncollidable map cover. Either may obstruct a real blade.
     params.RespectCanCollide=true
     local ignored={targetCharacter}
     if player.Character then table.insert(ignored,player.Character) end
@@ -25905,11 +25916,25 @@ local function knifeProjectilePathClear(origin,point,targetCharacter,queryableOr
             end
         end
     end
-    local ok,hit=pcall(function()
-        return workspace:Spherecast(origin,.3,delta,params)
-    end)
-    if not ok then return false,"Swept knife collision check unavailable" end
-    if hit then return false,"Knife width would hit cover" end
+    -- Roblox caps the sweep length at 1,024 studs. Split long checked routes
+    -- into bounded consecutive segments instead of returning a false engine
+    -- error for otherwise eligible distant targets. No extra knife is sent.
+    local pathLength=delta.Magnitude
+    local pathUnit=delta/pathLength
+    for _,respectCollision in ipairs({true,false}) do
+        params.RespectCanCollide=respectCollision
+        local swept=0
+        while swept<pathLength do
+            local portion=math.min(1023,pathLength-swept)
+            local start=origin+pathUnit*swept
+            local ok,hit=pcall(function()
+                return workspace:Spherecast(start,.3,pathUnit*portion,params)
+            end)
+            if not ok then return false,"Swept knife collision check unavailable" end
+            if hit then return false,"Knife width would hit cover" end
+            swept+=portion
+        end
+    end
     local reversed,reverseHit=pcall(function()
         return workspace:Raycast(point,-delta.Unit*(delta.Magnitude+.3),params)
     end)
@@ -26065,7 +26090,13 @@ local function knifeFinalBodyEvidence(origin,point,solution)
     params.FilterType=Enum.RaycastFilterType.Include
     params.FilterDescendantsInstances={part}
     params.IgnoreWater=true
-    return sampleRayHitsBody(origin-shift,solution.BodyPoint,params)
+    local translated=origin-shift
+    local direction=solution.BodyPoint-translated
+    if direction.Magnitude<.001 then return false end
+    local hit=workspace:Raycast(translated,direction.Unit*(direction.Magnitude+.15),params)
+    -- An Include filter also admits descendants of the selected part; only
+    -- an exact collision with the selected body part validates this sample.
+    return hit~=nil and hit.Instance==part
 end
 local function knifeFinalSweepRequired(solution,usingAlternate)
     return solution~=nil and not usingAlternate

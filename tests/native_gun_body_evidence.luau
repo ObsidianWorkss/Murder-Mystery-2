@@ -4,6 +4,10 @@ local function vec(x,y,z)
     return setmetatable({Kind="Vector3",X=x or 0,Y=y or 0,Z=z or 0},meta)
 end
 meta.__sub=function(a,b) return vec(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
+meta.__mul=function(a,b)
+    if type(a)=="number" then a,b=b,a end
+    return vec(a.X*b,a.Y*b,a.Z*b)
+end
 local function typeof(value)
     return getmetatable(value)==meta and "Vector3" or type(value)
 end
@@ -11,14 +15,15 @@ local Enum={RaycastFilterType={Include="Include"}}
 local RaycastParams={new=function() return {} end}
 local stateRay=true
 local ghost=false
-local State={Config={SmartNormalShot=false,ConservativeGun=false},
+local State={Config={SmartNormalShot=false,ConservativeGun=false,HybridGunRaycast=true},
     IsGhostMurderer=function() return ghost end}
 local function reliableGunPart(name)
     return name=="UpperTorso" or name=="Torso" or name=="LowerTorso"
         or name=="Head" or name=="HumanoidRootPart"
 end
 local char={}
-local part={Name="UpperTorso",CanQuery=true,Transparency=0,Parent=char}
+local part={Name="UpperTorso",CanQuery=true,Transparency=0,Parent=char,Size=vec(2,2,2)}
+part.CFrame={PointToObjectSpace=function(_,point) return point end}
 function part:IsA(name) return name=="BasePart" end
 function char:FindFirstChild(name)
     if name==part.Name and self.Available~=false then return part end
@@ -27,6 +32,7 @@ local originFrame={Position=vec(0,0,-25)}
 local point=vec(0,0,0)
 local solution={Character=char,BodyPoint=point,AimPart="UpperTorso"}
 local function sampleRayHitsBody() return stateRay end
+-- INSERT_PRODUCTION_GUN_BODY_MARGIN
 local lastReason
 local function noRedirect(message) lastReason=message;return false end
 local function nativeFinalBodyGate()
@@ -41,6 +47,10 @@ local function check(ok,desc)
     print("PASS: "..desc)
 end
 check(nativeFinalBodyGate()==true,"valid native predicted body intersection remains eligible")
+solution.BodyPoint=vec(2,0,0)
+check(nativeFinalBodyGate()==false and lastReason:find("outside current body bounds",1,true),
+    "native hybrid redirect refuses a predicted endpoint outside present body bounds")
+solution.BodyPoint=point
 stateRay=false
 check(nativeFinalBodyGate()==false and lastReason:find("misses body",1,true),
     "native redirect refuses a map-clear ray that missed the target body")

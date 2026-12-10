@@ -93,4 +93,11 @@ check(not knifeFinalBodyEvidence(source,leadPoint,solution),
 solution.AimPart="UpperTorso"
 check(not knifeFinalBodyEvidence(source,leadPoint,{Character=character,AimPart="UpperTorso"}),
     "missing predicted body sample cannot dispatch an assisted throw")
+local originalRaycast=workspace.Raycast
+function workspace:Raycast()
+    return {Instance={Parent=part}}
+end
+check(not knifeFinalBodyEvidence(source,leadPoint,solution),
+    "included descendant hit is not an exact collision with the intended torso")
+workspace.Raycast=originalRaycast
 print(("Knife final-body evidence passed: %d"):format(passed))

@@ -23,6 +23,12 @@ subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_dispatch_gu
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_sweep_guard.py"),
     "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_projectile_segment_sweep.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_native_gun_final_lane.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_ray_exact_part.py"),
+    "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_forecast_snapshot.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_viewport_cursor.py"),
@@ -117,7 +123,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     p_body = (root / "tests" / "p_direct_body_ray.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
         ("P_BODY_ELIGIBLE", "function State.GunTargetBodyEligible(char,part,ghost)", "local function hiddenBodyPart(part)"),
-        ("P_BODY_RAYCAST", "local function sampleRayHitsBody(origin, point, params)", "-- A moving opponent's edge timing hypotheses"),
+    ("P_BODY_RAYCAST", "local function sampleRayHitsBody(", "-- A moving opponent's edge timing hypotheses"),
         ("P_TIMING_EVIDENCE", "function State.GunTimingEvidenceValid(explicitClick,solution,required)", "local function gunTimingCoverage("),
         ("P_CURRENT_BODY_RAY", "    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Manual clicks and non-locked trigger shots"),
     ]:
