@@ -25320,6 +25320,15 @@ local function ensureNativeGunHook()
                     end
                 end
             end
+            -- A native manual FireServer call may be passed through without
+            -- the assisted resolver. Record a successful passthrough so a
+            -- rebuilt handler cannot restart the 1.5 s trigger cooldown.
+            -- The resolver already timestamps accepted redirected shots;
+            -- held requests must never update this counter.
+            local nativeReply=originalNamecall(remote,...)
+            local active=hook.OwnerState or State
+            active.LastGunSentAt=os.clock()
+            return nativeReply
         end
         return originalNamecall(remote,...)
     end
@@ -25583,6 +25592,22 @@ local function reportStabContact(record, hit, source)
     -- Fling physically relocates the local blade. This must not be mistaken
     -- for a voluntary swing contact against an opponent.
     if State.Fling and State.Fling.Active then return end
+    -- A trigger-started swing must not continue auto-reporting contacts after
+    -- its toggle is disabled, the window loses focus, or input is blocked.
+    -- Manually initiated swings retain their existing native contact path.
+    if record.TriggerbotStab then
+        if record.TriggerbotStabCancelled then return end
+        local bot=State.Triggerbot
+        if not bot or type(bot.CanContact)~="function" then
+            record.TriggerbotStabCancelled=true
+            return
+        end
+        local ok,allowed=pcall(bot.CanContact)
+        if not ok or not allowed then
+            record.TriggerbotStabCancelled=true
+            return
+        end
+    end
     if not ready(record) or os.clock() > record.StabbingUntil or not hit or not hit:IsA("BasePart") then return end
     if record.AuraStab and (not State.CanAuraContact or not State.CanAuraContact()) then return end
     local burst=source=="KillAllBurst"
@@ -25741,6 +25766,8 @@ local function stabKnife(record, preferred)
     end
     record.StabTarget = preferred
     record.AuraStab = false
+    record.TriggerbotStab = false
+    record.TriggerbotStabCancelled = false
     record.AutoSelectedThrow=nil
     State.KnifeFeedback = nil
     record.LastStab = os.clock()
@@ -33260,6 +33287,22 @@ local installTriggerbot=function(C)
         bot.Active=false
         bot.Status=message
     end
+    function bot.CancelPendingContacts()
+        for _,handler in pairs(State.WeaponHandlers or {}) do
+            if handler.TriggerbotStab then handler.TriggerbotStabCancelled=true end
+        end
+    end
+    function bot.CanContact()
+        if not State.Running or not State.Config.KnifeTriggerbot or not focused then
+            bot.CancelPendingContacts()
+            return false
+        end
+        local ok,blocked=pcall(C.InputBlocked)
+        local permitted=ok and not blocked and C.Alive(player)
+            and not (State.KillAura and State.KillAura.Enabled)
+        if not permitted then bot.CancelPendingContacts() end
+        return permitted
+    end
     function State.SetTriggerbot(enabled)
         State.Config.Triggerbot=enabled==true
         bot.GunRejection=nil
@@ -33283,11 +33326,13 @@ local installTriggerbot=function(C)
     end
     function State.SetKnifeTriggerbot(enabled)
         State.Config.KnifeTriggerbot=enabled==true
+        if not enabled then bot.CancelPendingContacts() end
         bot.KnifeRejection=nil
         reset(enabled and "Waiting for a clear on-screen knife target" or "Knife triggerbot off")
         return true
     end
     function State.StopTriggerbot(message)
+        bot.CancelPendingContacts()
         State.Config.Triggerbot,State.Config.KnifeTriggerbot=false,false
         bot.GunRejection,bot.KnifeRejection=nil,nil
         if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
@@ -33308,7 +33353,11 @@ local installTriggerbot=function(C)
             return
         end
         local now=clock()
-        if not focused or C.InputBlocked() then reset("Paused: menu, chat or window focus"); return end
+        if not focused or C.InputBlocked() then
+            bot.CancelPendingContacts()
+            reset("Paused: menu, chat or window focus")
+            return
+        end
         if not State.Config.Aim then reset("Turn on Aim assist"); return end
         if (State.Invis and State.Invis.Busy)
             or (State.ExperimentalInvis and State.ExperimentalInvis.Busy)
@@ -33332,7 +33381,11 @@ local installTriggerbot=function(C)
             -- Item.Enabled alone can remain true while the server rejects
             -- repeated requests during a reload. Keep the first-shot reaction
             -- immediate; toggling cannot shorten an existing reload window.
-            if not item.Enabled or record.GunSending or now-math.max(record.LastGun or -math.huge,bot.LastShot)<1.5 then
+            -- Recreating a weapon handler cannot erase a recent manual or
+            -- native gun shot's cooldown. Preserve the global send timestamp.
+            local latestGunShot=math.max(record.LastGun or -math.huge,bot.LastShot,
+                State.LastGunSentAt or -math.huge)
+            if not item.Enabled or record.GunSending or now-latestGunShot<1.5 then
                 reset("Waiting for gun cooldown"); return
             end
             for _,pending in ipairs(State.PendingGun or {}) do
@@ -33433,6 +33486,8 @@ local installTriggerbot=function(C)
         local sent=C.StabKnife(record,target)
         if sent==true then
             bot.KnifeRejection=nil
+            record.TriggerbotStab=true
+            record.TriggerbotStabCancelled=false
             bot.Stabs+=1
             C.ReportContact(record,part,"Triggerbot")
         end
@@ -33444,6 +33499,7 @@ local installTriggerbot=function(C)
     end
     C.Connect(UIS.WindowFocusReleased,function()
         focused=false
+        bot.CancelPendingContacts()
         bot.GunRejection,bot.KnifeRejection=nil,nil
         reset((State.Config.Triggerbot or State.Config.KnifeTriggerbot) and "Paused: window unfocused" or "Off")
     end)
@@ -35321,6 +35377,7 @@ local createMobileUI = function(C)
         local radius=State.Config.TriggerbotFOV
         local visible=State.Running and State.Config.Triggerbot and State.Config.ShowGunTriggerFOV
             and State.Config.GunTriggerMode=="Center FOV"
+            and State.Config.TargetSideShot~=true
             and type(radius)=="number" and radius==radius and radius>0 and radius<=600
         local anchor=visible and State.GunAimAnchor(workspace.CurrentCamera) or nil
         gunCircle.Visible=visible==true and anchor~=nil

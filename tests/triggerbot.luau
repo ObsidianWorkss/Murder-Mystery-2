@@ -365,4 +365,47 @@ do
     f=fixture();f.EnableKnife();f.State.Invis={Active=true,Busy=false};f.State.Config.InvisibleKnife=false;f.Step()
     check(f.Attempts==0 and f.State.Invis.Active and f.Bot.Status=="Knife while invisible is off","invisible knife preference pauses input without revealing the character")
 end
+do
+    local f=fixture(true)
+    -- A native/manual send can precede weapon handler reconstruction. Only
+    -- the shared send timestamp survives; automation must not send again.
+    f.State.LastGunSentAt=f.Now
+    f.Record.LastGun=-math.huge
+    f.Step(.80)
+    check(f.Attempts==0 and f.Bot.Status=="Waiting for gun cooldown",
+        "gun trigger honors a prior manual send even after handler cooldown resets")
+    f.Step(.71)
+    check(f.Attempts==1 and f.Bot.Shots==1,
+        "gun trigger becomes eligible once the shared gun cooldown expires")
+end
+do
+    local f=fixture(); f.EnableKnife(); f.Step()
+    check(f.Record.TriggerbotStab==true and f.Bot.CanContact()==true,
+        "successful knife trigger marks its short contact window as automatic")
+    f.State.SetKnifeTriggerbot(false)
+    check(not f.Bot.CanContact() and f.Record.TriggerbotStabCancelled==true,
+        "disabling knife trigger immediately blocks further automated touch reports")
+    f.State.SetKnifeTriggerbot(true)
+    check(f.Record.TriggerbotStabCancelled==true,
+        "rapid off-on toggle cannot revive an old trigger swing")
+    f.Blocked=true
+    check(not f.Bot.CanContact(),
+        "opening a menu or chat blocks pending trigger contact reports")
+    f.Blocked=false
+    f.Context.InputBlocked=function() error("transient UI state unavailable") end
+    f.Record.TriggerbotStabCancelled=false
+    check(not f.Bot.CanContact() and f.Record.TriggerbotStabCancelled==true,
+        "a broken input-state probe fails closed instead of sending a delayed contact")
+    f.Context.InputBlocked=function() return false end
+    f.Record.TriggerbotStabCancelled=false
+    f.Callbacks[f.UIS.WindowFocusReleased]()
+    check(not f.Bot.CanContact() and f.Record.TriggerbotStabCancelled==true,
+        "losing focus blocks contacts from an already started trigger swing")
+    f.Callbacks[f.UIS.WindowFocused]()
+    check(f.Record.TriggerbotStabCancelled==true,
+        "returning focus cannot re-enable a cancelled old stab")
+    f.State.Running=false
+    check(not f.Bot.CanContact(),
+        "unloading blocks outstanding automatic contact reports")
+end
 print(passed.." triggerbot assertions passed")
