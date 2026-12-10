@@ -11,7 +11,7 @@ local function fixture()
     local f={Now=10,Equipped=true,Ready=true,Blocked={},Callbacks={},EquipCount=0,Cancels=0}
     local os={clock=function() return f.Now end}
     local function node(name,class,parent)
-        local n={Name=name,ClassName=class,Parent=parent,Transparency=0}
+        local n={Name=name,ClassName=class,Parent=parent,Transparency=0,CanQuery=true}
         function n:IsA(kind) return self.ClassName==kind end
         function n:FindFirstChild(name) return self[name] end
         function n:FindFirstChildOfClass(kind) return kind=="Humanoid" and self.Humanoid end
@@ -693,5 +693,82 @@ do
     check(f.Aura.Contacts==1,"ordinary event aura accepts eligible runner through the adapter")
     f.UsePolicy=function() return false end;f.Step(1)
     check(f.Aura.Contacts==1 and not f.State.CanAuraContact(),"event role loss pauses aura and the final contact guard")
+end
+do
+    local f=fixture();f.State.Config.KnifeAim=true;f.State.SetKillAuraRange(80)
+    check(f.State.SetKillAllMode("Stationary hybrid"),
+        "stationary hybrid Kill All mode is selectable without changing legacy burst mode")
+    local far={Name="Far",UserId=3,Character=f.Character(30),Role="Innocent",Alive=true}
+    table.insert(f.Players,far)
+    local ownRoot=f.Player.Character.HumanoidRootPart
+    local position=ownRoot.Position
+    f.State.StartKillAll(); f.Step(.1)
+    check(f.State.KillAll.Bursts==1 and f.State.KillAll.Contacts==1
+        and f.State.KillAll.Throws==0 and f.ContactPart==f.Target.Character.UpperTorso,
+        "stationary hybrid contacts the near body but never fakes a distant melee touch")
+    check(ownRoot.Position==position,
+        "stationary hybrid does not teleport or move the local player for nearby contacts")
+    f.Target.ServerDead=true
+    f.Step(1)
+    check(f.State.KillAll.Throws==1 and f.ThrowTarget==far and f.ThrowStrict==true,
+        "stationary hybrid queues an aimed throw for a far eligible target")
+    check(ownRoot.Position==position and f.State.KillAll.Contacts==1,
+        "stationary hybrid fires at distance without moving or counting an invented contact")
+    check(f.ReleaseGuard(),"stationary hybrid charge uses the existing deferred release guard")
+    far.Excluded=true
+    check(not f.ReleaseGuard(),
+        "stationary hybrid cancels queued throws if the target becomes protected")
+end
+do
+    local f=fixture();f.State.SetKillAuraRange(70);f.State.Config.KnifeAim=true
+    f.State.SetKillAllMode("Stationary hybrid")
+    local near={Name="Second",UserId=3,Character=f.Character(6),Role="Innocent",Alive=true}
+    local far={Name="Third",UserId=4,Character=f.Character(42),Role="Innocent",Alive=true}
+    table.insert(f.Players,near);table.insert(f.Players,far)
+    f.State.StartKillAll();f.Step(.1)
+    check(f.State.KillAll.Contacts==2 and f.State.KillAll.Bursts==1
+        and f.State.KillAll.Throws==0,
+        "one stationary swing reports nearby contacts together without adding far opponents")
+    f.Target.ServerDead=true;near.ServerDead=true
+    f.Step(1)
+    check(f.ThrowTarget==far and f.State.KillAll.Throws==1,
+        "remaining distant opponent is considered after nearby eliminations are observed")
+end
+do
+    local f=fixture();f.State.SetKillAuraRange(1000)
+    f.State.Config.KnifeAim=true
+    f.State.SetKillAllMode("Stationary hybrid")
+    f.Target.Character=f.Character(800)
+    f.State.StartKillAll();f.Step()
+    check(f.State.KillAll.Throws==1 and f.State.KillAll.Contacts==0
+        and f.State.Stats.StabContactReports==0,
+        "distant candidate starts a projectile instead of claiming an 800-stud stab")
+    check(f.State.KillAll.DurationLimit>=30 and f.State.KillAll.DurationLimit<=120,
+        "stationary target count provides a finite bounded charge-and-retry deadline")
+    f=fixture();f.State.SetKillAuraRange(50);f.State.SetKillAllMode("Stationary hybrid")
+    f.BlockAll=true;f.State.Config.KnifeAim=true;f.State.StartKillAll();f.Step()
+    check(f.State.KillAll.Attempts==0 and f.State.KillAll.Contacts==0,
+        "blocked nearby targets do not receive remote melee contact reports")
+    f=fixture();f.State.SetKillAuraRange(50);f.State.SetKillAllMode("Stationary hybrid")
+    f.Target.Character=f.Character(20);f.BlockAll=true;f.State.Config.KnifeAim=true
+    f.State.Config.KnifeTargetSideShot=true;f.State.StartKillAll();f.Step()
+    check(f.State.KillAll.Throws==1 and f.ReleaseGuard(),
+        "opted-in M throw can defer blocked distant geometry to its release validator")
+    f=fixture();f.State.SetKillAuraRange(50);f.State.SetKillAllMode("Stationary hybrid")
+    f.Target.Character=f.Character(20);f.BlockAll=true;f.State.Config.KnifeAim=false
+    f.State.StartKillAll();f.Step()
+    check(f.State.KillAll.Throws==0 and f.State.KillAll.Contacts==0,
+        "disabled knife prediction never falls back to an invalid distant stab")
+    f=fixture();f.State.SetKillAuraRange(40)
+    f.State.Config.UnlimitedCombatRange=true
+    f.State.Config.KnifeAim=true;f.State.SetKillAllMode("Stationary hybrid")
+    f.Target.Character=f.Character(800)
+    f.State.StartKillAll();f.Step()
+    check(f.State.GetKillAuraRange()==40 and f.State.KillAll.Throws==0
+        and f.State.KillAll.Contacts==0,
+        "stationary hybrid obeys its 40-stud slider even when global unlimited target range is on")
+    f.State.StopKillAll();f.State.SetKillAllMode("Burst");f.State.StartKillAll();f.Step(1)
+    check(f.State.GetKillAuraRange()==COMBAT_QUERY_LIMIT and f.State.KillAll.Contacts==1,
+        "legacy Burst still follows the global unlimited-radius preference")
 end
 print(passed.." aura assertions passed")

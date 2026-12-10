@@ -13,6 +13,24 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_snapshot_refresh.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_body_evidence.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_dispatch_guard.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_final_sweep_guard.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_forecast_snapshot.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_viewport_cursor.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_manual_cursor_classification.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_aura.py"),
+    "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_triggerbot_overlay.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_triggerbot_contact_safety.py"),

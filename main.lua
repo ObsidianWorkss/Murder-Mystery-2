@@ -17766,7 +17766,7 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
         SheriffShotDodge = false, SheriffDodgeRange = 100,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
-        KillAllMode = "Burst", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
+        KillAllMode = "Stationary hybrid", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
         SheriffPScreenOnly = true, SmartNormalShot = true, NativeGunIntercept = true,
@@ -23012,6 +23012,15 @@ end
 
 installTargetContinuity({State=State,Player=player})
 end
+local function knifeAimCursor(camera,focusX,focusY)
+    if focusX then return Vector2.new(focusX,focusY) end
+    if camera and touchInput() then return camera.ViewportSize*.5 end
+    local cursor=UIS:GetMouseLocation()
+    if typeof(cursor)=="Vector2" and State.GunViewportOffset then
+        return cursor-State.GunViewportOffset()
+    end
+    return cursor
+end
 local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly, knifePartial)
     if not origin then return nil end
     local started = os.clock()
@@ -23023,8 +23032,9 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly,
     if kind=="Gun" then
         cursor=State.GunSelectionAnchor(camera)
     else
-        cursor=focusX and Vector2.new(focusX,focusY) or UIS:GetMouseLocation()
-        if camera and not focusX and touchInput() then cursor=camera.ViewportSize*.5 end
+        -- Body samples are viewport-space; convert free mouse screen-space
+        -- coordinates by the same safe-area offset used for gun selection.
+        cursor=knifeAimCursor(camera,focusX,focusY)
     end
     if kind=="Gun" and not cursor and not (State.Config.TargetSideShot and not onScreenOnly) then return nil end
     local trace=kind=="Gun" and onScreenOnly and {Eligible=0,OnScreen=0,Found=false,
@@ -24439,6 +24449,13 @@ local function gunCoverCorridorClear(origin,point,character)
     end
     return true
 end
+-- Centerline visibility alone can overlook a narrow map edge or wall corner.
+-- Assisted hybrid shots keep the same cover-margin check used by conservative
+-- mode; explicit cursor fire and P-mode virtual origins keep their policies.
+function State.GunFinalCoverRequired(manual,alternate)
+    return manual~=true and not alternate
+        and (State.Config.ConservativeGun==true or State.Config.HybridGunRaycast==true)
+end
 -- These fractions cover the full useful body cross-section, regardless of
 -- avatar scale. Search deeper only when the first surface has no valid ray.
 local hybridGunRings={0,.36,.70,.92}
@@ -25139,9 +25156,16 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     if not manual and not clearPath(origin,targetFrame.Position,targetCharacter,true,true) then
         return skip("Shot skipped: firing path became blocked")
     end
-    if not manual and not alternateFrame and State.Config.ConservativeGun
+    if State.GunFinalCoverRequired(manual,alternateFrame)
         and not gunCoverCorridorClear(origin,targetFrame.Position,targetCharacter) then
         return skip("Shot skipped: trajectory grazes map cover")
+    end
+    -- Hybrid/body scans may take multiple milliseconds while avatars or
+    -- equipment enter the lane. Sample the blocker set a second time after
+    -- the last aim edit, so the final gate never reuses a pre-refinement list.
+    -- The earlier snapshot still guides the candidate selection and solver.
+    if not manual and State.CreateGunPathSnapshot then
+        snapshot=State.CreateGunPathSnapshot()
     end
     if not manual and State.GunPathClear and not State.GunPathClear(snapshot,origin,targetFrame.Position,targetCharacter) then
         local blocker=State.LastGunPathBlock
@@ -25155,9 +25179,13 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         -- still intersects the exact body part selected by the solver.
         local part=solution.AimPart and targetCharacter:FindFirstChild(solution.AimPart)
         local body=solution.BodyPoint
-        if not part or not part:IsA("BasePart") or not part.CanQuery
+        if not part or not part:IsA("BasePart") or part.Parent~=targetCharacter
+            or not part.CanQuery
             or typeof(body)~="Vector3" then
             return skip("Shot skipped: final target body unavailable")
+        end
+        if State.Config.HybridGunRaycast and hybridGunBodyMargin(part,body)<0 then
+            return skip("Shot skipped: predicted body point moved outside target geometry")
         end
         local params=RaycastParams.new()
         params.FilterType=Enum.RaycastFilterType.Include
@@ -26016,12 +26044,41 @@ local function tryFullBodyKnifeRaycast(origin,solution,onScreenOnly)
         Message="Body trajectory selected; server hit still unverified"}
     return true
 end
+-- Knife prediction is not proof of a body hit. Before sending a target-locked
+-- request, validate that the chosen current-body sample still lies INSIDE the
+-- same queryable part, and that the translated release ray reaches it. This
+-- catches stale edge/body selections that a clear map path cannot detect.
+local function knifeFinalBodyEvidence(origin,point,solution)
+    if typeof(origin)~="Vector3" or typeof(point)~="Vector3" or not solution
+        or typeof(solution.BodyPoint)~="Vector3" then return false end
+    local char=solution.Character
+    local part=char and char:FindFirstChild(solution.AimPart or "")
+    if not part or not part:IsA("BasePart") or part.Parent~=char
+        or not part.CanQuery or part.Transparency>=.95 then return false end
+    local size=part.Size
+    if not size or size.X<=0 or size.Y<=0 or size.Z<=0 then return false end
+    local localPoint=part.CFrame:PointToObjectSpace(solution.BodyPoint)
+    if math.abs(localPoint.X)>size.X*.5 or math.abs(localPoint.Y)>size.Y*.5
+        or math.abs(localPoint.Z)>size.Z*.5 then return false end
+    local shift=point-solution.BodyPoint
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Include
+    params.FilterDescendantsInstances={part}
+    params.IgnoreWater=true
+    return sampleRayHitsBody(origin-shift,solution.BodyPoint,params)
+end
+local function knifeFinalSweepRequired(solution,usingAlternate)
+    return solution~=nil and not usingAlternate
+        and (State.Config.KnifeFullBodyRaycast==true
+            or solution.AimPart and not reliableGunPart(solution.AimPart))
+end
 function State.GetKnifeFullBodySnapshot()
     return {Enabled=State.Config.KnifeFullBodyRaycast==true,
         Scans=State.Stats.KnifeFullBodyScans or 0,
         Candidates=State.Stats.KnifeFullBodyCandidates or 0,
         Corrections=State.Stats.KnifeFullBodyCorrections or 0,
         PartSwitches=State.Stats.KnifeFullBodyPartSwitches or 0,
+        FinalBodyRejections=State.Stats.KnifeFinalBodyRejections or 0,
         Last=State.LastKnifeFullBodyScan}
 end
 -- KnifeThrown takes a source CFrame and a target CFrame, but the server is
@@ -26029,6 +26086,16 @@ end
 State.KnifeMagicEngine="MovingOrigin-v6-Adaptive"
 local knifePartialSeedPartNames={"Head","LeftUpperArm","RightUpperArm",
     "Left Arm","Right Arm","LeftUpperLeg","RightUpperLeg","Left Leg","Right Leg"}
+-- A forecast-seeded origin is based on the torso pose at seed creation.
+-- Never subtract a later torso pose: that under/over-corrects the projectile
+-- route when the opponent moves during a full M-mode geometry scan.
+local function knifeForecastShift(candidate,liveTorso)
+    if not candidate.PredictedTorso then return Vector3.zero end
+    local base=candidate.ForecastBaseTorso
+    if typeof(base)~="Vector3" or typeof(liveTorso)~="Vector3"
+        or (liveTorso-base).Magnitude>1.2 then return nil end
+    return candidate.PredictedTorso-base
+end
 local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budget)
     local maxStuds=targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds)
     local scanBudget=type(budget)=="number" and math.clamp(budget,.01,.04) or .04
@@ -26146,6 +26213,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                 -- around the predicted torso as well. The existing wall checks
                 -- still apply to every source and outgoing knife trajectory.
                 local root=char:FindFirstChild("HumanoidRootPart")
+                local forecastBase=torso.Position
                 local history=State.Motion and State.Motion[other]
                 local reported=root and root.AssemblyLinearVelocity
                 local observed=history and history.Current
@@ -26178,6 +26246,7 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                                 local combined={}
                                 for i=1,math.min(2,#forward) do
                                     forward[i].PredictedTorso=point
+                                    forward[i].ForecastBaseTorso=forecastBase
                                     combined[#combined+1]=forward[i]
                                 end
                                 -- Keep every original candidate. Dropping the
@@ -26217,6 +26286,11 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                     end
                     local candidate=candidates[i]
                     scan.CandidatesTried+=1
+                    local seedShift=knifeForecastShift(candidate,torso.Position)
+                    if not seedShift then
+                        scan.StaleForecasts=(scan.StaleForecasts or 0)+1
+                        continue
+                    end
                     local unobstructed=knifeProjectilePathClear(candidate.Frame.Position,
                         candidate.PredictedTorso or candidate.SeedBody or torso.Position,char,true)
                     if not unobstructed and rearNeeded and not candidate.PredictedTorso then
@@ -26255,8 +26329,6 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                             -- Correct only motion beyond the seed's forecast.
                             -- Future-seeded origins already followed the target
                             -- forward; adding all travel a second time overshot.
-                            local seedShift=candidate.PredictedTorso
-                                and candidate.PredictedTorso-torso.Position or Vector3.zero
                             local currentShift=Vector3.zero
                             if typeof(solution.BodyPoint)=="Vector3" then
                                 -- At most two extra full body scans per candidate.
@@ -26530,6 +26602,12 @@ local function startThrow(record, preferred, strict, canRelease)
                 targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
                 targetName,solution=nil,nil; manual=true
             end
+            if targetFrame and not solution and not strict and not manual then
+                -- An unassisted aimPoint can return the cursor directly.
+                -- Its frame is not a solved body aim: keep manual semantics.
+                targetFrame,manualLift=knifeCursorFrame(originFrame.Position)
+                targetName=nil;manual=true
+            end
             if not targetFrame then
                 State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: target no longer clear"); return
             end
@@ -26567,7 +26645,7 @@ local function startThrow(record, preferred, strict, canRelease)
                         originFrame=handle.CFrame
                         targetFrame=nil
                     end
-                    if not targetFrame then
+                    if not targetFrame or not solution then
                         if requireAssistedHandle then
                             State.Stats.SkippedKnifeThrows+=1
                             cancel("Throw cancelled: no safe real-handle target after moving")
@@ -26670,11 +26748,11 @@ local function startThrow(record, preferred, strict, canRelease)
                     return
                 end
             end
-            if solution and not usingAlternate and solution.AimPart
-                and not reliableGunPart(solution.AimPart) then
-                -- A full-body correction may pick a major limb even from the
-                -- real handle. A clear center ray alone does not prove the
-                -- entire blade can fit through a small exposed opening.
+            if knifeFinalSweepRequired(solution,usingAlternate) then
+                -- A clear centerline and current-body ray do not prove that
+                -- the whole blade avoids a narrow wall or corner. Check the
+                -- final swept route for ALL full-body assisted throws, not
+                -- only those that corrected onto limbs.
                 local clear,reason=knifeProjectilePathClear(originFrame.Position,
                     targetFrame.Position,solution.Character)
                 if not clear then
@@ -26701,6 +26779,41 @@ local function startThrow(record, preferred, strict, canRelease)
                     return
                 end
             end
+            if solution and not manual and not knifeFinalBodyEvidence(
+                originFrame.Position,targetFrame.Position,solution) then
+                State.Stats.KnifeFinalBodyRejections=(State.Stats.KnifeFinalBodyRejections or 0)+1
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: final predicted ray no longer intersects target body")
+                return
+            end
+            if strict and not solution then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: locked attack lost its predicted body target")
+                return
+            end
+            -- Release-time prediction, overlap probes and width sweeps can
+            -- outlast a target's eligibility or the thrower's movement state.
+            -- Do not dispatch a charge just because its guard passed BEFORE
+            -- those scans. Never re-use a virtual origin after a late handle
+            -- drift either: its safe path was calculated for the old pose.
+            if canRelease and not canRelease() then
+                cancel("Throw cancelled: automatic action stopped during final aim")
+                return
+            end
+            local sourceAtCheck=usingAlternate and selectedAt or originFrame.Position
+            local maximumDrift=usingAlternate and 1 or muzzleDriftTolerance
+            if (handle.Position-sourceAtCheck).Magnitude>maximumDrift then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: knife handle moved during final validation")
+                return
+            end
+            if solution and (not solution.Player or solution.Player.Character~=solution.Character
+                or not alive(solution.Player) or State.IsPlayerExcluded(solution.Player)
+                or not State.IsCombatTarget("Knife",solution.Player)) then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: target status changed before dispatch")
+                return
+            end
             if not ready(record) or record.ThrowToken~=token then cancel(); return end
             remote:FireServer(originFrame,targetFrame)
             sent=true
@@ -26720,6 +26833,9 @@ local function startThrow(record, preferred, strict, canRelease)
                 VelocitySource=solution and solution.VelocitySource,ManualFallback=manual,
                 FloorCorrected=manualLift,OriginMode=sourceMode,OriginStuds=sourceStuds,
                 SentAt=os.clock()}
+            -- A manual cursor fallback must not keep the earlier provisional
+            -- target's name after the actual release changed its destination.
+            if State.LastKnifeInput then State.LastKnifeInput.Target=targetName end
             knifeFeedback(manual and "Knife request sent toward cursor (hit unconfirmed)"
                 or usingAlternate and ("Knife request sent from %d-stud candidate; hit unconfirmed")
                     :format(sourceStuds or 0)
@@ -30726,6 +30842,12 @@ local installKillAura=function(C)
     State.Config.AuraExtendedReach=State.Config.AuraExtendedReach~=false
     State.Config.AuraReachRange=reach(State.Config.AuraReachRange) or 1000
     function State.GetKillAuraRange()
+        -- Stationary hybrid's radius always means the actual user-selected
+        -- queue radius. Global unlimited target search must not silently
+        -- turn a 40-stud stationary aura into a 14,000-stud selection scan.
+        if batch.Active and batch.Mode=="Stationary hybrid" then
+            return reach(State.Config.AuraReachRange) or 1000
+        end
         if State.Config.UnlimitedCombatRange then return COMBAT_QUERY_LIMIT end
         return State.Config.AuraExtendedReach and (reach(State.Config.AuraReachRange) or 1000)
             or (range(State.Config.KillAuraRange) or 1000)
@@ -30741,7 +30863,9 @@ local installKillAura=function(C)
     local function refresh()
         if State.MobileUI and State.MobileUI.Refresh then pcall(State.MobileUI.Refresh) end
     end
-    if State.Config.KillAllMode~="Aimed throws" then State.Config.KillAllMode="Burst" end
+    if State.Config.KillAllMode~="Aimed throws" and State.Config.KillAllMode~="Stationary hybrid" then
+        State.Config.KillAllMode="Burst"
+    end
     if State.Config.TargetPriority~="Sheriff first" and State.Config.TargetPriority~="Selected player" then State.Config.TargetPriority="Nearest" end
     if State.Config.KillAuraTargetMode~="Selected player only" then State.Config.KillAuraTargetMode="All eligible" end
     function State.SetKillAuraTargetMode(value)
@@ -30757,7 +30881,9 @@ local installKillAura=function(C)
         return true,value
     end
     function State.SetKillAllMode(value)
-        if value~="Burst" and value~="Aimed throws" then return false,"Unknown Kill all mode" end
+        if value~="Burst" and value~="Aimed throws" and value~="Stationary hybrid" then
+            return false,"Unknown Kill all mode"
+        end
         if value~=State.Config.KillAllMode and batch.Active then State.StopKillAll("Kill all stopped: mode changed") end
         State.Config.KillAllMode=value
         refresh(); return true,value
@@ -30932,6 +31058,11 @@ local installKillAura=function(C)
         batch.Targets,batch.Index,batch.Total,batch.Remaining=targets,1,#targets,#targets
         batch.Attempts,batch.Contacts,batch.Skipped,batch.Bursts,batch.Throws,batch.Observed,batch.Elapsed=0,0,0,0,0,0,0
         batch.Mode=State.Config.KillAllMode
+        -- A stationary hybrid may need successive full knife charge/recovery
+        -- windows for many opponents. Bound the run by target count rather
+        -- than aborting a large round after the legacy 30-second burst cap.
+        batch.DurationLimit=batch.Mode=="Stationary hybrid"
+            and math.clamp(20+#targets*8,30,120) or 30
         batch.FeedbackUntil=-math.huge
         batch.NextBurstAt=-math.huge
         batch.Status="Kill all started ("..batch.Mode..")."
@@ -30998,7 +31129,7 @@ local installKillAura=function(C)
             if not focused or C.InputBlocked() then pause("Paused  ·  close the menu or finish typing"); return end
             if batch.Active then
                 batch.Elapsed+=math.max(dt,0)
-                if batch.Elapsed>=30 then
+                if batch.Elapsed>=(batch.DurationLimit or 30) then
                     State.StopKillAll(("Kill all finished: %d eliminations observed, %d unresolved, %d skipped; %d attacks started")
                         :format(batch.Observed,batch.Remaining or batch.Total,batch.Skipped,batch.Attempts))
                     return
@@ -31062,7 +31193,8 @@ local installKillAura=function(C)
                             hasBudget=true
                             if not targetRoot or not C.IsAlive(p) then entry.Reason="Character loading"
                             elseif (targetRoot.Position-root.Position).Magnitude>radius then entry.Reason="Out of range"
-                            elseif batch.Mode=="Aimed throws" and (targetRoot.Position-root.Position).Magnitude>6.5
+                            elseif (batch.Mode=="Aimed throws" or batch.Mode=="Stationary hybrid")
+                                and (targetRoot.Position-root.Position).Magnitude>6.5
                                 and State.Config.KnifeAim==false then entry.Reason="Knife prediction disabled"
                             elseif not canAttack then entry.Reason="Weapon cooling down"
                             else entry.Reason="Waiting for next attempt" end
@@ -31071,6 +31203,18 @@ local installKillAura=function(C)
                             local distance=(targetRoot.Position-root.Position).Magnitude
                             if distance<=radius then
                                 local part=State.GetAuraContactPart(p,root.Position,batch.Mode=="Burst")
+                                -- Optional displaced-origin M throws still do
+                                -- their own final swept-trajectory validation.
+                                -- Only a distant locked throw may defer that
+                                -- geometry check, never a nearby stab.
+                                if not part and batch.Mode=="Stationary hybrid"
+                                    and distance>6.5 and State.Config.KnifeTargetSideShot
+                                    and State.Config.KnifeAim then
+                                    part=targetChar:FindFirstChild("UpperTorso")
+                                        or targetChar:FindFirstChild("Torso")
+                                        or targetChar:FindFirstChild("LowerTorso")
+                                    if part and (not part:IsA("BasePart") or not part.CanQuery) then part=nil end
+                                end
                                 if part then table.insert(candidates,{Entry=entry,Player=p,Character=targetChar,Part=part,Distance=distance})
                                 else entry.Reason="Clear path blocked" end
                             end
@@ -31085,7 +31229,7 @@ local installKillAura=function(C)
                 end
                 if #candidates==0 then
                     batch.Status=not canAttack and (readinessReason or "Knife cooling down")
-                        or ("Kill all: %d remaining; waiting for range, loading, clear path or feedback (%.0fs left)"):format(remaining,30-batch.Elapsed)
+                        or ("Kill all: %d remaining; waiting for range, loading, clear path or feedback (%.0fs left)"):format(remaining,(batch.DurationLimit or 30)-batch.Elapsed)
                     aura.Status=batch.Status
                     return
                 end
@@ -31093,7 +31237,11 @@ local installKillAura=function(C)
                 local generation=batch.Targets
                 local accepted,why,results
                 local feedbackDelay=1.25
-                if batch.Mode=="Aimed throws" then
+                local stationary=batch.Mode=="Stationary hybrid"
+                local chosen=candidates[1]
+                local rangedChoice=chosen and chosen.Distance>6.5
+                local useBurst=batch.Mode=="Burst" or stationary and not rangedChoice
+                if not useBurst then
                     local candidate=candidates[1]
                     local contact
                     if candidate.Distance<=6.5 then accepted,why,contact=C.Stab(item,candidate.Player,candidate.Part)
@@ -31112,18 +31260,30 @@ local installKillAura=function(C)
                         candidate.Entry.Reason=State.Config.KnifeAim==false and candidate.Distance>6.5
                             and "Knife prediction disabled" or "Local attack unavailable"
                     end
-                else accepted,why,results=C.Burst(item,candidates) end
+                else
+                    local burstCandidates=candidates
+                    if stationary then
+                        -- A single local swing may contact several *nearby*
+                        -- visible bodies, but cannot physically extend to
+                        -- distant players merely because the radius is large.
+                        burstCandidates={}
+                        for _,candidate in ipairs(candidates) do
+                            if candidate.Distance<=6.5 then burstCandidates[#burstCandidates+1]=candidate end
+                        end
+                    end
+                    accepted,why,results=C.Burst(item,burstCandidates)
+                end
                 if not batch.Active or batch.Targets~=generation then return end
                 batch.NextBurstAt=clock()+(accepted and .85 or .15)
                 if accepted then
                     batch.FeedbackUntil=math.max(batch.FeedbackUntil,clock()+feedbackDelay)
                     aura.Attempts+=1; aura.LastAttempt=clock(); aura.TargetId=nil
-                    if batch.Mode=="Burst" then batch.Bursts+=1 end
+                    if useBurst then batch.Bursts+=1 end
                     for _,result in ipairs(results or {}) do
                         result.Entry.Attempts+=1
                         result.Entry.NextAttempt=clock()+.85
                         result.Entry.Reason=result.Contact and "Waiting for server outcome"
-                            or batch.Mode=="Aimed throws" and "Throw charging / outcome pending" or "Contact report unavailable"
+                            or not useBurst and "Throw charging / outcome pending" or "Contact report unavailable"
                         batch.Attempts+=1
                         if result.Contact then batch.Contacts+=1; aura.Contacts+=1 end
                     end
@@ -31288,7 +31448,9 @@ local function auraBurst(item,candidates)
         if batch.Active and batch.Targets==generation and State.CanAuraContact() and target~=player and char==candidate.Character and alive(target)
             and State.IsCombatTarget("Knife",target) and not State.IsPlayerExcluded(target) and own and root
             and (root.Position-own.Position).Magnitude<=State.GetKillAuraRange()
-            and part and part:IsA("BasePart") and part:IsDescendantOf(char) then
+            and part and part:IsA("BasePart") and part:IsDescendantOf(char)
+            and (batch.Mode~="Stationary hybrid" or (root.Position-own.Position).Magnitude<=6.5
+                and clearPath(own.Position,part.Position,char)) then
             record.StabTarget=target
             local before=State.Stats.StabContactReports
             reportStabContact(record,part,"KillAllBurst")
@@ -31303,7 +31465,9 @@ end
 local function auraThrow(item,target)
     local batch=State.KillAll
     local queued=batch and batch.Active
-    if queued and batch.Mode~="Aimed throws" then return false,"Kill all is not in aimed-throw mode" end
+    if queued and batch.Mode~="Aimed throws" and batch.Mode~="Stationary hybrid" then
+        return false,"Kill all is not in aimed-throw mode"
+    end
     if not queued and not State.Config.AuraRangedThrows then return false,"Ranged aura throws disabled" end
     if not State.CanAuraContact() then return false,"Aura paused" end
     if not State.Config.KnifeAim then return false,"Turn on Knife throw prediction for aimed throws" end
@@ -31313,7 +31477,9 @@ local function auraThrow(item,target)
     local accepted=startThrow(record,target,true,function()
         local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
         local root=target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-        return (not queued or batch.Active and batch.Mode=="Aimed throws" and batch.Targets==generation)
+        return (not queued or batch.Active
+            and (batch.Mode=="Aimed throws" or batch.Mode=="Stationary hybrid")
+            and batch.Targets==generation)
             and State.CanAuraContact() and alive(target)
             and not State.IsPlayerExcluded(target) and State.IsCombatTarget("Knife",target)
             and own and root and (root.Position-own.Position).Magnitude<=State.GetKillAuraRange()
@@ -35833,8 +35999,8 @@ local createMobileUI = function(C)
         end})
         mobile.KillAllStatus=automation:Paragraph({Title="Kill all status",Desc=State.KillAll.Status})
         mobile.FeaturePickers.KillAllMode={Value=State.Config.KillAllMode,Widget=automation:Dropdown({Title="Kill all mode",
-            Desc="Burst sends contacts together. Aimed throws uses clear paths and prediction at range.",
-            Values={"Burst","Aimed throws"},Value=State.Config.KillAllMode,Multi=false,Callback=function(value)
+            Desc="Stationary hybrid uses near clear stabs and one charged aimed throw at distance. Never moves you; server hits are unconfirmed.",
+            Values={"Stationary hybrid","Burst","Aimed throws"},Value=State.Config.KillAllMode,Multi=false,Callback=function(value)
                 if mobile.PickerSyncing or syncing or value==State.Config.KillAllMode then return end
                 suppressInput(); State.SetKillAllMode(value)
             end})}
@@ -35866,8 +36032,8 @@ local createMobileUI = function(C)
             "OFF by default: use close stabs and ranged throws. ON: try an invisible stab first when the native body path is clear; distant attempts require Extended reach. Sent contacts do not prove server damage.")
         option(auraOptions,"Throw knife at ranged targets","AuraRangedThrows",
             "Beyond 6.5 studs, use a charged aimed knife throw instead of a distant stab-contact request. Requires Knife throw prediction and clear geometry. Server hits are unverified.")
-        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range (when unlimited OFF)",
-            Desc="Manual 1-1000 stud radius when Unlimited combat target range is OFF. The unlimited mode uses a finite 14,000-stud geometry limit.",
+        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura / stationary Kill all range",
+            Desc="Sets the 1-1000 stud stationary hybrid queue radius even with Unlimited ON. Normal aura and legacy modes still follow the Unlimited combat range setting.",
             Step=1,Value={Min=1,Max=1000,Default=math.clamp(State.Config.AuraReachRange,1,1000)},Callback=function(value)
             if syncing or not State.Running then return end
             local ok,message=State.SetKillAuraRange(value)
