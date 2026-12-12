@@ -7,6 +7,7 @@
 - Fixed an exception when a delayed GunFired reply arrives after the weapon handler's animation tracks have already been cleared. The server-correlated response now enters the shot log whether or not the animation remains available.
 - Unconfirmed/expired gun requests now preserve origin mode (including P experimental origin), target/shooter movement and selection timing. Unknown responses remain distinct from actual reported misses.
 - Restored the complete Luau regression suite, including the previously broken P gun-send integration fixture, active knife-sweep fixture and 36 updated P-shot checks. Added isolated tests for respawn/unequip blade safety and delayed gun-reply safety. Also included candidate generation regressions in the standard runner.
+- Advanced CI's pinned Luau compiler from 0.739 to the 0.749 release used for local verification: the older compiler exhausted its local-register allocator compiling the existing large entrypoint, before tests could run. Keep a fixed audited source commit rather than following an unpinned moving branch.
 - Server-side acceptance of displaced-origin shots remains unverified without a connected live game client; no client-side script can guarantee that the game server registers every hit.
 
 ## 1.0.0-rc.101 — 2026-12-12
