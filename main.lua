@@ -18076,7 +18076,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.97"
+State.Version = "1.0.0-rc.98"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -24924,11 +24924,55 @@ end
 function State.PModeScreenOnly(requested)
     return State.Config.TargetSideShot~=true and requested==true
 end
+-- P-mode does not use a mouse pixel to select an opponent. The trigger can
+-- legitimately fire at someone behind the camera while the pointer is outside
+-- the Roblox viewport; F7/ordinary trigger retains its reticle requirement.
+function State.PModeNeedsGunAimAnchor()
+    return State.Config.TargetSideShot~=true
+end
+-- A genuine muzzle is more likely to match what a server checks than a
+-- displaced P origin. Only prefer it when the intended opponent is offscreen
+-- and a separately validated muzzle-to-body solution actually exists.
+function State.PModePreferRealMuzzle(offscreen,verified,clear)
+    return State.Config.TargetSideShot==true and offscreen==true
+        and verified==true and clear==true
+end
 -- M independently opts into all-angle knife prediction without changing
 -- ordinary knife-throw settings when M is disabled.
 function State.MModeScreenOnly(strict)
     return not strict and not (State.Config.KnifeAllDirections
         or State.Config.KnifeTargetSideShot)
+end
+local function preferOffscreenPGunMuzzle(camera, solution, record, muzzleFrame, snapshot,
+    explicitClick, onScreenOnly)
+    if not State.Config.TargetSideShot or onScreenOnly or not camera or not solution
+        or not solution.Player or not solution.Character
+        or typeof(solution.BodyPoint)~="Vector3" then return nil end
+    local _,visible=camera:WorldToViewportPoint(solution.BodyPoint)
+    if visible then return nil end
+    -- Most distant offscreen P candidates have a wall between the genuine
+    -- muzzle and the body. Avoid a second costly full-body prediction scan
+    -- when even the current centre-line is blocked.
+    if not clearPath(muzzleFrame.Position,solution.BodyPoint,
+        solution.Character,true,true) then return nil end
+    -- Verify the SAME opponent from the real muzzle with the normal predicted
+    -- solver. A map corridor alone does not prove the predicted ray hits a body.
+    State.GunPathSnapshot=snapshot
+    local ok,real=pcall(chooseTarget,"Gun",muzzleFrame.Position,
+        record.Item,solution.Player,true,false)
+    State.GunPathSnapshot=nil
+    if not ok or not real or real.Player~=solution.Player
+        or real.Character~=solution.Character
+        or typeof(real.Position)~="Vector3"
+        or typeof(real.BodyPoint)~="Vector3" then return nil end
+    if State.Config.ConservativeGun and not State.GunTimingEvidenceValid(explicitClick,
+        real,State.GunRequiredTimingPasses(
+            solution.Character:FindFirstChild("HumanoidRootPart"),false)) then return nil end
+    local clear=clearPath(muzzleFrame.Position,real.Position,solution.Character,true,true)
+        and (not State.GunPathClear or State.GunPathClear(snapshot,
+            muzzleFrame.Position,real.Position,solution.Character))
+        and not State.ExcludedPlayerInShotPath(muzzleFrame.Position,real.Position)
+    return State.PModePreferRealMuzzle(true,true,clear==true) and real or nil
 end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
@@ -24986,7 +25030,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     State.LastGunInput={At=os.clock(),Anchor=inputAnchor,Mode=inputMode,
         Request=requestedTrigger and "Trigger" or "ManualOrLocked",
         Controller=State.GunControllerStatus}
-    if not inputAnchor and (not State.Config.TargetSideShot or requestedTrigger) then
+    if not inputAnchor and State.PModeNeedsGunAimAnchor() then
         return skip("Shot skipped: gun cursor is outside the game viewport")
     end
     State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
@@ -25252,6 +25296,24 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
+    -- An offscreen P-mode shot may otherwise use a virtual origin even when
+    -- the real gun has a fully verified shot at the same opponent. Prefer the
+    -- real muzzle in that case; keep the virtual origin when cover prevents
+    -- a genuine muzzle ray. Never change the selected opponent.
+    local verifiedMuzzle=alternateFrame and preferOffscreenPGunMuzzle(
+        workspace.CurrentCamera,solution,record,muzzleFrame,snapshot,explicitClick,onScreenOnly)
+    if verifiedMuzzle then
+        alternateFrame,alternateMuzzleBlocked=nil,nil
+        originFrame=muzzleFrame
+        solution=verifiedMuzzle
+        targetFrame=CFrame.new(verifiedMuzzle.Position)
+        local scan=State.LastTargetSideScan
+        if scan then
+            scan.FallbackMuzzle=true
+            scan.OffscreenMuzzle=true
+            scan.Status="Offscreen P-mode: verified real-muzzle ray preferred over displaced origin"
+        end
+    end
     -- A virtual origin behind the shooter's cover is useful when the real
     -- muzzle has no shot. If the actual muzzle *does* have a qualified body
     -- ray, preserve that server-plausible path instead of replacing it with

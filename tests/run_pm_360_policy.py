@@ -23,7 +23,7 @@ assert 'onScreenOnly=State.PModeScreenOnly(onScreenOnly)' in source
 assert 'cursorScore=State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)' in source
 assert 'not cursor and not (State.Config.TargetSideShot and not onScreenOnly)' in source
 assert 'local requestedTrigger=onScreenOnly==true' in source
-assert 'if not inputAnchor and (not State.Config.TargetSideShot or requestedTrigger) then' in source
+assert 'if not inputAnchor and State.PModeNeedsGunAimAnchor() then' in source
 assert 'Request=requestedTrigger and "Trigger" or "ManualOrLocked"' in source
 assert 'solution.WorldDistance=score' in source
 assert 'solution.CursorDistance=nil' in source

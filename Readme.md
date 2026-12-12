@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.97-7499ff" alt="Version 1.0.0-rc.97">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.98-7499ff" alt="Version 1.0.0-rc.98">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.97.** Hot reloading no longer forces a synchronous full behavior-log export or learning-file write. Queued round exports transfer safely to the replacement script and large archives clear saved event batches with linear work. rc.96's intermission-only automatic settings saves, throttled background visuals and adaptive slow gun-scan pacing remain in place. Performance tracing can help separate script stalls from system-wide freezes. @Chikasid (`5245130667`) and NotroFable remain permanently protected. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.98.** P-mode (360-degree gun Magic Bullet) no longer refuses its automatic trigger merely because the mouse is outside the viewport. For an offscreen opponent, the script now prefers a separately verified real-muzzle aim ray over a displaced target-side origin when the current path, timing and protection checks allow it. Cover-blocked shots keep their existing alternate-origin fallback, whose acceptance remains server-controlled. Ordinary F7, camera/crosshair settings, protected users, knife mode and rc.97 performance fixes are unchanged. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

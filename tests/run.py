@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
 for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py",
         "run_triggerbot_performance.py","run_lag_trace.py","run_behavior_export.py",
-        "run_behavior_archive.py"):
+        "run_behavior_archive.py","run_pm_offscreen_policy.py"):
     subprocess.run([sys.executable,str(root / "tests" / perf_test),
         "--luau",args.luau], check=True, timeout=75)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),

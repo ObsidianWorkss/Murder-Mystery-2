@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.98 — 2026-12-12
+
+- Fixed a P-mode 360-degree gun-trigger mismatch: the actual firing handler still rejected shots whenever the mouse was outside the Roblox viewport, even though the P target selector correctly allowed offscreen opponents. P no longer requires an input anchor for manual or automatic selection; F7 without P keeps its normal reticle/viewport policy.
+- If P-mode selects an opponent outside the camera frame and a strict, timing-verified shot is also available directly from the actual gun muzzle, prefer that real-muzzle ray rather than a speculative target-side origin. Keep the selected opponent, wall/other-avatar checks, protected-player exclusion and gun cooldown. If the real muzzle is blocked or no verified body solution exists, retain the original alternate-origin path. Skip the extra prediction scan entirely when the direct muzzle-to-body ray is blocked.
+- Added standalone Luau regression coverage for offscreen manual and trigger targeting, original F7 behavior, protected cover, strict identity, conservative timing and avoiding unnecessary prediction scans. These changes improve eligible client-side requests but cannot force the game server to accept a displaced shot or guarantee hits through cover.
+
 ## 1.0.0-rc.97 — 2026-12-12
 
 - Confirmed rc.96 still exhibited a 5,188 ms peak and an 859 ms freeze in a seven-second live sample while actually playing, even though its slowest logged background job was a one-off 131 ms visual update. The PC also had roughly 1 GB of available RAM, about 2 GB in Windows memory compression and frequent paging. Script changes alone cannot guarantee elimination of GPU, system-memory or server stalls.
