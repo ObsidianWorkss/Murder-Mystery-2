@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.100-7499ff" alt="Version 1.0.0-rc.100">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.101-7499ff" alt="Version 1.0.0-rc.101">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.100.** Fixes an automatic gun-trigger regression: the trigger no longer enters the costly manual Smart Normal solver. The trigger uses its own on-screen/FOV path, while deliberate normal gun clicks still use Smart Normal. Removes rc.98's extra offscreen P-mode muzzle scan and restores the earlier conditional P fallback. Weapon ownership synchronization and pending-shot updates now run even when visual work is throttled for lag. P-mode (key **P**) must be ON for offscreen/360-degree shots; with P OFF, ordinary gun assistance remains on-screen. The rc.99 spectator/stall protections and all protected-player rules remain. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.101.** Camera lock now checks the actual gun-muzzle route before acquiring and while tracking an opponent; blocked or unavailable gun origins never rotate the camera into an unusable shot. Expanded virtual gun-hitbox acquisition ignores locally hidden body geometry, rather than treating it as visible. Exact-source regression coverage for Sheriff Dodge, camera lock, fake-lag animation, crosshair rays and other combat policies has been repaired and expanded. The rc.100 gun trigger, P-mode selection, knife behavior, protected-player rules and rc.99 stall protections remain. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

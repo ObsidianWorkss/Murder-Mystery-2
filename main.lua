@@ -18086,7 +18086,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.100"
+State.Version = "1.0.0-rc.101"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -33653,7 +33653,11 @@ local function virtualGunHitboxTarget(C,camera,view,foregroundDistance,lockedTar
                         or not C.State.GunTargetBodyEligible and part
                             and part.Parent==char and part:IsA("BasePart")
                             and part.Transparency<1 and part.CanQuery
-                    if eligiblePart then
+                    -- Virtual acquisition only widens a visibly projected
+                    -- avatar. Locally hidden geometry must not be treated as
+                    -- an on-screen target merely because its server part is
+                    -- queryable; the regular solver retains its separate policy.
+                    if eligiblePart and (part.LocalTransparencyModifier or 0)<.95 then
                         local size=part.Size
                         if size and size.X>0 and size.Y>0 and size.Z>0
                             and size.X<=6 and size.Y<=6 and size.Z<=6 then
@@ -34631,7 +34635,7 @@ local installGunCameraLock=function(C)
         if not C.HasGun() then return false,"Equip a gun usable by your role / team" end
         return true
     end
-    local function targetPoint(char,cameraOrigin,requireScreen,camera,radius)
+    local function targetPoint(char,cameraOrigin,requireScreen,camera,radius,gunOrigin)
         if not char then return nil,"Missing" end
         local hasPart=false
         local ghost=C.IsGhostMurderer and C.IsGhostMurderer(char)
@@ -34648,9 +34652,9 @@ local installGunCameraLock=function(C)
                 if point and point.X==point.X and point.Y==point.Y and point.Z==point.Z
                     and math.abs(point.X)<1e7 and math.abs(point.Y)<1e7 and math.abs(point.Z)<1e7 then
                     hasPart=true
-                    -- Camera acquisition requires visible map geometry, not
-                    -- an already-clear gun muzzle. The gun controller checks
-                    -- its own shot path independently at fire time.
+                    -- The lock must not turn toward a target that is visible
+                    -- from the camera but physically blocked from the gun's
+                    -- actual muzzle. Try exposed lower-body parts as well.
                     local insideFOV=true
                     if camera and radius and radius>0 then
                         local screen,onscreen=camera:WorldToViewportPoint(point)
@@ -34662,7 +34666,8 @@ local installGunCameraLock=function(C)
                         end
                     end
                     if insideFOV and (not requireScreen or C.CanSee(point,char))
-                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true,true)) then
+                        and (not cameraOrigin or C.ClearPath(cameraOrigin,point,char,true,true))
+                        and (not gunOrigin or C.ClearPath(gunOrigin,point,char,true,true)) then
                         return point,nil
                     end
                 end
@@ -34678,12 +34683,14 @@ local installGunCameraLock=function(C)
         local view=camera.ViewportSize
         if not view or view.X<=0 or view.Y<=0 then return nil end
         local cameraOrigin=camera.CFrame.Position
+        local gunOrigin=C.GunOrigin()
+        if not gunOrigin then return nil,"Gun muzzle unavailable" end
         local radius=math.clamp(State.Config.GunCameraLockFOV or 0,0,600)
         local best,bestDistance
         for _,candidate in ipairs(C.Players:GetPlayers()) do
             local char=candidate.Character
             if validTarget(candidate,char) then
-                local point=targetPoint(char,cameraOrigin,true,camera,radius)
+                local point=targetPoint(char,cameraOrigin,true,camera,radius,gunOrigin)
                 if point then
                     local screen,visible=camera:WorldToViewportPoint(point)
                     if visible and screen.Z>0 and screen.X>=0 and screen.Y>=0
@@ -34755,11 +34762,15 @@ local installGunCameraLock=function(C)
         if C.Blocked() then lock.Status="Paused: menu, chat or another action"; return end
         local origin=camera.CFrame.Position
         local gunOrigin=C.GunOrigin()
-        local point,reason=targetPoint(char,origin)
+        if not gunOrigin then
+            lock.Status="Paused: gun muzzle unavailable"
+            return
+        end
+        local point,reason=targetPoint(char,origin,false,nil,nil,gunOrigin)
         if not point then
             if reason=="Blocked" then
                 lock.CoverPauses+=1
-                lock.Status="Paused: opponent hidden behind camera cover"
+                lock.Status="Paused: opponent hidden behind cover or blocked firing path"
             else stop("Opponent character is unavailable") end
             return
         end
@@ -34785,10 +34796,10 @@ local installGunCameraLock=function(C)
             lock.Status="Native camera unavailable"
             return false,lock.Status
         end
-        local target=acquire(camera)
+        local target,unavailable=acquire(camera)
         if not target then
             lock.AcquisitionFailures+=1
-            lock.Status="No visible eligible opponent in the selected FOV"
+            lock.Status=unavailable or "No visible eligible opponent in the selected FOV"
             return false,lock.Status
         end
         lock.Target,lock.TargetCharacter=target,target.Character

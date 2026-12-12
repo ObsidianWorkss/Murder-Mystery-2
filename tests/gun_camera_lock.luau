@@ -66,7 +66,7 @@ local function fixture()
         local result=self.Seen[position]
         return result or {X=0,Y=0,Z=-1},result~=nil
     end
-    local f={HasGun=true,Mode="Classic",InputMode="PC",Owner=true,
+    local f={HasGun=true,NoGunOrigin=false,Mode="Classic",InputMode="PC",Owner=true,
         Blocked=false,Clear=true,Visible=true,BlockGun=false,BlockLead=false,BlockTorso=false,Connections={},Render=nil,
         Binds=0,Unbinds=0,Camera=camera,Target=target,Other=other,Decoy=decoy,
         TargetTorso=targetTorso,TargetLower=targetLower,OtherTorso=otherTorso,Own=own}
@@ -77,7 +77,7 @@ local function fixture()
     end},
         Camera=function() return f.Camera end,Mode=function() return f.Mode end,
         InputMode=function() return f.InputMode end,HasGun=function() return f.HasGun end,
-        GunOrigin=function() return f.HasGun and vec(0,3,-1) or nil end,
+        GunOrigin=function() return f.HasGun and not f.NoGunOrigin and vec(0,3,-1) or nil end,
         Alive=function(p) return p.Alive end,
         IsTarget=function(kind,p) return kind=="Gun" and p.Role=="Murderer" end,
         CanSee=function() return f.Visible end,
@@ -132,19 +132,20 @@ do
 end
 
 for _,case in ipairs({
-    {"missing gun",function(f) f.HasGun=false end,"Equip your gun"},
+    {"missing gun",function(f) f.HasGun=false end,"Equip a gun"},
+    {"missing gun muzzle",function(f) f.NoGunOrigin=true end,"Gun muzzle unavailable"},
     {"not in round",function(f) f.Own.Alive=false end,"active round"},
-    {"different mode",function(f) f.Mode="Infection" end,"Classic"},
+    {"different mode",function(f) f.Mode="UnsupportedMode" end,"unavailable"},
     {"mobile control",function(f) f.InputMode="Mobile" end,"keyboard"},
     {"superseded script",function(f) f.Owner=false end,"not active"},
     {"unfocused/menu/chat",function(f) f.Blocked=true end,"Close the menu"},
     {"missing camera",function(f) f.Camera=nil end,"camera"},
     {"scripted camera",function(f) f.Camera.CameraType="Scriptable" end,"camera"},
-    {"hidden opponent",function(f) f.Visible=false end,"No clear"},
-    {"excluded murderer",function(f) f.Target.Excluded=true; f.Other.Excluded=true end,"No clear"},
-    {"no living opponents",function(f) f.Target.Alive=false; f.Other.Alive=false end,"No clear"},
-    {"offscreen opponents",function(f) f.Camera.Seen={} end,"No clear"},
-    {"outside lock FOV",function(f) f.State.Config.GunCameraLockFOV=10 end,"No clear"},
+    {"hidden opponent",function(f) f.Visible=false end,"No visible"},
+    {"excluded murderer",function(f) f.Target.Excluded=true; f.Other.Excluded=true end,"No visible"},
+    {"no living opponents",function(f) f.Target.Alive=false; f.Other.Alive=false end,"No visible"},
+    {"offscreen opponents",function(f) f.Camera.Seen={} end,"No visible"},
+    {"outside lock FOV",function(f) f.State.Config.GunCameraLockFOV=10 end,"No visible"},
 }) do
     local f=fixture()
     case[2](f)
@@ -203,6 +204,11 @@ do
         "the support snapshot counts pauses due to covered body paths")
     f.Clear=true;f.Step()
     check(f.State.GunCameraLock.Frames==1,"lock resumes tracking the same target after cover clears")
+    f.NoGunOrigin=true;f.Step()
+    check(f.State.GunCameraLock.Active and f.State.GunCameraLock.Frames==1
+        and f.State.GunCameraLock.Status:find("muzzle unavailable",1,true),
+        "temporary loss of gun muzzle pauses camera tracking without turning blindly")
+    f.NoGunOrigin=false
     f.BlockGun=true;f.Step()
     check(f.State.GunCameraLock.Frames==1 and f.State.GunCameraLock.Status:find("blocked firing path",1,true),
         "gun muzzle cover also pauses tracking even with a clear camera view")
@@ -221,7 +227,7 @@ for _,case in ipairs({
     {"murderer role changed",function(f) f.Target.Role="Innocent" end},
     {"murderer replaced character",function(f) f.Target.Character={} end},
     {"murderer protected",function(f) f.Target.Excluded=true end},
-    {"server mode changed",function(f) f.Mode="FreezeTag" end},
+    {"server mode changed",function(f) f.Mode="UnsupportedMode" end},
     {"script superseded",function(f) f.Owner=false end},
     {"unloaded",function(f) f.State.Running=false end},
 }) do

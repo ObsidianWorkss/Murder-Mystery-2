@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.101 — 2026-12-12
+
+- Fixed a camera-lock acquisition/track discrepancy: a murderer could be visibly unobstructed to the camera but physically covered from the equipped gun's actual muzzle. Camera lock now checks both camera and muzzle paths at acquisition and on each tracking update, while still trying exposed lower-body parts. A temporarily missing muzzle pauses tracking; a missing muzzle at acquisition refuses the lock instead of binding to an unusable target.
+- Fixed Expanded Hitbox auto-acquisition of locally invisible opponent body geometry: the enlargement remains restricted to visible, queryable and plausibly sized body parts, with no change to ordinary gun aiming, server authority or excluded-player protections.
+- Repaired outdated exact-source regression fixtures and extraction boundaries for Sheriff Dodge, gun camera lock, fake-lag animation, mode/role authority, gun and knife policy, crosshair acquisition and the current Smart Normal/trigger solver. Added independent focused test runners for the Sheriff Dodge, camera-lock, fake-walk and crosshair pipelines.
+- Confirmed these targeted tests pass, while the complete historical suite still contains an outdated full target-side gun-send fixture requiring further migration to current runtime dependencies. No claim of guaranteed server hits or zero frame stalls.
+
 ## 1.0.0-rc.100 — 2026-12-12
 
 - Fixed a gun triggerbot/Smart Normal routing defect found in live rc.99 diagnostics: automatic on-screen trigger calls were incorrectly going through the manual Smart Normal solver, producing more than 1,000 repeated offscreen/cover rejections and up to 51.7 ms per gun scan. Smart Normal now applies only to an ordinary manual, non-P, non-locked click; the automatic trigger uses its own viewport/FOV-constrained body solver.

@@ -107,6 +107,8 @@ sections = {
     "JUMP_TRANSITION": ("function State.RecordObservedJump(", "local function sampleMotion("),
     "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
     "STAB": ("function State.SelectStabAssistTarget(", "local function knifeFeedback(message)"),
+    "M_MODE_POLICY": ("function State.MModeScreenOnly(strict)", "-- Smart Normal is the deliberate mouse-click path."),
+    "P_MODE_POLICY": ("function State.PModeScreenOnly(requested)", "local function sendGun(record, preferred, strict, onScreenOnly)"),
     "THROW": ("local function knifeFeedback(message)", "local function takeOver(item)"),
     "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly)", "local installAuraTouch=function(C)"),
 }
@@ -142,7 +144,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         ("P_BODY_ELIGIBLE", "function State.GunTargetBodyEligible(char,part,ghost)", "local function hiddenBodyPart(part)"),
     ("P_BODY_RAYCAST", "local function sampleRayHitsBody(", "-- A moving opponent's edge timing hypotheses"),
         ("P_TIMING_EVIDENCE", "function State.GunTimingEvidenceValid(explicitClick,solution,required)", "local function gunTimingCoverage("),
-        ("P_CURRENT_BODY_RAY", "    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Manual clicks and non-locked trigger shots"),
+        ("P_CURRENT_BODY_RAY", "    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Smart Normal is deliberately manual"),
     ]:
         start = source.index(begin)
         p_body = p_body.replace("-- INSERT_" + marker, source[start:source.index(finish, start)])
@@ -165,9 +167,11 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     sheriff_test = (root / "tests" / "sheriff_shot_dodge.luau").read_text(encoding="utf-8")
-    start = source.index("local installSheriffShotDodge=function(C)")
+    start = source.index("local function evaluateGunDangerLane(")
+    lane_end = source.index("local installSheriffShotDodge=function(C)",start)
     end = source.index("\nlocal params=RaycastParams.new()", start)
-    sheriff_test = sheriff_test.replace("-- INSERT_SHERIFF_DODGE", source[start:end])
+    sheriff_test = sheriff_test.replace("-- INSERT_SHERIFF_LANE_POLICY",source[start:lane_end])
+    sheriff_test = sheriff_test.replace("-- INSERT_SHERIFF_DODGE", source[lane_end:end])
     if "-- INSERT_" in sheriff_test:
         raise RuntimeError("Unexpanded Sheriff dodge source marker")
     harness.write_text(sheriff_test, encoding="utf-8")
@@ -175,7 +179,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
 
     walk_test = (root / "tests" / "fake_lag_walk.luau").read_text(encoding="utf-8")
     start = source.index("do\n-- Fake lag walk:")
-    end = source.index("\ndo\n-- Built-in murderer reach controller.", start)
+    end = source.index("\ndo\n-- Equipped emotes", start)
     walk_test = walk_test.replace("-- INSERT_FAKE_LAG_WALK", source[start:end])
     if "-- INSERT_" in walk_test:
         raise RuntimeError("Unexpanded fake-lag-walk marker")
@@ -190,7 +194,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     finish = source.index("    local lastSaved", begin)
     reach_test = reach_test.replace("-- INSERT_ENCODE_SETTINGS", source[begin:finish])
     begin = source.index("    function State.ResetSettings()")
-    finish = source.index("\n    end\nend\n\ninstallSettings", begin) + len("\n    end")
+    finish = source.index("\n    end\nend\n\nfunction State.IsCombatOrSpectating()", begin) + len("\n    end")
     reach_test = reach_test.replace("-- INSERT_RESET_SETTINGS", source[begin:finish])
     begin = source.index("local installEmergencyStop = function(C)")
     finish = source.index("\ninstallEmergencyStop({", begin)

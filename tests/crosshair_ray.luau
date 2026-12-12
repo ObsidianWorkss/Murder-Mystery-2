@@ -10,18 +10,29 @@ Vec.__index=function(self,key)
 end
 Vec.__mul=function(a,b)
     if type(a)=="number" then return setmetatable({X=b.X*a,Y=b.Y*a,Z=b.Z*a},Vec) end
+    if type(b)=="number" then return setmetatable({X=a.X*b,Y=a.Y*b,Z=a.Z*b},Vec) end
     return setmetatable({X=a.X*b,Y=a.Y*b,Z=a.Z*b},Vec)
+end
+Vec.__add=function(a,b)
+    return setmetatable({X=a.X+b.X,Y=a.Y+b.Y,Z=a.Z+b.Z},Vec)
 end
 Vec.__sub=function(a,b)
     return setmetatable({X=a.X-b.X,Y=a.Y-b.Y,Z=a.Z-b.Z},Vec)
 end
 local function vec(x,y,z) return setmetatable({X=x,Y=y,Z=z},Vec) end
 local Vector3={new=vec}
+local Vector2={new=function(x,y) return {X=x,Y=y} end}
 local Enum={RaycastFilterType={Exclude="Exclude"}}
 local RaycastParams={new=function() return {} end}
 local function reliableGunPart(name)
     return name=="UpperTorso" or name=="Torso" or name=="LowerTorso"
         or name=="Head" or name=="HumanoidRootPart"
+end
+local function isTransparentGunMapHitbox(part)
+    if not part or part.Transparency<1 then return false end
+    if part.Parent and part.Parent:IsA("Model") then return false end
+    return not part.CanCollide
+        or part.Size and math.max(part.Size.X,part.Size.Y,part.Size.Z)>=6 or false
 end
 -- INSERT_CROSSHAIR
 local function fixture()
@@ -33,6 +44,9 @@ local function fixture()
     local f={Hits={},View={X=800,Y=600},Own=own,Enemy=enemy,Innocent=innocent,
         Origin=vec(0,2,0),Direction=vec(0,0,-1),Clear=true}
     local function body(name,char,opacity,collide)
+        char.IsA=char.IsA or function(_,kind)
+            return kind=="Model" and (char==enemy.Character or char==innocent.Character)
+        end
         local p={Name=name,Parent=char,Transparency=opacity or 0,CanCollide=collide~=false,
             LocalTransparencyModifier=0,CanQuery=true,Position=vec(0,0,10),Size=vec(2,2,1)}
         function p:IsA(name) return name=="BasePart" end

@@ -8,9 +8,19 @@ local vectorMeta = {}
 local function vec(x) return setmetatable({X=x,Y=0,Z=0,Kind="Vector3"},vectorMeta) end
 vectorMeta.__sub = function(a,b) return vec(a.X-b.X) end
 vectorMeta.__add = function(a,b) return vec(a.X+b.X) end
-vectorMeta.__mul = function(a,b) return vec(a.X*b.X) end
+vectorMeta.__mul = function(a,b)
+    if type(a)=="number" then return vec(a*b.X) end
+    return vec(a.X*(type(b)=="number" and b or b.X))
+end
+vectorMeta.__div = function(a,b)
+    return vec(a.X/(type(b)=="number" and b or b.X))
+end
 vectorMeta.__eq = function(a,b) return a.X==b.X end
-vectorMeta.__index = function(v,k) if k=="Magnitude" then return math.abs(v.X) end end
+vectorMeta.__index = function(v,k)
+    if k=="Magnitude" then return math.abs(v.X) end
+    if k=="Unit" then return v.X==0 and vec(0) or vec(v.X/math.abs(v.X)) end
+    if k=="Dot" then return function(self,other) return self.X*other.X end end
+end
 local function frame(x) return {Position=vec(x),Kind="CFrame"} end
 local function typeof(v) return type(v)=="table" and v.Kind or type(v) end
 local now=10
@@ -294,8 +304,13 @@ do
         if name=="Torso" then return part end
         if name=="HumanoidRootPart" then return root end
     end}
+    part.Parent,part.Name=char,"Torso"
+    root.Parent,root.Name=char,"HumanoidRootPart"
     local camera={ViewportSize={X=800,Y=600},WorldToViewportPoint=function(_,v) return {X=v.X,Y=0,Z=1},v.X==10 end}
     -- INSERT_RELIABLE_GUN_HELPER
+    State.IsGhostMurderer=function() return false end
+    local reticle={X=400,Y=300}
+    State.GunSelectionAnchor=function() return reticle end
     -- INSERT_VISIBLE
     local _,normal=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=false},true)
     local _,screen=visibleBodySamples(char,"Gun",vec(0),camera,nil,{Core=false},true,true)
@@ -382,8 +397,15 @@ do
     blockedMany[-shifts[1].X],blockedMany[-shifts[2].X]=true,true
     rays=0
     coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
+    check(coverage==0 and passes==3 and rays==5,
+        "automatic gun rejects two early misses when the central arrival window is incomplete")
+    blockedMany={}
+    blockedMany[-shifts[1].X],blockedMany[-shifts[5].X]=true,true
+    rays=0
+    coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
     check(coverage>0 and passes==3 and rays==5,
-        "automatic gun accepts three late timing rays after two early misses")
+        "automatic gun accepts central three intersecting rays despite two extreme misses")
+    blockedMany={[-shifts[1].X]=true,[-shifts[2].X]=true}
     blockedMany[-shifts[3].X]=true
     rays=0
     coverage,passes=gunTimingCoverage(vec(0),vec(10),shifts,{},3)
@@ -524,7 +546,10 @@ do
         Stats={StabRequests=0,SkippedKnifeThrows=0,KnifeRequests=0},IsPlayerExcluded=function(p) return p.Excluded end}
     local function character(x)
         local char={}
-        local part={Position=vec(x),IsA=function(_,k) return k=="BasePart" end}
+        local part={Position=vec(x),Size={X=2,Y=2,Z=1},Name="UpperTorso",
+            CanQuery=true,Transparency=0,IsA=function(_,k) return k=="BasePart" end,
+            CFrame={PointToObjectSpace=function(_,p) return vec(p.X-x) end}}
+        part.Parent=char
         function char:FindFirstChild(name)
             if name=="HumanoidRootPart" or name=="UpperTorso" then return part end
         end
@@ -624,7 +649,10 @@ do
         if releaseLost then return nil end
         local target=strict and preferred or releaseTarget
         if not target then return nil end
-        return frame(3),target.Name,{Player=target,Character=target.Character}
+        local torso=target.Character:FindFirstChild("UpperTorso")
+        local bodyPoint=torso.Position
+        return frame(bodyPoint.X),target.Name,{Player=target,Character=target.Character,
+            AimPart="UpperTorso",BodyPoint=bodyPoint,Position=bodyPoint}
     end
     local excludedPath=false
     State.ExcludedPlayerInShotPath=function() return excludedPath end
@@ -633,12 +661,17 @@ do
         assert(source=="ClickedStabAssist"); contacts+=1
     end
     local floorHit
-    local workspace={Raycast=function()
+    local workspace={Raycast=function(_,_,_,params)
         if floorHit=="error" then error("map is streaming") end
+        if params and params.FilterType=="Include" then
+            local hitPart=params.FilterDescendantsInstances
+                and params.FilterDescendantsInstances[1]
+            return hitPart and {Instance=hitPart} or nil
+        end
         return floorHit
     end}
     local RaycastParams={new=function() return {} end}
-    local Enum={RaycastFilterType={Exclude="Exclude"}}
+    local Enum={RaycastFilterType={Exclude="Exclude",Include="Include"}}
     local xyzMeta={}
     local function xyz(x,y,z) return setmetatable({X=x,Y=y,Z=z,Kind="Vector3"},xyzMeta) end
     xyzMeta.__sub=function(a,b) return xyz(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
@@ -648,6 +681,11 @@ do
     end
     local Vector3={new=xyz}
     local CFrame={new=function(point) return {Position=point,Kind="CFrame"} end}
+    local function reliableGunPart(name)
+        return name=="UpperTorso" or name=="Torso" or name=="LowerTorso"
+            or name=="Head" or name=="HumanoidRootPart"
+    end
+    -- INSERT_M_MODE_POLICY
     -- INSERT_THROW
     local ground=Vector3.new(30,0,0)
     local origin=Vector3.new(0,4,0)
@@ -692,7 +730,10 @@ do
     startThrow(r); releaseTarget=far; release()
     check(sends==2 and not State.LastRequest.ManualFallback and State.LastRequest.Target==far.Name
         and seenStrict==false and seenOnScreen==true,
-        "manual charge selects a fresh eligible aim candidate only at release")
+        ("manual charge selects release target (sends=%s fallback=%s target=%s screen=%s feedback=%s)")
+        :format(sends,tostring(State.LastRequest.ManualFallback),
+            tostring(State.LastRequest.Target),tostring(seenOnScreen),
+            tostring(State.KnifeFeedback and State.KnifeFeedback.Message)))
     r=record(); throwMove={1,2}; throwAimCalls=0; releaseTarget=near
     startThrow(r); release()
     check(sends==3 and throwAimCalls==3 and not State.LastRequest.ManualFallback
@@ -785,12 +826,30 @@ end
 do
     local State={Config={MagicBullet=true},Stats={SkippedGunShots=0,GunRequests=0},PendingGun={},
         Performance={LastSelectionMs=0}}
+    local env={}
+    local workspace={CurrentCamera={ViewportSize={X=800,Y=600}}}
+    State.GunAimAnchor=function() return {X=400,Y=300},"CameraCenter" end
+    State.GunRequiredTimingPasses=function(_,onScreenOnly)
+        return onScreenOnly and 3 or 5
+    end
+    State.GunTimingEvidenceValid=function(_,solution,required)
+        return solution~=nil and (solution.TimingPassed or 0)>=required
+            and (solution.TimingCoverage or 0)>=(required==5 and 1 or .6)
+    end
+    State.GunFinalCoverRequired=function() return false end
+    local function sampleMotion() end
     -- INSERT_MUZZLE
     local attachment={WorldPosition=vec(0),WorldCFrame=frame(0)}
     local root={FindFirstChild=function() return attachment end,AssemblyLinearVelocity=vec(0)}
     local own={FindFirstChild=function(_,name) return name=="HumanoidRootPart" and root end}
     local player={Character=own}
-    local target={Name="Murderer",Character={FindFirstChild=function() return nil end}}
+    local targetCharacter={}
+    local targetPart={Name="UpperTorso",Parent=targetCharacter,CanQuery=true,
+        IsA=function(_,class) return class=="BasePart" end}
+    function targetCharacter:FindFirstChild(name)
+        return name=="UpperTorso" and targetPart or nil
+    end
+    local target={Name="Murderer",Character=targetCharacter}
     local Players={FindFirstChild=function() return target end}
     local function alive() return true end
     local function roleFor() return "Murderer" end
@@ -798,6 +857,9 @@ do
     State.CanUseCombatWeapon=function(kind) return kind=="Knife" and roleFor(player)=="Murderer" end
     local function ready() return true end
     local function clearPath() return true end
+    local function sampleRayHitsBody() return true end
+    local RaycastParams={new=function() return {} end}
+    local Enum={RaycastFilterType={Include="Include"}}
     State.IsPlayerExcluded=function() return false end
     State.ExcludedPlayerInShotPath=function() return false end
     local payloadOrigin,predictionOrigin
@@ -827,17 +889,24 @@ do
             root.CFrame=movingFrame(root.Position.X)
             root.AssemblyLinearVelocity=vec(25)
         end
-        return frame(10),target.Name,{Player=target,Character=target.Character,BodyPoint=vec(9),TimingCoverage=coverage,TimingPassed=passes}
+        return frame(10),target.Name,{Player=target,Character=target.Character,
+            AimPart="UpperTorso",BodyPoint=vec(9),TimingCoverage=coverage,TimingPassed=passes}
     end
     local remote={IsA=function(_,kind) return kind=="RemoteEvent" end,
         FireServer=function(_,origin) payloadOrigin=origin.Position end}
     local item={Enabled=true,FindFirstChild=function() return remote end}
     local function record() return {Item=item,LastGun=-math.huge} end
     -- INSERT_PENDING_ACCOUNTING
+    -- INSERT_P_MODE_POLICY
     -- INSERT_GUN
     move=.1
-    check(sendGun(record()) and payloadOrigin==predictionOrigin and State.PendingGun[1].Origin==payloadOrigin,
-        "gun prediction, pending record and payload share the sampled origin")
+    local firstGunSent=sendGun(record())
+    check(firstGunSent and payloadOrigin==predictionOrigin
+        and State.PendingGun[1] and State.PendingGun[1].Origin==payloadOrigin,
+        ("gun prediction, pending record and payload share the sampled origin (sent=%s origin=%s predicted=%s reason=%s)")
+            :format(tostring(firstGunSent),tostring(payloadOrigin and payloadOrigin.X),
+                tostring(predictionOrigin and predictionOrigin.X),
+                tostring(State.LastGunSkip and State.LastGunSkip.Message)))
     move=1; calls=0; payloadOrigin=nil
     check(not sendGun(record()) and calls==2 and payloadOrigin==nil,
         "repeated muzzle movement cancels after one recalculation")

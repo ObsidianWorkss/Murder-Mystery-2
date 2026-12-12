@@ -36,6 +36,9 @@ local function fixture(mode)
     lobbyBase.Center=vector(1000,0,0)
     local own={Name="Own",UserId=1,Tools={}}; local enemy={Name="Other",UserId=2,Tools={}}
     for _,p in ipairs({own,enemy}) do
+        p.Attributes={}
+        function p:FindFirstChild(name) return nil end
+        function p:GetAttribute(name) return self.Attributes[name] end
         p.Character=node(p.Name,"Model",world)
         node("Humanoid","Humanoid",p.Character).Health=100
         node("HumanoidRootPart","BasePart",p.Character).Position=vector(0,0,0)
@@ -64,10 +67,18 @@ do
     check(c.Target(f.Own,f.Other,"Knife") and c.CanThrow(f.Own),"classic murderer retains knife assistance and throws")
     f.Roles("Murderer","Murderer")
     check(not c.Target(f.Own,f.Other,"Knife"),"same attacking role is excluded")
-    f.Roles("Innocent","Murderer");f.Own.Tools.Gun={}
-    check(c.Role(f.Own)=="Sheriff" and c.Target(f.Own,f.Other,"Gun"),"classic gun pickup still identifies the hero with stale innocent metadata")
+    f.Roles("Innocent","Murderer")
+    f.Own.Tools.Gun={FindFirstChild=function(_,name)
+        return name=="Shoot" and {IsA=function(_,kind) return kind=="RemoteEvent" end} or nil
+    end}
+    check(c.Role(f.Own)=="Hero" and c.Target(f.Own,f.Other,"Gun"),
+        "a real dropped Sheriff's gun identifies Hero without relabeling innocent opponents")
     f.Own.Tools.Gun=nil;f.Own.Tools.Knife={}
-    check(c.Role(f.Own)=="Murderer","classic knife fallback retained")
+    check(c.Role(f.Own)=="Innocent",
+        "explicit innocent metadata is not spoofed merely by a knife prop")
+    f.Round.PlayerData.Own=nil
+    check(c.Role(f.Own)=="Murderer",
+        "real knife ownership is a role fallback only when replicated metadata is missing")
     f.Round.PlayerData.Other={Dead=true,Role="Innocent"}
     check(c.Visible(f.Other) and not c.Alive(f.Other),"visual readiness does not inherit stale combat death flags")
     local root=f.Other.Character:FindFirstChild("HumanoidRootPart")
@@ -221,7 +232,8 @@ end
 local function nativeVisualFixture(layout)
     local f=fixture()
     local workspace,player=f.World,f.Own
-    local State={Config={ESP=true,CleanVisuals=false},Visuals={},GameContext=f.Context}
+    local State={Config={ESP=true,CleanVisuals=false},Visuals={},GameContext=f.Context,
+        IsGhostMurderer=function() return false end}
     f.State=State; f.Roster={f.Own,f.Other};f.Created=0
     workspace.CurrentCamera={CFrame={Position=vector(0,0,0)}}
     for _,p in ipairs(f.Roster) do

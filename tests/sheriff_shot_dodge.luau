@@ -12,6 +12,16 @@ end
 vecMeta.__sub = function(a, b)
 	return vec(a.X - b.X, a.Y - b.Y, a.Z - b.Z)
 end
+vecMeta.__add = function(a, b)
+	return vec(a.X + b.X, a.Y + b.Y, a.Z + b.Z)
+end
+vecMeta.__mul = function(a, b)
+	if type(a)=="number" then a,b=b,a end
+	return vec(a.X*b,a.Y*b,a.Z*b)
+end
+local typeof=function(value)
+	return getmetatable(value)==vecMeta and "Vector3" or type(value)
+end
 vecMeta.__index = function(v, key)
 	if key == "Magnitude" then
 		return math.sqrt(v.X * v.X + v.Y * v.Y + v.Z * v.Z)
@@ -26,7 +36,7 @@ vecMeta.__index = function(v, key)
 		end
 	end
 end
-local Vector3 = { new = vec }
+local Vector3 = { new = vec, zero=vec(0,0,0) }
 local gun = {
 	IsA = function(_, class)
 		return class == "Tool"
@@ -34,13 +44,17 @@ local gun = {
 }
 local hum = { Health = 100, Sit = false, PlatformStand = false }
 local sheriffHum = { Health = 100 }
-local ownRoot = { Position = vec(20, 0, 0) }
+local ownRoot = { Position = vec(20, 0, 0),AssemblyLinearVelocity=vec(0,0,0) }
 local sheriffRoot = { Position = vec(0, 0, 0), CFrame = { LookVector = vec(1, 0, 0) } }
 local useMuzzle = false
 local muzzle = {
+    WorldPosition=vec(0,1.25,0),
     WorldCFrame = {LookVector=vec(1,0,0)},
     IsA=function(_,kind) return kind=="Attachment" end,
 }
+function gun:FindFirstChild(name)
+    return useMuzzle and name=="GunRaycastAttachment" and muzzle or nil
+end
 function sheriffRoot:FindFirstChild(name)
     return useMuzzle and name=="GunRaycastAttachment" and muzzle or nil
 end
@@ -105,6 +119,7 @@ local heartbeat = {}
 local focusLost = {}
 local focusGained = {}
 local visible = true
+-- INSERT_SHERIFF_LANE_POLICY
 -- INSERT_SHERIFF_DODGE
 installSheriffShotDodge({
 	State = State,
@@ -148,9 +163,9 @@ inRound = false
 tick()
 check(calls == 0, "does not act outside the round")
 inRound = true
-gameMode = "Assassin"
+gameMode = "Infection"
 tick()
-check(calls == 0, "does not act in non-Classic modes")
+check(calls == 0, "does not act in unrelated team modes")
 gameMode = "Classic"
 armed = false
 tick()
