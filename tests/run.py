@@ -16,7 +16,9 @@ source = (root / "main.lua").read_text(encoding="utf-8")
 for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py",
         "run_triggerbot_performance.py","run_lag_trace.py","run_behavior_export.py",
         "run_behavior_archive.py","run_pm_offscreen_policy.py","run_slow_frame_backpressure.py",
-        "run_rl_learning.py"):
+        "run_rl_learning.py","run_knife_stab_contact_lifecycle.py",
+        "run_gun_late_response_lifecycle.py","run_gun_target_side_send.py",
+        "run_overhead_origin_candidates.py"):
     subprocess.run([sys.executable,str(root / "tests" / perf_test),
         "--luau",args.luau], check=True, timeout=75)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
@@ -416,6 +418,9 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     gun_send = (root / "tests" / "gun_target_side_send.luau").read_text(encoding="utf-8")
+    evidence_start=source.index("function State.GunRequiredTimingPasses(")
+    evidence_end=source.index("local function gunTimingCoverage(",evidence_start)
+    gun_send=gun_send.replace("-- INSERT_TIMING_EVIDENCE",source[evidence_start:evidence_end])
     start = source.index("local function targetSideStudLimit(")
     end = source.index("\ndo\n-- Bounded, paired blade-touch requests.", start)
     gun_send = gun_send.replace("-- INSERT_GUN_HANDLER", source[start:end])

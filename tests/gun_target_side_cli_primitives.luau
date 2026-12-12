@@ -11,6 +11,12 @@ vectorMeta.__index=function(self,key)
         local n=math.sqrt(self.X*self.X+self.Y*self.Y+self.Z*self.Z)
         return n>0 and v3(self.X/n,self.Y/n,self.Z/n) or v3(0,0,0)
     end
+    if key=="Cross" then
+        return function(a,b) return v3(a.Y*b.Z-a.Z*b.Y,a.Z*b.X-a.X*b.Z,a.X*b.Y-a.Y*b.X) end
+    end
+    if key=="Dot" then
+        return function(a,b) return a.X*b.X+a.Y*b.Y+a.Z*b.Z end
+    end
 end
 vectorMeta.__add=function(a,b) return v3(a.X+b.X,a.Y+b.Y,a.Z+b.Z) end
 vectorMeta.__sub=function(a,b) return v3(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end
@@ -23,7 +29,7 @@ end
 vectorMeta.__eq=function(a,b)
     return a.X==b.X and a.Y==b.Y and a.Z==b.Z
 end
-local Vector3={new=v3,zero=v3(0,0,0)}
+local Vector3={new=v3,zero=v3(0,0,0),xAxis=v3(1,0,0),yAxis=v3(0,1,0),zAxis=v3(0,0,1)}
 local Vector2={new=function(x,y) return {X=x,Y=y} end}
 local CFrame={}
 function CFrame.new(x,y,z)
@@ -39,3 +45,4 @@ local function typeof(value)
     return type(value)
 end
 local Enum={RaycastFilterType={Exclude="Exclude"}}
+Enum.RaycastFilterType.Include="Include"

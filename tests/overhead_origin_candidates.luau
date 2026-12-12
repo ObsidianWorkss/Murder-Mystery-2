@@ -103,8 +103,8 @@ local aroundCover=targetSideGunFrames(muzzle,body,character,10,false,true,true)
 check(#aroundCover==#overhead,
     "P-mode virtual gun origins remain eligible behind a wall blocking only the real muzzle corridor")
 for _,candidate in ipairs(aroundCover) do
-    check(candidate.MuzzleCorridorClear==false,
-        "P-mode tracks the blocked muzzle corridor for a safer real-muzzle fallback")
+    check(candidate.MuzzleCorridorClear==nil,
+        "P virtual origins defer real-muzzle validation until the final candidate is selected")
 end
 for _,candidate in ipairs(overhead) do
     check(candidate.MuzzleCorridorClear==true,

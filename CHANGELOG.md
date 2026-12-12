@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.102 — 2026-12-12
+
+- Cut redundant physics work from experimental P/M origin generation: P-mode now checks the actual muzzle-to-virtual-source corridor **once for its selected origin**, not separately for every candidate around every opponent. Normal muzzle-only shots still check every required path, and a blocked real muzzle cannot silently invalidate an otherwise clear experimental P source. Verified with source-extracted candidate, screen-policy and final gun-send tests; no unverified FPS multiplier claimed.
+- Fixed knife blade-sweep crashes and stale sweep timestamps when the local character disappears, its HumanoidRootPart streams out or its handle is unequipped during an active stab. The next valid weapon pose resumes with a fresh sweep origin.
+- Fixed an exception when a delayed GunFired reply arrives after the weapon handler's animation tracks have already been cleared. The server-correlated response now enters the shot log whether or not the animation remains available.
+- Unconfirmed/expired gun requests now preserve origin mode (including P experimental origin), target/shooter movement and selection timing. Unknown responses remain distinct from actual reported misses.
+- Restored the complete Luau regression suite, including the previously broken P gun-send integration fixture, active knife-sweep fixture and 36 updated P-shot checks. Added isolated tests for respawn/unequip blade safety and delayed gun-reply safety. Also included candidate generation regressions in the standard runner.
+- Server-side acceptance of displaced-origin shots remains unverified without a connected live game client; no client-side script can guarantee that the game server registers every hit.
+
 ## 1.0.0-rc.101 — 2026-12-12
 
 - Fixed a camera-lock acquisition/track discrepancy: a murderer could be visibly unobstructed to the camera but physically covered from the equipped gun's actual muzzle. Camera lock now checks both camera and muzzle paths at acquisition and on each tracking update, while still trying exposed lower-body parts. A temporarily missing muzzle pauses tracking; a missing muzzle at acquisition refuses the lock instead of binding to an unusable target.

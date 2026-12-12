@@ -2,8 +2,8 @@ local passed=0
 local function check(ok,message) assert(ok,message); passed+=1; print("PASS: "..message) end
 local now=100
 local os={clock=function() return now end}
-local good={Kind="Knife"}
-local bad={Kind="Knife"}
+local good={Kind="Knife",StabbingUntil=110}
+local bad={Kind="Knife",StabbingUntil=110}
 local State={WeaponHandlers={[good]=good,[bad]=bad},Stats={}}
 local goodChecks,badChecks=0,0
 local fail=true
@@ -38,4 +38,8 @@ check(badChecks==3 and goodChecks==15 and State.Stats.StabSweepErrors==1,
 State.WeaponHandlers[bad]=nil
 scanWeaponContacts()
 check(goodChecks==16 and badChecks==3,"removed weapon is never scanned again")
+good.StabbingUntil=now-.01
+scanWeaponContacts()
+check(goodChecks==16 and badChecks==3,
+    "idle knife with an expired stab window does not keep sweeping every frame")
 print(passed.." blade scan assertions passed")

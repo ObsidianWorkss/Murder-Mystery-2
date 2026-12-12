@@ -8,7 +8,9 @@ local target={Name="MockTarget"}
 local function shot(id,sentAt)
     return {ShotId=id,SentAt=sentAt,Target=target,OwnCharacter=player.Character,
         AimPart="Head",VelocitySource="sample",AimPoint={X=1},
-        TimingCoverage=1,TimingPassed=5,OnScreenOnly=true}
+        TimingCoverage=1,TimingPassed=5,OnScreenOnly=true,
+        OriginMode="TargetSideExperimental",ShooterSpeedAtFire=16,
+        TargetSpeedAtFire=22,SelectionMs=12.5}
 end
 table.insert(State.PendingGun,shot(1,1))
 table.insert(State.PendingGun,shot(2,3.5))
@@ -18,8 +20,13 @@ check(State.Stats.GunUnconfirmed==1 and #State.PendingGun==1,
 check(State.ShotLog[1].ShotId==1 and State.ShotLog[1].Status=="NoCorrelatedResponse"
     and State.ShotLog[1].SentAt==1 and State.ShotLog[1].Target==target.Name
     and State.ShotLog[1].TimingCoverage==1 and State.ShotLog[1].TimingPassed==5
-    and State.ShotLog[1].OnScreenOnly==true,
-    "unconfirmed log retains shot identity, timing checks and screen-only intent")
+    and State.ShotLog[1].OnScreenOnly==true
+    and State.ShotLog[1].Outcome=="Unknown"
+    and State.ShotLog[1].OriginMode=="TargetSideExperimental"
+    and State.ShotLog[1].ShooterSpeedAtFire==16
+    and State.ShotLog[1].TargetSpeedAtFire==22
+    and State.ShotLog[1].SelectionMs==12.5,
+    "unconfirmed P shot retains origin, movement, timing and unknown outcome without counting a miss")
 check(State.LastGunFeedback.Message=="Awaiting shot",
     "a stale timeout cannot erase newer in-flight shot feedback")
 expirePendingGun(6.6)

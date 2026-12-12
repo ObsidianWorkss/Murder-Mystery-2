@@ -17811,7 +17811,10 @@ local function recordUnconfirmedGun(pending,status)
     State.Stats.GunUnconfirmed += 1
     table.insert(State.ShotLog, {ShotId=pending.ShotId,SentAt=pending.SentAt,
         Target=pending.Target and pending.Target.Name,Confirmed=false,
-        Status=status,RequestedPoint=pending.AimPoint,
+        Status=status,Outcome="Unknown",OriginMode=pending.OriginMode,
+        ShooterSpeedAtFire=pending.ShooterSpeedAtFire,
+        TargetSpeedAtFire=pending.TargetSpeedAtFire,
+        SelectionMs=pending.SelectionMs,RequestedPoint=pending.AimPoint,
         Origin=pending.Origin,BodyPoint=pending.BodyPoint,
         HybridRaycast=pending.HybridRaycast,HybridOffsetStuds=pending.HybridOffsetStuds,
         AimPart=pending.AimPart,VelocitySource=pending.VelocitySource,
@@ -18086,7 +18089,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.101"
+State.Version = "1.0.0-rc.102"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -23988,7 +23991,10 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         State.LastGunOriginNotice=nil
         State.Stats.GunReplies += 1
         -- Show the firing animation only after the server reports a real shot.
-        local shootTrack = pending.Record and pending.Record.Tracks.Shoot
+        -- A late response may arrive after the weapon handler was unloaded
+        -- and its animation tracks cleared. The reply still belongs in the
+        -- shot log even when no animation can be played.
+        local shootTrack=pending.Record and pending.Record.Tracks and pending.Record.Tracks.Shoot
         if shootTrack then pcall(function() shootTrack:Play(0.1) end) end
         local responseTime = os.clock() - pending.SentAt
         -- Includes processing, transport and scheduling; cannot identify one-way latency.
@@ -24570,15 +24576,22 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
             -- direct access from the real weapon muzzle or knife handle.
             -- Ordinary shots retain the real-muzzle corridor requirement.
             -- The server may still reject a displaced shot origin.
-            local muzzleCorridorClear=originFree
-                and clearPath(muzzleFrame.Position,origin,targetCharacter,true,true)
+            -- P/M allow a virtual source even when its corridor from the
+            -- equipped weapon is blocked. Checking that corridor for every
+            -- discarded candidate creates up to a dozen unnecessary rays
+            -- per opponent. Resolve it once for the selected P origin below.
+            local muzzleCorridorClear
+            if originFree and not allowObstructedMuzzle then
+                muzzleCorridorClear=clearPath(muzzleFrame.Position,origin,
+                    targetCharacter,true,true)
+            end
             if originFree and (allowObstructedMuzzle or muzzleCorridorClear)
                 and clearPath(bodyPosition,origin-direction*.25,targetCharacter,true,true)
                 and clearPath(origin,bodyPosition,targetCharacter,true,true) then
                 table.insert(candidates,{Frame=CFrame.lookAt(origin,bodyPosition),
                     Studs=distance,Overhead=overhead==true,
                     BehindTarget=behindTarget==true,
-                    MuzzleCorridorClear=muzzleCorridorClear==true})
+                    MuzzleCorridorClear=muzzleCorridorClear})
             end
         end
     end
@@ -25132,7 +25145,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                                 scan.SelectedOverhead=candidate.Overhead==true
                                 alternateFrame,alternateTarget,alternateName,alternateSolution=
                                     candidate.Frame,CFrame.new(solution.Position),other.Name,solution
-                                alternateMuzzleBlocked=candidate.MuzzleCorridorClear==false
+                                alternateMuzzleBlocked=candidate.MuzzleCorridorClear~=nil
+                                    and not candidate.MuzzleCorridorClear or nil
                                 scan.SelectedDirectBodyRay=false
                             end
                             break
@@ -25161,7 +25175,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             local candidate=selected.Candidate
             alternateFrame,alternateTarget,alternateName,alternateSolution=
                 candidate.Frame,CFrame.new(selected.Solution.Position),selected.Target.Name,selected.Solution
-            alternateMuzzleBlocked=candidate.MuzzleCorridorClear==false
+            alternateMuzzleBlocked=candidate.MuzzleCorridorClear~=nil
+                and not candidate.MuzzleCorridorClear or nil
             scan.SelectedStuds=candidate.Studs
             scan.SelectedOverhead=candidate.Overhead==true
             scan.SelectedDirectBodyRay=true
@@ -25281,6 +25296,12 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
+    if alternateFrame and alternateMuzzleBlocked==nil then
+        -- One real-muzzle test for the chosen alternate origin, rather than
+        -- a redundant test for every rejected overhead/side candidate.
+        alternateMuzzleBlocked=not clearPath(muzzleFrame.Position,
+            alternateFrame.Position,solution and solution.Character,true,true)
+    end
     -- A virtual origin behind the shooter's cover is useful when the real
     -- muzzle has no shot. If the actual muzzle *does* have a qualified body
     -- ray, preserve that server-plausible path instead of replacing it with
@@ -25950,13 +25971,23 @@ local function scanStabContacts(record)
         return
     end
     if (not State.Config.StabSweep and not record.AuraStab) or record.Kind ~= "Knife" or not ready(record)
-        or os.clock() > record.StabbingUntil then record.BladeFrame = nil; return end
-    local handle = record.Item:FindFirstChild("Handle")
-    if not handle or not handle:IsA("BasePart") then return end
+        or os.clock() > record.StabbingUntil then
+        record.BladeFrame,record.BladeTime=nil,nil
+        return
+    end
+    -- Character removal and weapon unequip may occur between the earlier
+    -- ready check and this per-frame physics pass. Never retain a previous
+    -- blade pose that could be swept from a different character on re-equip.
+    local ownCharacter=player.Character
+    local ownRoot=ownCharacter and ownCharacter:FindFirstChild("HumanoidRootPart")
+    local handle=record.Item and record.Item:FindFirstChild("Handle")
+    if not ownRoot or not handle or not handle:IsA("BasePart") then
+        record.BladeFrame,record.BladeTime=nil,nil
+        return
+    end
     local frame, now = handle.CFrame, os.clock()
     local previous, previousTime = record.BladeFrame, record.BladeTime
     record.BladeFrame, record.BladeTime = frame, now
-    local ownRoot = player.Character:FindFirstChild("HumanoidRootPart")
     local visibleParts = {}
     for _, other in ipairs(Players:GetPlayers()) do
         local char = other.Character

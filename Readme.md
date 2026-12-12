@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.101-7499ff" alt="Version 1.0.0-rc.101">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.102-7499ff" alt="Version 1.0.0-rc.102">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.101.** Camera lock now checks the actual gun-muzzle route before acquiring and while tracking an opponent; blocked or unavailable gun origins never rotate the camera into an unusable shot. Expanded virtual gun-hitbox acquisition ignores locally hidden body geometry, rather than treating it as visible. Exact-source regression coverage for Sheriff Dodge, camera lock, fake-lag animation, crosshair rays and other combat policies has been repaired and expanded. The rc.100 gun trigger, P-mode selection, knife behavior, protected-player rules and rc.99 stall protections remain. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.102.** P/M alternate-origin searches no longer waste a real-muzzle visibility ray on every unused candidate: the selected P origin gets that check once, while normal gun shots retain their full path checks and P still works with a covered muzzle. Active knife contact scans now handle respawn, missing roots and lost handles without replaying stale blade positions. Late gun replies remain auditable after animation cleanup; unanswered P shots retain their experimental origin and timing data as unknown outcomes, not fabricated misses. The full source-extracted Luau regression suite now passes, including repaired P-mode gun-send and overhead-origin fixtures. Real game-server hits are still authoritative. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
