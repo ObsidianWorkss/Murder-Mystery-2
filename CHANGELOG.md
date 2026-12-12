@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.106 — 2026-12-12
+
+- Hardened Sheriff gun and knife selection against missing screen projections, NaN and infinite cursor/viewport coordinates. The scorer now fails closed for invalid samples instead of throwing or contaminating the rank ordering, preserving all valid ordinary and P/M scores.
+- Hardened the shared P/M alternate-origin candidate engine against NaN/infinite target and muzzle coordinates, and degenerate nonfinite travel. It exits before direction normalization, CFrame.lookAt, or integer coordinate hashing can produce invalid geometry or an exception.
+- Removed repeated vector-length and direction computations inside each alternate-origin candidate search without changing its validated origin set, range/corridor checks, mode isolation or server-authoritative outcome.
+- Added source-extracted, red-to-green malformed-geometry/aim-score regression coverage. Strengthened the test that ordinary alternate-origin candidates require their muzzle and body corridor validations; it previously asserted merely that some test path had been checked.
+- Astra independently reviewed mathematical limits: no client-only method can prove a guaranteed server-accepted hit when authoritative state, collision or latency remains unknown.
+
 ## 1.0.0-rc.105 — 2026-12-12
 
 - Corrected M-mode knife targeting's mixed-coordinate ranking: previously visible opponents were scored by pixels to the mouse, while offscreen opponents received a 1,000,000-point penalty plus world distance. Unrestricted M-mode now compares both using actual world distance even without a usable cursor. Normal knife modes, regular reticle selection and P-mode gun scoring remain unchanged.

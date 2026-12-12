@@ -87,8 +87,11 @@ for _,candidate in ipairs(closeMagic) do
     check(candidate.Studs>=3 and candidate.Frame.Position~=nil,
         "close target candidate preserves a bounded minimum projectile path")
 end
+local beforeNormalPaths=pathChecks
 local normal=targetSideGunFrames(muzzle,body,character,10,false,false)
 check(#normal>=8,"standard candidate generator retains its old options")
+check(pathChecks-beforeNormalPaths>=#normal*3,
+    "each accepted ordinary candidate requires a clear muzzle corridor and both body/source rays")
 for _,item in ipairs(normal) do
     check(not item.Overhead and item.Frame.Position.Y==0,
         "opted-out candidates cannot secretly move to an overhead origin")
@@ -205,6 +208,32 @@ check(#targetSideGunFrames(muzzle,body,nil,10,false,true)==0,
     "a missing target is rejected")
 check(#targetSideGunFrames(muzzle,Vector3.new(3,0,0),character,10,false,true)==0,
     "an invalid near-contact origin is rejected")
-check(pathChecks>0,"real path validation runs for every eligible candidate")
+for _,bad in ipairs({0/0,math.huge,-math.huge}) do
+    for _,axis in ipairs({"X","Y","Z"}) do
+        local p=Vector3.new(30,0,0)
+        p[axis]=bad
+        local ok,results=pcall(targetSideGunFrames,muzzle,p,character,10,false,true,true,true,true)
+        check(ok and #results==0,
+            "invalid/nonfinite alternate geometry is rejected before direction normalization")
+        local malformed=CFrame.new(0,0,0)
+        malformed.Position[axis]=bad
+        ok,results=pcall(targetSideGunFrames,malformed,body,character,10,false,true,true,true,true)
+        check(ok and #results==0,
+            "nonfinite alternate muzzle data cannot throw during coordinate hashing")
+    end
+end
+for _,bad in ipairs({"corrupt",false}) do
+    local invalidBody=Vector3.new(30,0,0)
+    invalidBody.X=bad
+    local ok,origins=pcall(targetSideGunFrames,muzzle,invalidBody,character,10,false,true,true,true,true)
+    check(ok and #origins==0,
+        "malformed nonnumeric target coordinates do not interrupt candidate validation")
+    local invalidFrame=CFrame.new(0,0,0)
+    invalidFrame.Position.X=bad
+    ok,origins=pcall(targetSideGunFrames,invalidFrame,body,character,10,false,true,true,true,true)
+    check(ok and #origins==0,
+        "malformed nonnumeric muzzle coordinates do not interrupt candidate validation")
+end
+check(pathChecks>0,"source-extracted alternate candidate engine exercised geometry checks")
 
 print(("Overhead candidate tests passed: %d"):format(checks))

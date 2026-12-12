@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.105"
+State.Version = "1.0.0-rc.106"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -22759,8 +22759,14 @@ function State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistanc
         return visible and worldDistance or nil
     end
     if not cursor then return nil end
-    return visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
-        or (1000000+worldDistance)
+    if type(cursor.X)~="number" or type(cursor.Y)~="number"
+        or cursor.X~=cursor.X or cursor.Y~=cursor.Y
+        or math.abs(cursor.X)==math.huge or math.abs(cursor.Y)==math.huge then return nil end
+    if not visible then return 1000000+worldDistance end
+    if not screen or type(screen.X)~="number" or type(screen.Y)~="number"
+        or screen.X~=screen.X or screen.Y~=screen.Y
+        or math.abs(screen.X)==math.huge or math.abs(screen.Y)==math.huge then return nil end
+    return (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
 end
 function State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
     -- M-only 360-degree selection must not mix world units for hidden targets
@@ -22768,8 +22774,13 @@ function State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDista
     -- remains cursor-relative when M is disabled or screen-only is requested.
     if State.Config.KnifeTargetSideShot and not onScreenOnly then return worldDistance end
     if not cursor then return nil end
+    if type(cursor.X)~="number" or type(cursor.Y)~="number"
+        or cursor.X~=cursor.X or cursor.Y~=cursor.Y
+        or math.abs(cursor.X)==math.huge or math.abs(cursor.Y)==math.huge then return nil end
     if visible then
-        if not screen then return nil end
+        if not screen or type(screen.X)~="number" or type(screen.Y)~="number"
+            or screen.X~=screen.X or screen.Y~=screen.Y
+            or math.abs(screen.X)==math.huge or math.abs(screen.Y)==math.huge then return nil end
         return (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
     end
     return 1000000+worldDistance
@@ -24575,32 +24586,46 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
     allowDistantSource,allowOverhead,allowObstructedMuzzle,allowCloseTarget,allowBehindTarget)
     if typeof(muzzleFrame)~="CFrame" or typeof(bodyPosition)~="Vector3"
         or not targetCharacter then return {} end
-    local travel=bodyPosition-muzzleFrame.Position
+    -- Invalid streamed/forecast geometry must be rejected before Unit,
+    -- CFrame.lookAt or integer coordinate hashing can raise or produce NaN.
+    local muzzlePosition=muzzleFrame.Position
+    if typeof(muzzlePosition)~="Vector3" then return {} end
+    for index=1,2 do
+        local point=index==1 and muzzlePosition or bodyPosition
+        if type(point.X)~="number" or type(point.Y)~="number" or type(point.Z)~="number"
+            or point.X~=point.X or point.Y~=point.Y or point.Z~=point.Z
+            or math.abs(point.X)==math.huge or math.abs(point.Y)==math.huge
+            or math.abs(point.Z)==math.huge then return {} end
+    end
+    local travel=bodyPosition-muzzlePosition
+    local travelDistance=travel.Magnitude
+    if travelDistance~=travelDistance or travelDistance==math.huge then return {} end
     local uncapped=State.Config.UnlimitedCombatRange==true
-    if travel.Magnitude<(allowCloseTarget and .75 or 6) or travel.Magnitude>(uncapped and COMBAT_QUERY_LIMIT
+    if travelDistance<(allowCloseTarget and .75 or 6) or travelDistance>(uncapped and COMBAT_QUERY_LIMIT
         or (allowDistantSource and 5500 or 1500)) then return {} end
     local maxStuds=targetSideEffectiveLimit(maxDistance)
     -- Prefer the configured offset, then try a shorter shot or a sideways
     -- origin when the first clear ray fails the local aim calculation.
     -- Never send multiple requests just to probe server acceptance.
+    local forwardDirection=travel.Unit
     local side=Vector3.new(-travel.Z,0,travel.X)
     side=side.Magnitude>.001 and side.Unit or Vector3.new(1,0,0)
     -- Avoid placing a source thousands of studs sideways for a nearby
     -- opponent. Start with short, reliable offsets even in unlimited mode.
     if uncapped then
-        maxStuds=math.min(maxStuds,math.max(3,math.floor(travel.Magnitude-2)),
+        maxStuds=math.min(maxStuds,math.max(3,math.floor(travelDistance-2)),
             COMBAT_QUERY_LIMIT-.5)
     end
-    local forward=math.min(maxStuds,math.max(3,math.floor(travel.Magnitude-2)))
+    local forward=math.min(maxStuds,math.max(3,math.floor(travelDistance-2)))
     local middle=math.max(3,math.floor(forward*.6+.5))
     local sideMiddle=math.max(3,math.floor(maxStuds*.6+.5))
     local directions=uncapped and {
-        {travel.Unit,math.min(10,forward)},{travel.Unit,math.min(100,forward)},
-        {travel.Unit,forward},{side,math.min(10,maxStuds)},{-side,math.min(10,maxStuds)},
+        {forwardDirection,math.min(10,forward)},{forwardDirection,math.min(100,forward)},
+        {forwardDirection,forward},{side,math.min(10,maxStuds)},{-side,math.min(10,maxStuds)},
         {side,math.min(100,maxStuds)},{-side,math.min(100,maxStuds)},
         {side,maxStuds},{-side,maxStuds},
     } or {
-        {travel.Unit,forward},{travel.Unit,middle},{travel.Unit,3},
+        {forwardDirection,forward},{forwardDirection,middle},{forwardDirection,3},
         {side,maxStuds},{-side,maxStuds},{side,sideMiddle},{-side,sideMiddle},
         {side,3},{-side,3},
     }
@@ -24619,7 +24644,7 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
         local origin=bodyPosition-direction*distance
         local key=("%d/%d/%d"):format(math.floor(origin.X*100+.5),
             math.floor(origin.Y*100+.5),math.floor(origin.Z*100+.5))
-        if not seen[key] and (direction~=travel.Unit or distance<travel.Magnitude-1) then
+        if not seen[key] and (direction~=forwardDirection or distance<travelDistance-1) then
             seen[key]=true
             -- Reverse ray catches visible geometry even when an alternate
             -- origin would start inside cover. Use the SAME invisible-hitbox
@@ -24689,7 +24714,7 @@ local function targetSideGunFrames(muzzleFrame,bodyPosition,targetCharacter,maxD
         -- LOCAL paths; the server still decides whether a displaced source
         -- and any eventual hit are accepted.
         for _,distance in ipairs({3,math.min(10,maxStuds),math.min(30,maxStuds)}) do
-            tryDirection(-travel.Unit,distance,false,true)
+            tryDirection(-forwardDirection,distance,false,true)
         end
     end
     for _,choice in ipairs(directions) do

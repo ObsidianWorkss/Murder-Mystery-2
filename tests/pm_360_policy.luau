@@ -41,6 +41,26 @@ check(State.GunSelectionScore(true,false,nil,{X=0,Y=0},42)==1000042,
     "ordinary gun selection retains its offscreen cursor penalty")
 check(State.GunSelectionScore(true,false,nil,nil,42)==nil,
     "ordinary gun selection still rejects an unavailable reticle")
+local okMalformed,missingScreen=pcall(State.GunSelectionScore,
+    true,true,nil,{X=100,Y=100},42)
+check(okMalformed and missingScreen==nil,
+    "ordinary gun selection rejects a missing viewport projection without interrupting the scan")
+local okNonfinite,invalidScreen=pcall(State.GunSelectionScore,
+    true,true,{X=0/0,Y=100},{X=100,Y=100},42)
+check(okNonfinite and invalidScreen==nil,
+    "gun selection rejects nonfinite projected coordinates rather than corrupting target ranking")
+local okCursor,invalidCursor=pcall(State.GunSelectionScore,
+    true,true,{X=100,Y=100},{X=math.huge,Y=100},42)
+check(okCursor and invalidCursor==nil,
+    "gun selection rejects nonfinite cursor coordinates")
+local okInvalidType,invalidType=pcall(State.GunSelectionScore,
+    true,true,{X=100,Y=100},{X="corrupt",Y=100},42)
+check(okInvalidType and invalidType==nil,
+    "gun selection rejects malformed nonnumeric cursor coordinates without an exception")
+okInvalidType,invalidType=pcall(State.GunSelectionScore,
+    true,true,{X="corrupt",Y=100},{X=100,Y=100},42)
+check(okInvalidType and invalidType==nil,
+    "gun selection rejects malformed nonnumeric projection coordinates without an exception")
 State.GunSelectionAnchor=function() return nil end
 local viewport={ViewportSize={X=640,Y=480}}
 State.Config.GunTriggerMode="Full screen"
@@ -73,6 +93,12 @@ check(State.KnifeSelectionScore(true,true,{X=1,Y=2},nil,42)==nil,
     "manual screen-only knife aim never invents cursor input")
 check(State.KnifeSelectionScore(true,true,nil,{X=10,Y=20},42)==nil,
     "malformed on-screen knife projection safely rejects a missing screen point")
+check(State.KnifeSelectionScore(true,true,{X=0/0,Y=5},{X=0,Y=0},42)==nil,
+    "knife selection safely rejects nonfinite viewport projection")
+okInvalidType,invalidType=pcall(State.KnifeSelectionScore,
+    true,true,{X="corrupt",Y=5},{X=0,Y=0},42)
+check(okInvalidType and invalidType==nil,
+    "knife selection rejects malformed nonnumeric viewport coordinates without an exception")
 State.Config.KnifeTargetSideShot=false
 check(State.KnifeSelectionScore(false,false,{X=10,Y=20},{X=10,Y=20},24)==1000024,
     "turning M off restores normal offscreen knife cursor ranking")
