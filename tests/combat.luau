@@ -636,7 +636,12 @@ do
     local item={FindFirstChild=function(_,name) return name=="Events" and events or name=="Handle" and handle end,
         GetAttribute=function() return 1 end}
     local function stopTracks() end
-    local function playTrack() if failAnimation then error("mock animation failure") end end
+    local function playTrack(_,animation)
+        if failAnimation==true
+            or failAnimation=="AfterThrow" and animation=="ThrowKnife" then
+            error("mock animation failure")
+        end
+    end
     local function record()
         return {Item=item,Kind="Knife",LastStab=-math.huge,LastThrow=-math.huge,ThrowToken=0,StabbingUntil=0}
     end
@@ -876,6 +881,43 @@ do
     knifeFeedback("Equip a ready knife to throw")
     check(State.KnifeFeedback~=cooldownFeedback,
         "a new non-cooldown error creates a distinct feedback event")
+    -- A deliberately manual E/right-click with M enabled must not disappear
+    -- merely because every experimental target-side candidate is blocked.
+    -- Automatic selected-player attacks must still refuse cursor fallback.
+    local originalMagicSelector=targetSideKnifeThrow
+    targetSideKnifeThrow=function()
+        State.LastKnifeTargetSideScan={Selected=false}
+        return nil
+    end
+    State.Config.KnifeTargetSideShot=true
+    acquired=nil;releaseLost=true;releaseTarget=nil
+    sends=0
+    r=record();startThrow(r);release()
+    check(sends==1 and not r.Charging and State.LastRequest.ManualFallback
+        and State.LastRequest.Target==nil,
+        "manual M-mode knife releases toward native cursor when no experimental assisted route qualifies")
+    check(State.LastKnifeTargetSideScan.DispatchStatus
+        =="Manual cursor throw sent; server outcome unknown",
+        "an M-mode manual fallback is reported as a cursor shot, not a guaranteed assisted hit")
+    excludedPath=true
+    r=record();startThrow(r);release()
+    excludedPath=false
+    check(sends==1 and not r.Charging,
+        "manual M-mode cursor fallback still rejects a protected player in the projectile path")
+    check(State.LastKnifeTargetSideScan.DispatchStatus=="Cancelled before dispatch",
+        "blocked manual M-mode release is correctly diagnosed as never dispatched")
+    failAnimation="AfterThrow"
+    r=record();startThrow(r);release()
+    failAnimation=false
+    check(sends==2 and r.LastThrow==now and not r.Charging
+        and State.LastKnifeTargetSideScan.DispatchStatus
+            =="Request sent; local effects failed",
+        "a real native cursor throw remains sent and on cooldown if the final local animation fails")
+    r=record();startThrow(r,near,true);release()
+    check(sends==2 and not r.Charging and r.LastThrow==-math.huge,
+        "strict selected-player M-mode still cannot send an unverified manual cursor fallback")
+    targetSideKnifeThrow=originalMagicSelector
+    State.Config.KnifeTargetSideShot=false
 end
 
 do

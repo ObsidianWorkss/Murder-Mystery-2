@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.108 — 2026-12-12
+
+- Reverted the two unverified rc.107 behavioral changes after reports of repeated aim-without-release. Restored the original precharge target sampling and 550 ms automatic retry gate; Astra's read-only comparison found the 180 ms retry could make an existing charge/cancel failure recur more visibly, while removal of the first sample was not demonstrated to improve real hit acceptance.
+- Fixed an independently reproducible manual-throw bug: with M-mode enabled, an unsuccessful alternate-origin search would force a target-assisted fallback even for explicit E/right-click inputs, cancelling a throw rather than allowing the native cursor path. Manual throws can now fall back to the cursor; selected-player automation and bystander exclusion remain protected.
+- Corrected diagnostic reporting: a native cursor request is not described as an assisted shot, and a request already dispatched before a sound/animation failure is not labelled as cancelled before dispatch.
+- Expanded regression coverage: full production Luau knife lifecycle tests confirm M/manual cursor fallback, protected-player rejection, and strict M no-fallback. Source-extracted charge/cancel tests verify actual retry timing boundaries, role exclusion, stale tokens and post-dispatch status. Actual in-game hit rate remains unmeasured.
+
 ## 1.0.0-rc.107 — 2026-12-12
 
 - Fixed a wasted precharge full-body target solve for explicitly selected, valid M-mode knife targets. Their first prediction is now made from the fresh release-time pose; ordinary knife aim and automatic target-eligibility guards remain unchanged.

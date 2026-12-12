@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.107"
+State.Version = "1.0.0-rc.108"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -26884,29 +26884,9 @@ local function knifeLimbReleaseEvidence(origin,point,solution)
     return ok and hit~=nil and hit.Instance==part,
         "predicted limb ray no longer intersects current body"
 end
--- A moving opponent can cross a narrow valid projectile window during the
--- charge animation. Recheck motion-only cancellations promptly, but never
--- retry on every Heartbeat; eligibility changes and unexpected errors retain
--- the old conservative pause.
-local knifeRapidRetryReasons={
-    "no safe target from real knife handle",
-    "target no longer clear",
-    "charged target or moving knife muzzle not stable",
-    "no safe real-handle target after moving",
-    "knife muzzle moved after final aim",
-    "locked target moved during release",
-    "handle moved after final knife prediction",
-    "target or firing path changed",
-    "actual knife handle moved during alternate-origin scan",
-    "final predicted ray no longer intersects target body",
-    "locked attack lost its predicted body target",
-    "knife handle moved during final validation",
-}
-local function knifeThrowRetrySeconds(message)
-    if type(message)~="string" then return .55 end
-    for _,reason in ipairs(knifeRapidRetryReasons) do
-        if message:find(reason,1,true) then return .18 end
-    end
+-- Repeated charges against unchanged predicted cover are costly and confusing.
+-- Restore the conservative fixed backoff while recording cancellation reasons.
+local function knifeThrowRetrySeconds()
     return .55
 end
 local function startThrow(record, preferred, strict, canRelease)
@@ -26935,13 +26915,10 @@ local function startThrow(record, preferred, strict, canRelease)
     -- time. Manual E/right-click must not inherit a transient target lock:
     -- native knife input can release normally even if that player moves away.
     local experimental=State.Config.KnifeTargetSideShot and State.Config.KnifeAim
+    local chosen=strict and State.Config.KnifeAim
+        and chooseTarget("Knife",handle.Position,record.Item,preferred,true)
     local deferred=strict and experimental and preferred and alive(preferred)
         and not State.IsPlayerExcluded(preferred) and State.IsCombatTarget("Knife",preferred)
-    -- M-mode's locked target is re-solved at release using its current pose.
-    -- A full prediction at charge start is duplicate work, adds frame delay
-    -- and cannot validate the later trajectory of a fast-moving opponent.
-    local chosen=strict and State.Config.KnifeAim and not deferred
-        and chooseTarget("Knife",handle.Position,record.Item,preferred,true)
     if not chosen and strict and not deferred then
         State.Stats.SkippedKnifeThrows += 1
         knifeFeedback("No clear throw target"); return false
@@ -26974,7 +26951,8 @@ local function startThrow(record, preferred, strict, canRelease)
             end
         end
         if magicScan then
-            magicScan.DispatchStatus="Cancelled before dispatch"
+            magicScan.DispatchStatus=sent and "Request sent; local effects failed"
+                or "Cancelled before dispatch"
             magicScan.DispatchReason=message
         end
         pcall(stopTracks,record)
@@ -27021,9 +26999,10 @@ local function startThrow(record, preferred, strict, canRelease)
                 else
                     -- The optional displaced-origin experiment may fail even
                     -- when the *actual equipped handle* has a clean throw.
-                    -- Allow only a *validated enemy-assisted* real-handle
-                    -- fallback, never an unrestricted cursor throw in M-mode.
-                    requireAssistedHandle=true
+                    -- Automatic target-locked attacks still need a validated
+                    -- opponent. A deliberate manual click may instead use
+                    -- its native cursor direction when M-mode has no lane.
+                    requireAssistedHandle=strict==true
                     if magicScan then
                         magicScan.FallbackHandle=true
                         magicScan.DispatchStatus="Checking the actual equipped handle"
@@ -27277,9 +27256,11 @@ local function startThrow(record, preferred, strict, canRelease)
             sent=true
             record.ThrowRetryAt=0
             if magicScan then
-                magicScan.DispatchStatus=usingAlternate
-                    and "Alternate-origin request sent; server outcome unknown"
-                    or "Real-handle fallback request sent; server outcome unknown"
+                magicScan.DispatchStatus=manual and
+                    "Manual cursor throw sent; server outcome unknown"
+                    or usingAlternate and
+                    "Alternate-origin request sent; server outcome unknown"
+                    or "Real-handle assisted request sent; server outcome unknown"
                 magicScan.RequestedAt=os.clock()
             end
             record.Charging=false

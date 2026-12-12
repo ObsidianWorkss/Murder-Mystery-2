@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.107-7499ff" alt="Version 1.0.0-rc.107">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.108-7499ff" alt="Version 1.0.0-rc.108">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.107.** Improved knife-throw recovery against rapidly moving or unpredictable opponents. M-mode's selected-player charge no longer wastes an expensive initial body prediction that must be repeated at release; the current body position is selected at release instead. A changed target pose, blocked predicted lane or drifting weapon origin now permits a new checked charge after a bounded 180 ms pause instead of the previous fixed 550 ms. Unexpected errors and target-eligibility changes retain the conservative pause, normal manual knife input is unchanged, and full wall/body/excluded-player checks still apply. A client cannot predict arbitrary future movement or guarantee server-accepted hits. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.108.** Rolled back the unverified rc.107 knife-charge and 180 ms retry changes after reports of repeated aim/cancel loops. M-mode's original selected-player precharge check and 550 ms retry interval are restored. Fixed a separate confirmed manual-control bug: with M enabled and no verified alternate or handle-based trajectory, an E/right-click throw was being cancelled instead of falling back to the native cursor. Manual input now releases toward the cursor in that case, while selected-player automation still refuses unvalidated shots and protected-player paths. Dispatch/cancellation telemetry now distinguishes the actual result. These changes do not guarantee a hit against unpredictable movement. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
