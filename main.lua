@@ -17715,6 +17715,7 @@ do
 end
 local previousMode = {AimMode = env.MM2Assist and env.MM2Assist.AimMode,
     GunTriggerEnabled = previousConfig and previousConfig.Triggerbot == true,
+    KnifeTriggerEnabled = previousConfig and previousConfig.KnifeTriggerbot == true,
     SheriffDodgeEnabled = env.MM2Assist and env.MM2Assist.SheriffShotDodge
         and env.MM2Assist.SheriffShotDodge.Enabled,
     SheriffDodgeRange = env.MM2Assist and env.MM2Assist.SheriffShotDodge
@@ -18021,6 +18022,7 @@ if previousConfig and previousConfig.FakeLagWalkSpeed==nil
 end
 -- Previous Destroy() deliberately stops its triggerbot, mutating previousConfig.
 if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end
+if previousMode.KnifeTriggerEnabled then State.Config.KnifeTriggerbot = true end
 if previousMode.AimMode == "CameraAndCursorLock" then State.Config.Aim = true end
 if State.Config.AuraReachVersion~="Burst1000" then
     if State.Config.AuraReachVersion~="Extended200" and State.Config.AuraReachVersion~="Unified200"
@@ -18089,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.102"
+State.Version = "1.0.0-rc.103"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -33863,18 +33865,22 @@ local installTriggerbot=function(C)
         return (frame.Position-rejection.Frame.Position).Magnitude>.3
             or frame.LookVector:Dot(rejection.Frame.LookVector)<.9998
     end
-    local function reject(item,now)
+    local function reject(item,now,kind)
         local camera=world.CurrentCamera
         local char=player.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
         -- A moving target can emerge from cover even while the camera and
         -- shooter are stationary. Record its root without resampling bodies.
+        -- Knife rejection must observe knife-eligible opponents too: the old
+        -- gun-only filter left knife-only mode blind to motion for 25 ms.
+        kind=kind=="Knife" and "Knife" or "Gun"
         local targets={}
-        if C.Players and C.IsTarget and State.Config.Triggerbot then
+        if C.Players and C.IsTarget and (kind=="Gun" and State.Config.Triggerbot
+            or kind=="Knife" and State.Config.KnifeTriggerbot) then
             for _,other in ipairs(C.Players:GetPlayers()) do
                 local enemyRoot=other.Character and other.Character:FindFirstChild("HumanoidRootPart")
                 if other~=player and enemyRoot and C.Alive(other)
-                    and not State.IsPlayerExcluded(other) and C.IsTarget("Gun",other) then
+                    and not State.IsPlayerExcluded(other) and C.IsTarget(kind,other) then
                     table.insert(targets,{Player=other,Root=enemyRoot,Position=enemyRoot.Position,
                         Velocity=enemyRoot.AssemblyLinearVelocity})
                 end
@@ -33971,6 +33977,8 @@ local installTriggerbot=function(C)
         bot.LastScanMs,bot.ScanMsTotal=elapsed,bot.ScanMsTotal+elapsed
         bot.TimedScans+=1
         bot.MaxScanMs=math.max(bot.MaxScanMs,elapsed)
+        bot.LastGunPolicy={P=State.Config.TargetSideShot==true,
+            Mode=State.Config.GunTriggerMode,FOV=State.Config.TriggerbotFOV}
         -- A slow miss can cost several render frames (45 ms observed live).
         -- Rate-limit only repeated expensive automatic scans, not manual
         -- clicks, inexpensive scans or the gun's normal 1.5-second cooldown.
@@ -33987,7 +33995,6 @@ local installTriggerbot=function(C)
             reset("Paused: menu, chat or window focus")
             return
         end
-        if not State.Config.Aim then reset("Turn on Aim assist"); return end
         if (State.Invis and State.Invis.Busy)
             or (State.ExperimentalInvis and State.ExperimentalInvis.Busy)
             or (State.Fling and State.Fling.Active) or (State.FlingQueue and State.FlingQueue.Active) then
@@ -34004,6 +34011,7 @@ local installTriggerbot=function(C)
         end
         if kind=="Gun" then
             if not State.Config.Triggerbot then reset("Gun triggerbot off"); return end
+            if not State.Config.Aim then reset("Turn on Aim assist"); return end
             if not State.Config.MagicBullet then reset("Turn on Gun aim"); return end
             if C.CanUseWeapon and not C.CanUseWeapon("Gun") or not C.CanUseWeapon and C.Role(player)~="Sheriff" and C.Role(player)~="Hero" then reset("Waiting for an eligible gun role"); return end
             -- Match the existing 1.5 s gun-ready gate used by tactical guidance.
@@ -34021,6 +34029,17 @@ local installTriggerbot=function(C)
                 if pending.Item==item and now-pending.SentAt<.75 then reset("Waiting for shot feedback"); return end
             end
             if not world.CurrentCamera then reset("Waiting for camera"); return end
+            -- P hotkey, trigger mode and FOV slider changes are deliberate
+            -- new input policies. A stale costly-scan delay from the old
+            -- policy must not suppress their first eligible shot.
+            local lastPolicy=bot.LastGunPolicy
+            if lastPolicy and (lastPolicy.P~=(State.Config.TargetSideShot==true)
+                or lastPolicy.Mode~=State.Config.GunTriggerMode
+                or lastPolicy.FOV~=State.Config.TriggerbotFOV) then
+                bot.GunRejection=nil
+                bot.NextGunScanAt=nil
+                bot.LastGunPolicy=nil
+            end
             if bot.NextGunScanAt and now<bot.NextGunScanAt then
                 bot.SkippedGunChecks+=1
                 return
@@ -34093,17 +34112,17 @@ local installTriggerbot=function(C)
         bot.KnifeChecks+=1
         local target,part=C.ScreenKnifeTarget()
         if not target or target==player or not C.Alive(target) or State.IsPlayerExcluded(target) then
-            bot.KnifeRejection=reject(item,now)
+            bot.KnifeRejection=reject(item,now,"Knife")
             reset("No clear on-screen opponent within knife reach"); return
         end
         local role=C.Role(target)
         if C.IsTarget and not C.IsTarget("Knife",target) or not C.IsTarget and role=="Murderer" then
-            bot.KnifeRejection=reject(item,now)
+            bot.KnifeRejection=reject(item,now,"Knife")
             reset("Aim at an opponent"); return
         end
         local character=target.Character
         if not character or not part or part.Parent~=character then
-            bot.KnifeRejection=reject(item,now)
+            bot.KnifeRejection=reject(item,now,"Knife")
             reset("Target changed"); return
         end
         if kind=="Knife" then
@@ -34111,7 +34130,7 @@ local installTriggerbot=function(C)
             local targetRoot=character:FindFirstChild("HumanoidRootPart")
             if not ownRoot or not targetRoot or (targetRoot.Position-ownRoot.Position).Magnitude>6.5
                 or not C.ClearPath(ownRoot.Position,part.Position,character) then
-                bot.KnifeRejection=reject(item,now)
+                bot.KnifeRejection=reject(item,now,"Knife")
                 reset("Move within 6.5 studs with a clear knife path"); return
             end
         end
@@ -34126,7 +34145,7 @@ local installTriggerbot=function(C)
         end
         if sent==true then reset("Stab sent; outcome is server-controlled")
         else
-            if sent==false then bot.KnifeRejection=reject(item,now) end
+            if sent==false then bot.KnifeRejection=reject(item,now,"Knife") end
             bot.Status="Waiting for a valid stab"
         end
     end
@@ -34136,10 +34155,19 @@ local installTriggerbot=function(C)
         bot.GunRejection,bot.KnifeRejection=nil,nil
         reset((State.Config.Triggerbot or State.Config.KnifeTriggerbot) and "Paused: window unfocused" or "Off")
     end)
-    C.Connect(UIS.WindowFocused,function()
+    local function resumeFocus()
         focused=true
         bot.GunRejection,bot.KnifeRejection=nil,nil
+        bot.NextGunScanAt=nil
         reset((State.Config.Triggerbot or State.Config.KnifeTriggerbot) and "Waiting for an assisted shot or knife target" or "Off")
+    end
+    C.Connect(UIS.WindowFocused,resumeFocus)
+    -- Some executor/window transitions can miss WindowFocused even after the
+    -- player is back in the Roblox window. Roblox InputBegan only fires while
+    -- the client has focus. It can safely restore the focus latch; the normal
+    -- chat/menu checks still run before any trigger action.
+    C.Connect(UIS.InputBegan,function()
+        if not focused and State.Running then resumeFocus() end
     end)
     C.Connect(C.Heartbeat,function(dt)
         if State.Config.Triggerbot and type(dt)=="number" and dt>0 and dt<=1 then

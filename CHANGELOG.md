@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.103 — 2026-12-12
+
+- Fixed gun Triggerbot's stale mode-switch backpressure: switching P mode, the gun trigger mode, or its FOV immediately clears a previous expensive-scan rejection and evaluates the new mode, while preserving gun cooldown and other eligibility guards.
+- Fixed knife-only triggerbot requiring the gun Aim assist switch. The knife trigger now remains independent of gun aim and Magic Bullet; gun firing still requires its usual aim switches.
+- Corrected knife negative-scan tracking: an eligible knife target's movement now invalidates the short rejection cache even when gun triggerbot is off; the old cache only tracked gun-eligible opponents.
+- Fixed same-server hot reload dropping the Knife Triggerbot ON preference: old-client cleanup disables both trigger flags, but the previous startup snapshot previously restored only the gun flag. Both preferences are now preserved before cleanup, with explicit regression assertions.
+- Added a safe recovery path for missed Roblox WindowFocused events after alt-tab/executor transitions: fresh native InputBegan input can restore trigger focus and invalidate the previous scan delay. Engine input only arrives in the foreground; chat/menu safeguards and cancelled-knife-contact safeguards remain active.
+- Expanded source-extracted Triggerbot tests to cover mode/FOV switches after expensive scans, independent knife controls, moving knife targets, focus recovery and the existing 240 Hz negative-cache workload. No guarantee of hit registration or a specific FPS multiplier.
+
 ## 1.0.0-rc.102 — 2026-12-12
 
 - Cut redundant physics work from experimental P/M origin generation: P-mode now checks the actual muzzle-to-virtual-source corridor **once for its selected origin**, not separately for every candidate around every opponent. Normal muzzle-only shots still check every required path, and a blocked real muzzle cannot silently invalidate an otherwise clear experimental P source. Verified with source-extracted candidate, screen-policy and final gun-send tests; no unverified FPS multiplier claimed.

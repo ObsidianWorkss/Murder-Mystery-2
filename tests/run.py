@@ -89,6 +89,11 @@ snapshot = source.index("GunTriggerEnabled = previousConfig and previousConfig.T
 cleanup = source.index("if env.MM2Assist and env.MM2Assist.Destroy then")
 restore = source.index("if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end")
 assert snapshot < cleanup < restore, "Gun trigger reload must snapshot before old-client cleanup mutates the configuration"
+knife_snapshot = source.index("KnifeTriggerEnabled = previousConfig and previousConfig.KnifeTriggerbot == true")
+knife_restore = source.index("if previousMode.KnifeTriggerEnabled then State.Config.KnifeTriggerbot = true end")
+assert knife_snapshot < cleanup < knife_restore, (
+    "Knife trigger must survive hot reload even though old-client cleanup disables its toggle"
+)
 assert "return not State.IsPlayerExcluded(p) and State.GameContext.Target(player,p,kind)" in source, (
     "Shared combat target eligibility must reject permanently excluded players"
 )

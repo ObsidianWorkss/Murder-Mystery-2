@@ -24,7 +24,7 @@ local function fixture(gun_enabled,knife_enabled)
     local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=knife_enabled==true,GunTriggerMode="Center FOV"},
         WeaponHandlers={[gun]=record},PendingGun={}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
-    local UIS={WindowFocusReleased={},WindowFocused={}}
+    local UIS={WindowFocusReleased={},WindowFocused={},InputBegan={}}
     function UIS:GetMouseLocation() error("trigger must not depend on cursor position") end
     local heartbeat,callbacks={},{}
     local world={CurrentCamera={}}
@@ -81,6 +81,56 @@ do
     f.Step(.12)
     check(f.Attempts==2 and f.Bot.Shots==1,
         "automatic aim resumes after adaptive scan backoff")
+end
+do
+    local f=fixture(true)
+    f.Callbacks[f.UIS.WindowFocusReleased]()
+    f.Step(.01)
+    check(f.Attempts==0 and f.Bot.Status:find("window focus",1,true),
+        "losing window focus suppresses any gun request")
+    f.Callbacks[f.UIS.InputBegan]({},true)
+    f.Step(.01)
+    check(f.Attempts==1 and f.Bot.Shots==1,
+        "fresh Roblox physical input recovers a missed focus-gained event")
+    local blocked=fixture(true)
+    blocked.Callbacks[blocked.UIS.WindowFocusReleased]()
+    blocked.Blocked=true
+    blocked.Callbacks[blocked.UIS.InputBegan]({},true)
+    blocked.Step(.01)
+    check(blocked.Attempts==0,
+        "input-based focus recovery still respects open UI and chat blocking")
+    local retry=fixture(true)
+    retry.SimulatedScanMs=45
+    retry.Send=false
+    retry.Step(.01)
+    retry.Callbacks[retry.UIS.WindowFocusReleased]()
+    retry.Send=true
+    retry.Callbacks[retry.UIS.WindowFocused]()
+    retry.Step(.005)
+    check(retry.Attempts==2 and retry.Bot.Shots==1,
+        "focus restoration clears stale expensive-scan backoff without bypassing weapon readiness")
+end
+do
+    local f=fixture(true)
+    f.SimulatedScanMs=45
+    f.Send=false
+    f.Step(.01)
+    check(f.Attempts==1 and f.Bot.NextGunScanAt>f.Now,
+        "failed expensive gun scan enters the ordinary backpressure interval")
+    f.Send=true
+    f.State.Config.TargetSideShot=true
+    f.Step(.005)
+    check(f.Attempts==2 and f.Bot.Shots==1,
+        "enabling P mode immediately invalidates a stale on-screen trigger rejection")
+    local g=fixture(true)
+    g.SimulatedScanMs=45
+    g.Send=false
+    g.Step(.01)
+    g.Send=true
+    g.State.Config.TriggerbotFOV=90
+    g.Step(.005)
+    check(g.Attempts==2 and g.Bot.Shots==1,
+        "changing trigger FOV immediately retries the new selection policy")
 end
 do
     local f=fixture()
@@ -162,6 +212,30 @@ do
     check(f.Attempts==1,"toggle cannot reset gun cooldown")
     f.Step(.051); check(f.Attempts==1,"automatic gun respects the game's longer gun-reload window")
     f.Step(1.4); check(f.Attempts==2,"gun resumes promptly after its full reload window")
+end
+do
+    local knifeOnly=fixture(false,true)
+    knifeOnly.EnableKnife()
+    knifeOnly.State.Config.Aim=false
+    knifeOnly.State.Config.MagicBullet=false
+    knifeOnly.Step(1/60)
+    check(knifeOnly.Bot.Stabs==1 and knifeOnly.Attempts==1
+        and knifeOnly.State.Config.Aim==false,
+        "knife-only trigger is not disabled by unrelated gun aim switches")
+    local gunOnly=fixture(true,false)
+    gunOnly.State.Config.Aim=false
+    gunOnly.Step(1/60)
+    check(gunOnly.Attempts==0 and gunOnly.Bot.Status=="Turn on Aim assist",
+        "gun trigger still requires the gun aim master switch")
+    local knifeMotion=fixture()
+    knifeMotion.EnableKnife()
+    knifeMotion.NoTarget=true
+    knifeMotion.Step(.01)
+    knifeMotion.NoTarget=false
+    knifeMotion.Target.Character.HumanoidRootPart.Position=vec(5.4)
+    knifeMotion.Step(.014)
+    check(knifeMotion.Attempts==1 and knifeMotion.Bot.Stabs==1,
+        "knife-only trigger refreshes an old rejection when the eligible opponent moves")
 end
 for _,case in ipairs({
     {"menu or text input",function(f) f.Blocked=true end},
