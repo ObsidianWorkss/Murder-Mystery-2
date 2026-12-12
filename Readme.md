@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.103-7499ff" alt="Version 1.0.0-rc.103">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.104-7499ff" alt="Version 1.0.0-rc.104">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.103.** The gun trigger immediately rechecks targeting when P mode, trigger mode or FOV is changed, instead of remaining in the previous mode's slow-scan timeout. Knife-only triggerbot no longer depends on the unrelated gun-aim toggle, tracks moving knife targets independently and retains its ON preference across same-server script reloads. Roblox input can safely restore a lost window-focus latch after a missed focus event; menu/chat, target exclusion and weapon cooldown checks remain active. The rc.102 gun/knife reliability fixes, efficient P/M origin scans and full regression suite are preserved. Real game-server hit acceptance is still authoritative. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.104.** The main-thread lag fixes remove redundant passive full-body aim previews during Triggerbot/Kill Aura, reduce unarmed motion-history roster walks, throttle rejected distant knife throws, and avoid repeating the same paused Aura cleanup every frame. Full-screen gun Triggerbot also works when the free mouse pointer leaves the Roblox viewport; Center FOV, crosshair modes and manual shots retain their existing cursor safeguards. Kill Aura recovers a missed window-focus event after native input. P/M experimental origins, exclusions and native cooldowns remain intact. Server hit acceptance and a specific FPS gain cannot be guaranteed by offline tests. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

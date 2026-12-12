@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.104 — 2026-12-12
+
+- Fixed Full-screen gun Triggerbot wrongly treating the free mouse being outside the viewport as an aiming failure. Full-screen mode uses visible-body world-distance ranking without a pointer, substitutes a valid viewport-center selection anchor only for its on-screen solver, and allows that automatic request through the firing input check. Center FOV, Crosshair ray, Expanded hitbox and manual gun clicks continue to require their usual cursor input.
+- Improved Kill Aura focus recovery: native Roblox InputBegan restores an outdated focus latch when WindowFocused was missed; menu/chat, eligibility, exclusions and ready-weapon checks still block invalid requests.
+- Eliminated repeated Kill Aura touch-cleanup work on every heartbeat while waiting for the same paused condition. One pause cancels active contacts; fresh pause transitions still cancel.
+- Bounded failed single-target Kill Aura stab/throw retries to a 50 ms scan interval (100 ms in Low effects) rather than re-solving an unready ranged knife target at 144–240 Hz. Accepted attacks still use native cooldowns.
+- Reduced passive performance spikes by skipping the redundant, expensive gun/knife HUD target solve while a corresponding Triggerbot or Kill Aura is already running its own independently validated combat selection. Actual manual clicks and automated shots continue using fresh target queries; switching the automation off resumes normal status previews.
+- Cut idle/lobby/spectator full-roster motion-history sampling from up to 50 Hz to at most 10 Hz when no weapon is managed; live weapon/camera-lock/dodge sampling and forced fire-time updates retain their original fast paths. Added PreviewScansAvoided and IdleMotionScansAvoided counters to support diagnostics.
+- Added red-to-green source-extracted regression coverage for full-screen gun sends, no-pointer screen policy, aura window focus, paused cleanup and rejected-throw retry backpressure. P/M modes are still experiments; no client can promise server-accepted hits or never miss.
+
 ## 1.0.0-rc.103 — 2026-12-12
 
 - Fixed gun Triggerbot's stale mode-switch backpressure: switching P mode, the gun trigger mode, or its FOV immediately clears a previous expensive-scan rejection and evaluates the new mode, while preserving gun cooldown and other eligibility guards.

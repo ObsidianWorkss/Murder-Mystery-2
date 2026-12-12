@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.103"
+State.Version = "1.0.0-rc.104"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18164,7 +18164,9 @@ function State.GetSupportSnapshot()
         stats[name] = State.Stats[name] or 0
     end
     local performance = {}
-    for _, name in ipairs({"Selections", "CandidateEvaluations", "PrunedCandidates", "LastSelectionMs", "MotionSweeps", "PreviewCacheHits"}) do
+    for _, name in ipairs({"Selections", "CandidateEvaluations", "PrunedCandidates", "LastSelectionMs",
+        "MaxSelectionMs", "MotionSweeps", "IdleMotionScansAvoided",
+        "PreviewCacheHits", "PreviewScansAvoided"}) do
         performance[name] = State.Performance[name] or 0
     end
     -- Only aggregate triggerbot counters leave the client. Raw statuses and
@@ -21867,8 +21869,22 @@ end
 local function sampleMotion(now, force)
     -- Records already have a 20 ms minimum interval; avoid walking the entire
     -- roster on intervening frames. Attack-time calls always inspect fresh state.
-    if not force and State.LastMotionSampleAt and now >= State.LastMotionSampleAt
-        and now - State.LastMotionSampleAt < 0.02 then return end
+    -- Unarmed lobby/spectator frames do not need 50 Hz body-history walks.
+    -- Keep 10 Hz history for immediate role changes; live weapon and camera
+    -- lock paths keep 20 ms sampling, and every actual shot/throw forces fresh
+    -- motion. This avoids repeated full-roster allocations when unarmed.
+    if not force and State.LastMotionSampleAt and now >= State.LastMotionSampleAt then
+        local idle=State.WeaponHandlers and next(State.WeaponHandlers)==nil
+            and not (State.GunCameraLock and State.GunCameraLock.Active)
+            and not (State.SheriffShotDodge and State.SheriffShotDodge.Enabled)
+        local interval=idle and .1 or .02
+        if now-State.LastMotionSampleAt<interval then
+            if idle then
+                State.Performance.IdleMotionScansAvoided=(State.Performance.IdleMotionScansAvoided or 0)+1
+            end
+            return
+        end
+    end
     State.LastMotionSampleAt = now
     State.Performance.MotionSweeps += 1
     for _, other in ipairs(Players:GetPlayers()) do
@@ -22721,6 +22737,12 @@ function State.TriggerbotScreenPolicy(camera)
     local view=camera and camera.ViewportSize
     if not view or type(view.X)~="number" or type(view.Y)~="number"
         or view.X<=0 or view.Y<=0 then return nil,nil,radius end
+    -- Full screen is a viewport-only policy, not a mouse-proximity policy.
+    -- The free cursor can be outside the game window after alt-tab; continue
+    -- to require an on-screen body and all normal shot validation.
+    if State.Config.GunTriggerMode=="Full screen" then
+        return view.X*.5,view.Y*.5,0
+    end
     local anchor=State.GunSelectionAnchor(camera)
     return anchor and anchor.X,anchor and anchor.Y,radius
 end
@@ -22733,6 +22755,9 @@ function State.TriggerbotInFOV(screen,centreX,centreY,radius)
 end
 function State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
     if State.Config.TargetSideShot and not onScreenOnly then return worldDistance end
+    if onScreenOnly and State.Config.GunTriggerMode=="Full screen" then
+        return visible and worldDistance or nil
+    end
     if not cursor then return nil end
     return visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
         or (1000000+worldDistance)
@@ -23277,6 +23302,12 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly,
     local cursor
     if kind=="Gun" then
         cursor=State.GunSelectionAnchor(camera)
+        if not cursor and onScreenOnly and State.Config.GunTriggerMode=="Full screen" then
+            local view=camera and camera.ViewportSize
+            if view and view.X>0 and view.Y>0 then
+                cursor=Vector2.new(view.X*.5,view.Y*.5)
+            end
+        end
     else
         -- Body samples are viewport-space; convert free mouse screen-space
         -- coordinates by the same safe-area offset used for gun selection.
@@ -23368,6 +23399,18 @@ end
 
 -- Visual previews may lag by half a second; attack paths never use this cache.
 function State.GetCachedAimPreview(kind, item, origin)
+    -- Gun/knife triggerbot and Kill Aura perform fresh target acquisition on
+    -- their own guarded action path. Doing another full body/cover/prediction
+    -- solve for the status HUD every 0.5 seconds is duplicate main-thread
+    -- work that can create visible frame hitches. Manual attacks continue to
+    -- call chooseTarget directly, never through this preview shortcut.
+    if (kind=="Gun" and State.Config.Triggerbot)
+        or (kind=="Knife" and (State.Config.KnifeTriggerbot
+            or (State.KillAura and State.KillAura.Enabled))) then
+        State.PreviewCache=nil
+        State.Performance.PreviewScansAvoided=(State.Performance.PreviewScansAvoided or 0)+1
+        return nil
+    end
     local now, cached = os.clock(), State.PreviewCache
     local mode=State.GameContext and State.GameContext.Mode() or "Classic"
     local target = cached and cached.Target
@@ -25031,7 +25074,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     State.LastGunInput={At=os.clock(),Anchor=inputAnchor,Mode=inputMode,
         Request=requestedTrigger and "Trigger" or "ManualOrLocked",
         Controller=State.GunControllerStatus}
-    if not inputAnchor and State.PModeNeedsGunAimAnchor() then
+    if not inputAnchor and State.PModeNeedsGunAimAnchor()
+        and not (requestedTrigger and State.Config.GunTriggerMode=="Full screen") then
         return skip("Shot skipped: gun cursor is outside the game viewport")
     end
     State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
@@ -31501,6 +31545,10 @@ local installKillAura=function(C)
         return ok,ok and n or message
     end
     local function pause(message)
+        -- Waiting for a role, respawn or menu close can last thousands of
+        -- heartbeats. The first pause cancels outstanding touches; repeated
+        -- identical pauses must not flush all weapon contacts at render rate.
+        if aura.Status==message and aura.TargetId==nil then return end
         aura.TargetId=nil
         local ok,why=cancel()
         if not ok then State.StopKillAura("Cleanup failed: "..why); return end
@@ -31786,7 +31834,13 @@ local installKillAura=function(C)
                 aura.LastDistance=bestDistance
                 aura.Status=(why or "Swing sent; damage unconfirmed")..("  ·  @%s  ·  %.1f studs"):format(best.Name,bestDistance)
                     ..(bestDistance>6.5 and "  ·  extended range; server may reject" or "")
-            else aura.Status=why or "Waiting for a ready knife" end
+            else
+                aura.Status=why or "Waiting for a ready knife"
+                -- A rejected throw can be costly to predict. With no real
+                -- weapon cooldown it previously retried every heartbeat,
+                -- repeatedly scanning all candidates at 144-240 FPS.
+                aura.NextScanAt=clock()+(State.Config.PerformancePreset=="Low effects" and .1 or .05)
+            end
             if ranged and accepted then
                 aura.Status=("Aimed knife throw charging at %s (%.1f studs); server hit unconfirmed")
                     :format(best.Name,bestDistance)
@@ -31812,7 +31866,17 @@ local installKillAura=function(C)
     end
     if C.UIS then
         C.Connect(C.UIS.WindowFocusReleased,function() focused=false; if aura.Enabled then pause("Paused  ·  Roblox is in the background") end end)
-        C.Connect(C.UIS.WindowFocused,function() focused=true end)
+        local function restoreFocus()
+            focused=true
+            aura.NextScanAt=nil
+        end
+        C.Connect(C.UIS.WindowFocused,restoreFocus)
+        -- Roblox can miss WindowFocused during executor/window transitions.
+        -- Fresh native input only arrives in a foreground game; heartbeat
+        -- still enforces the menu/chat/role and weapon-ready guards.
+        C.Connect(C.UIS.InputBegan,function()
+            if not focused and State.Running then restoreFocus() end
+        end)
     end
     return aura
 end

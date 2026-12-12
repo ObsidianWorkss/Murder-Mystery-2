@@ -1,8 +1,10 @@
 -- Mode-scoped 360-degree acquisition policy. Normal F7/knife controls unchanged.
 local State={Config={TargetSideShot=false,KnifeTargetSideShot=false,
-    KnifeAllDirections=false,SheriffPScreenOnly=true}}
+    KnifeAllDirections=false,SheriffPScreenOnly=true,GunTriggerMode="Center FOV",
+    TriggerbotFOV=110}}
 
 -- INSERT_PM_SCREEN_POLICY
+-- INSERT_TRIGGER_FULL_SCREEN_POLICY
 -- INSERT_PM_SCORE_POLICY
 
 local passed=0
@@ -31,6 +33,21 @@ check(State.GunSelectionScore(true,false,nil,{X=0,Y=0},42)==1000042,
     "ordinary gun selection retains its offscreen cursor penalty")
 check(State.GunSelectionScore(true,false,nil,nil,42)==nil,
     "ordinary gun selection still rejects an unavailable reticle")
+State.GunSelectionAnchor=function() return nil end
+local viewport={ViewportSize={X=640,Y=480}}
+State.Config.GunTriggerMode="Full screen"
+local cx,cy,radius=State.TriggerbotScreenPolicy(viewport)
+check(cx==320 and cy==240 and radius==0
+    and State.TriggerbotInFOV({X=5,Y=6},cx,cy,radius),
+    "full-screen trigger accepts a visible body when the free mouse is outside the viewport")
+check(State.GunSelectionScore(true,true,{X=5,Y=6},nil,42)==42
+    and State.GunSelectionScore(true,false,{X=5,Y=6},nil,42)==nil,
+    "full-screen trigger selects the nearest visible body without a cursor, never an offscreen one")
+State.Config.GunTriggerMode="Center FOV"
+cx,cy,radius=State.TriggerbotScreenPolicy(viewport)
+check(cx==nil and cy==nil and not State.TriggerbotInFOV({X=320,Y=240},cx,cy,radius)
+    and State.GunSelectionScore(true,true,{X=320,Y=240},nil,42)==nil,
+    "center-FOV trigger still fails closed with no cursor and P mode off")
 check(State.PModeScreenOnly(true)==true,
     "turning P off immediately restores the normal trigger viewport rule")
 check(State.MModeScreenOnly(false)==true,

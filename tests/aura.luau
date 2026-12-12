@@ -77,6 +77,7 @@ local function fixture()
     -- INSERT_AURA_CONTACT
     -- INSERT_AURA_READY
     local function startThrow(r,p,strict,guard)
+        f.ThrowCalls=(f.ThrowCalls or 0)+1
         f.ThrowTarget,f.ThrowStrict,f.ReleaseGuard=p,strict,guard
         if f.ThrowFail then return false end
         r.Charging=true; r.LastThrow=f.Now
@@ -84,7 +85,7 @@ local function fixture()
     end
     -- INSERT_AURA_STAB
     f.Player,f.Target,f.Knife,f.Record,f.State=player,target,knife,record,State
-    local UIS={WindowFocusReleased={},WindowFocused={}}
+    local UIS={WindowFocusReleased={},WindowFocused={},InputBegan={}}
     local heartbeat={}
     f.RoundEnd={}
     local C={State=State,Player=player,Players={GetPlayers=function() return f.Players end},UIS=UIS,
@@ -436,6 +437,19 @@ do
     check(f.Aura.Attempts==0,"background window prevents aura contact")
     f.Callbacks[f.UIS.WindowFocused](); f.Step()
     check(f.Aura.Contacts==1,"window focus restores aura readiness")
+    f=fixture();f.Enable();f.Callbacks[f.UIS.WindowFocusReleased]();f.Step()
+    f.Callbacks[f.UIS.InputBegan]({},true);f.Step()
+    check(f.Aura.Contacts==1,
+        "fresh foreground native input recovers aura after a lost focus-gained event")
+    f=fixture();f.Enable();f.Callbacks[f.UIS.WindowFocusReleased]();f.InputBlocked=true
+    f.Callbacks[f.UIS.InputBegan]({},true);f.Step()
+    check(f.Aura.Attempts==0,
+        "focus recovery never bypasses aura chat and menu input blocking")
+    f=fixture();f.Player.Role="Innocent";f.Enable();f.Step(.01)
+    local pausedCancels=f.Cancels
+    f.Step(.004);f.Step(.004)
+    check(f.Cancels==pausedCancels and f.Aura.Enabled,
+        "paused aura does not flush identical weapon cleanup every high-FPS heartbeat")
     f=fixture(); f.SwingFail=true; f.Enable(); f.Step()
     check(f.Aura.Attempts==0 and f.State.Stats.StabContactReports==0,"failed swing never reports contact")
     f=fixture(); f.ContactFail=true; f.Enable(); f.Step()
@@ -447,6 +461,23 @@ do
     check(not f.Enable() and not f.Aura.Enabled,"initialization failure leaves aura disabled")
     f=fixture(); f.Record.LastThrow=f.Now; f.Knife.ThrowSpeed=0/0; f.Enable(); f.Step()
     check(f.Aura.Attempts==0,"invalid throw-speed attribute cannot bypass throw cooldown")
+end
+do
+    local f=fixture()
+    f.Target.Character=f.Character(40)
+    f.State.SetKillAuraRange(1000)
+    f.State.Config.KnifeAim=true
+    f.State.Config.AuraRangedThrows=true
+    f.ThrowFail=true
+    f.Enable()
+    f.Step(.01)
+    check(f.ThrowCalls==1,"distant aura attempts its first available aimed throw immediately")
+    for _=1,10 do f.Step(.004) end
+    check(f.ThrowCalls==1,
+        "a failed aimed throw is not retried on every 240 Hz heartbeat")
+    f.Step(.02)
+    check(f.ThrowCalls==2,
+        "failed aimed throw retries promptly after its bounded idle backoff")
 end
 do
     local f=fixture()

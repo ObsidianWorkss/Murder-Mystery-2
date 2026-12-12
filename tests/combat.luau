@@ -477,6 +477,29 @@ do
     check(State.Performance.MotionSweeps==3,"attack-time sampling bypasses the throttle")
     sampleMotion(1)
     check(State.Performance.MotionSweeps==4,"clock rollback cannot freeze motion sampling")
+    State.WeaponHandlers={}
+    sampleMotion(2)
+    local idleSweeps=State.Performance.MotionSweeps
+    for i=1,9 do sampleMotion(2+i*.01) end
+    check(State.Performance.MotionSweeps==idleSweeps,
+        "no managed weapons limits idle motion roster sweeps to a tenth of a second")
+    sampleMotion(2.101)
+    check(State.Performance.MotionSweeps==idleSweeps+1,
+        "idle motion history still receives periodic refreshes")
+    State.WeaponHandlers[{}]={Active=true}
+    sampleMotion(2.124)
+    check(State.Performance.MotionSweeps==idleSweeps+2,
+        "equipping a managed weapon immediately restores active 20 ms motion sampling")
+    sampleMotion(2.125,true)
+    check(State.Performance.MotionSweeps==idleSweeps+3,
+        "attack-time forced motion sampling never waits for the idle budget")
+    State.WeaponHandlers={}
+    State.GunCameraLock={Active=true}
+    sampleMotion(2.148)
+    check(State.Performance.MotionSweeps==idleSweeps+4,
+        "active camera lock retains 20 ms motion updates even when no weapon is managed")
+    check((State.Performance.IdleMotionScansAvoided or 0)>=9,
+        "idle motion scan skip counter records saved full-roster walks")
 end
 
 do
@@ -538,6 +561,38 @@ do
     mode="Infection"; local beforeMode=scans
     State.GetCachedAimPreview("Gun",item,vec(0))
     check(scans==beforeMode+1,"mode change invalidates a cached empty target immediately")
+    -- Triggerbot and aura have their own fresh attack-time acquisition. Their
+    -- passive HUD preview previously added a full raycast scan every 0.5 s,
+    -- including expensive P/M mode geometry when an opponent was moving.
+    State.Config.PerformancePreset="Balanced"
+    State.Config.Triggerbot=true
+    State.PreviewCache={Until=now+100,Poison=true}
+    local baseline=scans
+    for _=1,20 do now+=.2; State.GetCachedAimPreview("Gun",item,vec(0)) end
+    check(scans==baseline and State.PreviewCache==nil
+        and State.Performance.PreviewScansAvoided>=20,
+        "gun trigger suppresses redundant passive HUD ray scans while firing logic remains independent")
+    State.Config.Triggerbot=false
+    State.GetCachedAimPreview("Gun",item,vec(0))
+    check(scans==baseline+1,"disabling gun trigger immediately restores ordinary HUD acquisition")
+    State.PreviewCache=nil
+    State.Config.KnifeTriggerbot=true
+    baseline=scans
+    for _=1,20 do now+=.2; State.GetCachedAimPreview("Knife",item,vec(0)) end
+    check(scans==baseline and State.PreviewCache==nil,
+        "knife trigger suppresses duplicate passive knife full-body scans")
+    State.Config.KnifeTriggerbot=false
+    State.GetCachedAimPreview("Knife",item,vec(0))
+    check(scans==baseline+1,"knife HUD preview resumes when its trigger is disabled")
+    State.Config.Aim=true
+    State.KillAura={Enabled=true}
+    State.PreviewCache=nil
+    baseline=scans
+    for _=1,20 do now+=.2; State.GetCachedAimPreview("Knife",item,vec(0)) end
+    check(scans==baseline,"active aura avoids duplicate HUD knife predictions")
+    State.KillAura.Enabled=false
+    State.GetCachedAimPreview("Knife",item,vec(0))
+    check(scans==baseline+1,"aura stop restores the standalone HUD preview immediately")
     now=10
 end
 

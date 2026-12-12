@@ -16,6 +16,9 @@ code=source[start:end]
 score_start=source.index("function State.GunSelectionScore(")
 score_end=source.index("local function visibleBodySamples(",score_start)
 score_code=source[score_start:score_end]
+trigger_start=source.index("function State.TriggerbotScreenPolicy(")
+trigger_end=source.index("function State.GunSelectionScore(",trigger_start)
+trigger_code=source[trigger_start:trigger_end]
 samples_start=source.index("local function visibleBodySamples(")
 samples_end=source.index("local function sampleRayHitsBody(",samples_start)
 samples_code=source[samples_start:samples_end]
@@ -23,7 +26,9 @@ assert 'onScreenOnly=State.PModeScreenOnly(onScreenOnly)' in source
 assert 'cursorScore=State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)' in source
 assert 'not cursor and not (State.Config.TargetSideShot and not onScreenOnly)' in source
 assert 'local requestedTrigger=onScreenOnly==true' in source
-assert 'if not inputAnchor and State.PModeNeedsGunAimAnchor() then' in source
+assert 'if not inputAnchor and State.PModeNeedsGunAimAnchor()' in source
+assert 'not (requestedTrigger and State.Config.GunTriggerMode=="Full screen")' in source
+assert 'if not cursor and onScreenOnly and State.Config.GunTriggerMode=="Full screen" then' in source
 assert 'Request=requestedTrigger and "Trigger" or "ManualOrLocked"' in source
 assert 'solution.WorldDistance=score' in source
 assert 'solution.CursorDistance=nil' in source
@@ -34,6 +39,7 @@ assert 'State.MModeScreenOnly(false)' in source
 assert 'not strict and not State.Config.KnifeAllDirections)' not in source[source.index("local function startThrow("):source.index("local function takeOver(")]
 fixture=(ROOT/"tests"/"pm_360_policy.luau").read_text(encoding="utf-8")
 fixture=fixture.replace("-- INSERT_PM_SCREEN_POLICY",code)
+fixture=fixture.replace("-- INSERT_TRIGGER_FULL_SCREEN_POLICY",trigger_code)
 fixture=fixture.replace("-- INSERT_PM_SCORE_POLICY",score_code)
 fixture=fixture.replace("-- INSERT_PM_BODY_SAMPLES",samples_code)
 with tempfile.TemporaryDirectory(prefix="mm2-pm-screen-") as temporary:

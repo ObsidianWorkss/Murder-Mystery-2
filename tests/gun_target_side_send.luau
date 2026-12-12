@@ -338,4 +338,31 @@ check(ok and #shots==previousPRequests+1
     and not State.LastTargetSideScan.FallbackMuzzle,
     "P virtual gun source survives real-muzzle cover without unsafe real-origin fallback")
 blockRealMuzzle=false
+-- Full-screen trigger is camera/body driven. An off-window free pointer must
+-- neither consume a cooldown nor block a valid on-screen automatic shot;
+-- center-FOV and manual firing still require a valid cursor sample.
+State.Config.TargetSideShot=false
+State.Config.GunTriggerMode="Full screen"
+State.GunAimAnchor=function() return nil,"CursorOutsideViewport" end
+aimPoint=function(_,_,_,_,screenOnly)
+    if not screenOnly then return nil,nil,nil end
+    return CFrame.new(torso.Position),other.Name,{Player=other,Character=targetChar,
+        Position=torso.Position,BodyPoint=torso.Position,AimPart="UpperTorso",
+        TimingCoverage=1,TimingPassed=5}
+end
+local fullScreenBefore=#shots
+record.LastGun=-math.huge
+ok=sendGun(record,nil,nil,true)
+check(ok and #shots==fullScreenBefore+1 and State.LastRequest.Target==other.Name,
+    "full-screen trigger can fire at a verified visible opponent without an on-window mouse pointer")
+State.Config.GunTriggerMode="Center FOV"
+record.LastGun=-math.huge
+ok=sendGun(record,nil,nil,true)
+check(not ok and #shots==fullScreenBefore+1,
+    "center-FOV trigger never bypasses its cursor requirement")
+State.Config.GunTriggerMode="Full screen"
+record.LastGun=-math.huge
+ok=sendGun(record,nil,false,false)
+check(not ok and #shots==fullScreenBefore+1,
+    "manual gun shots still reject a free cursor outside the game viewport")
 print(passed.." target-side gun sending assertions passed")
