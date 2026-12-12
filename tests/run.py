@@ -14,6 +14,7 @@ if not shutil.which(args.luau):
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
 for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py",
+        "run_knife_throw_recovery.py",
         "run_triggerbot_performance.py","run_lag_trace.py","run_behavior_export.py",
         "run_behavior_archive.py","run_pm_offscreen_policy.py","run_slow_frame_backpressure.py",
         "run_rl_learning.py","run_knife_stab_contact_lifecycle.py",

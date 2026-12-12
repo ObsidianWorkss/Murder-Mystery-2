@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.107 — 2026-12-12
+
+- Fixed a wasted precharge full-body target solve for explicitly selected, valid M-mode knife targets. Their first prediction is now made from the fresh release-time pose; ordinary knife aim and automatic target-eligibility guards remain unchanged.
+- A charged knife that must cancel for a temporarily lost predicted body ray, rapid target movement, cover change or drifting muzzle can attempt a new independently checked throw after 180 ms instead of a blanket 550 ms delay. Stale tokens, manual throws, exclusions, role changes and unexpected failures retain their prior guards and longer retry intervals.
+- Added read-only LastKnifeThrowCancel diagnostic metadata with reason and next eligible retry time to distinguish a cancelled charge from a dispatched knife.
+- Added 14 source-extracted charge/cancellation regression tests, including live production cancel wiring, normal/manual mode isolation, excluded targets, stale tokens and post-dispatch cooldown preservation. No accuracy multiplier or inevitable-hit claim is made for unpredictable future movement.
+
 ## 1.0.0-rc.106 — 2026-12-12
 
 - Hardened Sheriff gun and knife selection against missing screen projections, NaN and infinite cursor/viewport coordinates. The scorer now fails closed for invalid samples instead of throwing or contaminating the rank ordering, preserving all valid ordinary and P/M scores.

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.106-7499ff" alt="Version 1.0.0-rc.106">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.107-7499ff" alt="Version 1.0.0-rc.107">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.106.** Strengthened gun and knife aim reliability by safely rejecting missing, invalid or nonfinite screen/cursor coordinates instead of interrupting target selection. The P/M alternate-origin geometry engine now rejects malformed muzzle and target coordinates before direction normalization or coordinate hashing, and reuses a single finite travel distance/direction during each candidate search. Additional regression checks cover these failures and ordinary corridor validation. The earlier M-mode ranking and lag-spike fixes remain intact. A client-only geometry calculation cannot guarantee a server-accepted hit. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.107.** Improved knife-throw recovery against rapidly moving or unpredictable opponents. M-mode's selected-player charge no longer wastes an expensive initial body prediction that must be repeated at release; the current body position is selected at release instead. A changed target pose, blocked predicted lane or drifting weapon origin now permits a new checked charge after a bounded 180 ms pause instead of the previous fixed 550 ms. Unexpected errors and target-eligibility changes retain the conservative pause, normal manual knife input is unchanged, and full wall/body/excluded-player checks still apply. A client cannot predict arbitrary future movement or guarantee server-accepted hits. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
