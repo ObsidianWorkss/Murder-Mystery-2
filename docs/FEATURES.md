@@ -107,7 +107,7 @@ Open **Home → Combat results** for session weapon totals and the last Kill all
 
 ### Performance preset
 
-Choose **Settings → General → Performance preset → Low effects** to suppress the aim marker, nearby threat notice, stable body fills and tactical/learned guidance, while using clean labels and a compact HUD. Background ESP/status visuals update every 0.4 seconds instead of 0.2; menu/HUD updates use 0.6 instead of 0.3 seconds; visual aim previews can be reused for 1 second instead of 0.5. Actual assisted attacks still calculate fresh aim, and trigger acquisition, weapon cooldowns, motion tracking, protection and damage checks retain their existing timing.
+Choose **Settings → General → Performance preset → Low effects** to suppress the aim marker, nearby threat notice, stable body fills and tactical/learned guidance, while using clean labels and a compact HUD. Role/body and dropped-gun ESP refresh every 0.5 seconds in Balanced mode or every 1 second in Low effects. Threat checks remain at 0.2/0.4 seconds; menu/HUD updates take 0.3/0.6 seconds; visual aim previews can be reused for 0.5/1 second. Actual assisted attacks still calculate fresh aim. Only automatic gun scans costing at least 8 ms receive a 35–120 ms adaptive rest; manual shots, knife triggerbot, cooldowns, protection and damage checks are unchanged.
 
 Contact reports for a locked target use a direct player lookup rather than fetching and scanning the full roster for each contact. When ordinary aura has no clear target, idle ray checks back off to 50 ms (100 ms under Low effects), with fresh validation on the next attempt. Triggerbot remains per heartbeat.
 
@@ -182,7 +182,7 @@ Drag the small grips to move the dock, weapon controls or fly controls; drag **M
 
 Settings → **Keybinds**, **Combat keys**, **Movement keys**, **Visual keys** and **Action keys** give every menu toggle and action its own key, including the menu and emergency-stop keys (these can move but never be cleared). Click a key box and press a new key; Esc cancels and Backspace clears it; a key already in use moves to the new action. Keys never fire while you type, while the menu is open, or in the mobile layout, and a short message confirms each press.
 
-Settings are saved automatically to `MM2Universal/settings.json` in your executor's folder: toggles, sliders, keybinds, protected players and the menu theme come back on every run, including after a rejoin or in a new server. Features the script always starts off (invisibility, kill aura, triggerbots, movement) still start off. **Settings → Reset settings** returns everything to defaults and keeps protected players. **Saved settings** shows whether saving works; on an executor without file access the script runs normally without saving.
+Settings are saved automatically to `MM2Universal/settings.json` in your executor's folder: toggles, sliders, keybinds, protected players and the menu theme return after a rejoin or in a new server. To avoid executor file-write freezes during combat, automatic saves now queue until intermission and rapid changes are combined. **Save all settings now** writes immediately even during a round; use it before leaving if settings are still queued. Features the script always starts off (invisibility, kill aura, triggerbots, movement) still start off. **Settings → Reset settings** returns everything to defaults and keeps protected players. **Saved settings** reports queued/complete status; on an executor without file access the script runs normally without saving.
 
 | Action | Default |
 | --- | --- |

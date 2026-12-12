@@ -10,7 +10,7 @@ end
 -- INSERT_TRIGGERBOT
 -- INSERT_EMERGENCY
 local function fixture(gun_enabled,knife_enabled)
-    local f={Now=10,Attempts=0,Contacts=0,Selections=0,Ready=true,Clear=true,Send=true,OnScreen=true}
+    local f={Now=10,ScanNow=0,Attempts=0,Contacts=0,Selections=0,Ready=true,Clear=true,Send=true,OnScreen=true}
     function f.Character(x)
         local c={}; c.HumanoidRootPart={Position=vec(x),Parent=c,AssemblyLinearVelocity=vec(0)}; c.Head={Position=vec(x),Parent=c}
         function c:FindFirstChild(key) return self[key] end
@@ -33,6 +33,7 @@ local function fixture(gun_enabled,knife_enabled)
             return kind=="Gun" and p.Role=="Murderer" or kind=="Knife" and p.Role~="Murderer"
         end,
         UIS=UIS,World=world,Heartbeat=heartbeat,Clock=function() return f.Now end,
+        ScanClock=function() return f.ScanNow end,
         Connect=function(signal,callback) callbacks[signal]=callback end,
         InputBlocked=function() return f.Blocked==true end,Ready=function() return f.Ready end,
         Alive=function(p) return p.Alive end,Role=function(p) return p.Role end,
@@ -40,6 +41,7 @@ local function fixture(gun_enabled,knife_enabled)
         ClearPath=function() return f.Clear end,
         SendGun=function(r,p,strict,onScreenOnly)
             f.Attempts+=1; f.RecordUsed=r; f.Preferred=p; f.Strict=strict; f.ScreenOnly=onScreenOnly
+            f.ScanNow+= (f.SimulatedScanMs or 0)/1000
             if f.ThrowError then error("injected failure") end
             if f.Send then r.LastGun=f.Now else State.LastGunFeedback={Message="No clear on-screen shot"} end
             return f.Send
@@ -62,6 +64,23 @@ local function fixture(gun_enabled,knife_enabled)
     function f.Hold(n) for _=1,n or 5 do f.Step() end end
     function f.EnableKnife() record.Kind="Knife"; own.Role="Murderer"; target.Role="Innocent"; State.SetKnifeTriggerbot(true) end
     return f
+end
+do
+    local f=fixture(true)
+    f.SimulatedScanMs=45
+    f.Send=false
+    f.World.CurrentCamera={CFrame={Position=vec(0),LookVector=vec(1)}}
+    f.Step(.01)
+    check(f.Attempts==1 and f.Bot.LastScanMs>=44 and f.Bot.NextGunScanAt>f.Now+.11,
+        "a 45ms gun search schedules a bounded 120ms scan rest")
+    f.Send=true
+    f.World.CurrentCamera.CFrame={Position=vec(0),LookVector=vec(-1)}
+    f.Step(.01)
+    check(f.Attempts==1 and f.Bot.SkippedGunChecks>=1,
+        "camera movement cannot restart expensive gun scans every high-FPS frame")
+    f.Step(.12)
+    check(f.Attempts==2 and f.Bot.Shots==1,
+        "automatic aim resumes after adaptive scan backoff")
 end
 do
     local f=fixture()

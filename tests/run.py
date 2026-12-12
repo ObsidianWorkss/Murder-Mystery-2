@@ -13,6 +13,9 @@ if not shutil.which(args.luau):
     parser.error("Luau executable not found. Pass --luau /path/to/luau.")
 root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
+for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py","run_triggerbot_performance.py"):
+    subprocess.run([sys.executable,str(root / "tests" / perf_test),
+        "--luau",args.luau], check=True, timeout=75)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_sample_hitbox_intercept.py"),

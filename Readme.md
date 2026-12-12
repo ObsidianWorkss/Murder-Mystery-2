@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.95-7499ff" alt="Version 1.0.0-rc.95">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.96-7499ff" alt="Version 1.0.0-rc.96">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.95.** **@Chikasid** (Roblox UserId `5245130667`) joins NotroFable in the permanent exclusions: combat targeting, Kill Aura and other scripted attacks skip both accounts. Kill Aura no longer silently turns on Aim assist, and now has a 6.5-stud native-knife fallback when the managed knife controller is unavailable. The fallback respects cooldowns, eligibility and walls; its contact requests do **not** guarantee server damage. All current hybrid P/M aiming, gun controls, saved feature preferences and other rc.94 improvements remain available. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.96.** Reduces observed frame freezes by deferring automatic executor file writes until intermission, coalescing rapid settings changes, updating expensive ESP geometry less often and pacing only unusually slow automatic gun-target scans. Manual **Save all settings now** still saves immediately. @Chikasid (`5245130667`) and NotroFable remain permanently excluded from scripted targeting; Kill Aura's close-range native-knife fallback, hybrid P/M aiming and normal weapon controls are preserved. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

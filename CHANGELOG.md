@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.96 — 2026-12-12
+
+- Investigated a live MM2 client running rc.94: observed a 6,278 ms frame stall, a 6,410 ms settings-save peak and 45 ms automatic gun scans. Settings JSON encoding measured under 1 ms. Executor file writes are synchronous and can stall the Roblox scheduler.
+- Defer automatic settings writes during a live round, coalesce changes, debounce for 0.75 seconds, space automatic writes by 8 seconds and back off failed writes for 30 seconds. Pending changes flush in intermission. Explicit **Save all settings now**, reset and unload remain immediate and may still block if executor storage is slow.
+- Update visual threats every 0.2 seconds, while body ESP and dropped-gun adornments refresh every 0.5 seconds (twice as slowly in Low effects). Menu changes refresh immediately. Stop reassigning unchanged invisible-body adornment properties.
+- After an automatic gun scan lasting at least 8 ms, delay further automatic scans for 35–120 ms depending on measured cost, even during rapid camera motion. Inexpensive checks, manual shots, knife triggerbot and weapon cooldowns are unchanged. Include per-background-job peaks and settings file-write timing in diagnostics.
+- Add source-extracted Luau tests for queued writes, visual update intervals and expensive-scan pacing. Other game scripts, executor or server behavior can still cause freezes.
+
 ## 1.0.0-rc.95 — 2026-12-12
 
 - Permanently protect Roblox account `5245130667` (@Chikasid) alongside existing NotroFable account. Shared combat-target checks reject protected accounts across roles, including lookalike display-name cases. Built-in exclusions survive clearing custom exclusions.

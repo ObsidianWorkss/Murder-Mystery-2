@@ -17853,7 +17853,8 @@ local installSettings=function(C)
         for k,v in pairs(value) do out[k]=copy(v) end
         return out
     end
-    local settings={Path=path,CanSave=canWrite,Loaded=0,Status=canWrite and "Saved automatically" or "This executor cannot save files"}
+    local settings={Path=path,CanSave=canWrite,Loaded=0,Pending=false,NextWriteAt=0,
+        Status=canWrite and "Saved automatically" or "This executor cannot save files"}
     State.Settings=settings
     State.DefaultConfig=copy(State.Config)
     local function saveable(value)
@@ -17877,17 +17878,54 @@ local installSettings=function(C)
         return C.Http:JSONEncode({Version=1,Config=data})
     end
     local lastSaved
-    function State.SaveSettings()
+    local saveClock=C.Clock or os.clock
+    function State.SaveSettings(force)
         if not canWrite then return false,settings.Status end
         local ok,text=pcall(State.EncodeSettings)
         if not ok then settings.Status="Not saved: "..tostring(text); return false,settings.Status end
-        if text==lastSaved then return true,settings.Status end
+        if text==lastSaved then
+            settings.Pending,settings.QueuedText,settings.QueuedAt=false,nil,nil
+            if settings.Status:find("^Save queued") then settings.Status="Saved automatically" end
+            return true,settings.Status
+        end
+        local now=saveClock()
+        if settings.QueuedText~=text then
+            settings.QueuedText,settings.QueuedAt=text,now
+        end
+        -- Executor writefile can block Roblox's entire scheduler for seconds.
+        -- Do not issue automatic disk writes in a live round; merge rapid UI
+        -- updates and flush them between rounds. Explicit manual saves bypass
+        -- the guard. Test harnesses without a round probe retain direct writes.
+        if force~=true and type(C.InLiveRound)=="function" then
+            local roundOK,inRound=pcall(C.InLiveRound)
+            if not roundOK or inRound==true or now<(settings.NextWriteAt or 0)
+                or now-(settings.QueuedAt or now)<0.75 then
+                settings.Pending=true
+                settings.Status=(not roundOK or inRound) and "Save queued until intermission"
+                    or "Save queued to avoid frame spikes"
+                return true,settings.Status
+            end
+        end
+        local started=os.clock()
         local written,err=pcall(function()
             if not C.IsFolder(folder) then C.MakeFolder(folder) end
             C.WriteFile(path,text)
         end)
-        if not written then settings.Status="Not saved: "..tostring(err); return false,settings.Status end
+        settings.LastWriteMs=(os.clock()-started)*1000
+        settings.MaxWriteMs=math.max(settings.MaxWriteMs or 0,settings.LastWriteMs)
+        if State.Performance then
+            State.Performance.SettingsWriteMs=settings.LastWriteMs
+            State.Performance.SettingsPeakWriteMs=settings.MaxWriteMs
+        end
+        if not written then
+            settings.Pending=true
+            settings.NextWriteAt=now+30
+            settings.Status="Not saved: "..tostring(err)
+            return false,settings.Status
+        end
         lastSaved,settings.Status=text,"Saved automatically"
+        settings.Pending,settings.QueuedText,settings.QueuedAt=false,nil,nil
+        settings.NextWriteAt=now+8
         return true,settings.Status
     end
     -- Only settings this version knows, holding the same kind of value, are applied; anything else is ignored.
@@ -17930,13 +17968,17 @@ local installSettings=function(C)
         if ui and ui.ApplyTheme then ui.ApplyTheme(State.DefaultConfig.MenuTheme) end
         if ui and ui.SyncSliders then ui.SyncSliders() end
         if ui and ui.Refresh then ui.Refresh() end
-        State.SaveSettings()
+        State.SaveSettings(true)
         return true,"Settings reset to defaults"
     end
 end
 
 installSettings({State=State,Http=game:GetService("HttpService"),ReadFile=readfile,IsFile=isfile,
-    WriteFile=writefile,MakeFolder=makefolder,IsFolder=isfolder})
+    WriteFile=writefile,MakeFolder=makefolder,IsFolder=isfolder,
+    InLiveRound=function()
+        return State.GameContext and State.GameContext.InRound
+            and State.GameContext.InRound(player)==true or false
+    end})
 end
 if previousConfig then
     for key, value in pairs(previousConfig) do
@@ -18031,7 +18073,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.95"
+State.Version = "1.0.0-rc.96"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -27747,9 +27789,13 @@ local function updateHiddenBoxes(visual, char, color,confirmedGhost)
                     box.Name="MM2BodyFill"
                     box.Parent=visualFolder; visual.HiddenBoxes[part]=box
                 end
-                box.Adornee=part; box.AlwaysOnTop=true; box.ZIndex=3
-                box.Transparency=invisible and .3 or .55
-                box.Size=part.Size; box.Color3=color; box.Visible=true
+                if box.Adornee~=part then box.Adornee=part end
+                if not box.AlwaysOnTop then box.AlwaysOnTop=true end
+                if box.ZIndex~=3 then box.ZIndex=3 end
+                if box.Transparency~=.3 then box.Transparency=.3 end
+                if box.Size~=part.Size then box.Size=part.Size end
+                if box.Color3~=color then box.Color3=color end
+                if not box.Visible then box.Visible=true end
             elseif box then box:Destroy(); visual.HiddenBoxes[part]=nil end
         end
     end
@@ -28984,15 +29030,25 @@ installMapVoteRepeat({State=State,Heartbeat=RunService.Heartbeat,Connect=connect
 end
 
 local function autoPickup() State.TickGunPickup() end
-function State.RefreshVisuals()
-    State.FeatureGuard.Run("PlayerESP",updateESP)
+function State.RefreshVisuals(periodic)
+    local now=os.clock()
+    -- Role/body ESP and dropped-gun adornments are the expensive visual
+    -- passes. Keep warnings at 5 Hz, but run visual geometry at 2 Hz.
+    -- Menu/setting changes still request an immediate full refresh.
+    if not periodic or now>=(State.NextPlayerESPAt or 0) then
+        State.NextPlayerESPAt=now+State.GetBackgroundInterval(.5)
+        State.FeatureGuard.Run("PlayerESP",updateESP)
+    end
     State.FeatureGuard.Run("ThreatWarning",updateThreat)
-    State.FeatureGuard.Run("GunESP",updateGunESP)
+    if not periodic or now>=(State.NextGunESPAt or 0) then
+        State.NextGunESPAt=now+State.GetBackgroundInterval(.5)
+        State.FeatureGuard.Run("GunESP",updateGunESP)
+    end
 end
 
 function State.Destroy()
     -- Saved before unload switches features off. A copy replaced by a newer one never writes over newer settings.
-    if State.SaveSettings and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then State.SaveSettings() end
+    if State.SaveSettings and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then State.SaveSettings(true) end
     if State.ExportBehaviorLog and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then
         pcall(State.ExportBehaviorLog,"reload")
     end
@@ -29182,6 +29238,13 @@ local function timedBackground(name,callback)
     callback()
     local spent=(os.clock()-started)*1000
     local perf=State.Performance
+    perf.BackgroundJobs=perf.BackgroundJobs or {}
+    local job=perf.BackgroundJobs[name] or {Runs=0,Slow=0,MaxMs=0}
+    perf.BackgroundJobs[name]=job
+    job.Runs+=1
+    job.LastMs=spent
+    job.MaxMs=math.max(job.MaxMs,spent)
+    if spent>=12 then job.Slow+=1 end
     if spent>(perf.BackgroundPeakMs or 0) then
         perf.BackgroundPeakMs,perf.BackgroundPeakJob=spent,name
     end
@@ -29235,7 +29298,7 @@ connect(RunService.Heartbeat, function(dt)
     timedBackground("WeaponSync",function() State.FeatureGuard.Run("Weapons",syncWeapons) end)
     if os.clock()>=(State.NextVisualUpdate or 0) then
         State.NextVisualUpdate=os.clock()+State.GetBackgroundInterval(.2)
-        timedBackground("Visuals",State.RefreshVisuals)
+        timedBackground("Visuals",function() State.RefreshVisuals(true) end)
     end
     timedBackground("GunPickup",function() State.FeatureGuard.Run("GunPickup",autoPickup) end)
     -- Legacy panel labels: write only real changes so unchanged text is not re-laid out.
@@ -33558,6 +33621,7 @@ end
 local installTriggerbot=function(C)
     local State,player,UIS,world=C.State,C.Player,C.UIS,C.World
     local clock=C.Clock or os.clock
+    local scanClock=C.ScanClock or os.clock
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
         SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge,
         ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0,
@@ -33656,6 +33720,7 @@ local installTriggerbot=function(C)
     function State.SetTriggerbot(enabled)
         State.Config.Triggerbot=enabled==true
         bot.GunRejection=nil
+        bot.NextGunScanAt=nil
         if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
             State.MobileUI.UpdateGunTriggerOverlay()
         end
@@ -33669,6 +33734,7 @@ local installTriggerbot=function(C)
         end
         State.Config.GunTriggerMode=mode
         bot.GunRejection=nil
+        bot.NextGunScanAt=nil
         if State.MobileUI and State.MobileUI.UpdateGunTriggerOverlay then
             State.MobileUI.UpdateGunTriggerOverlay()
         end
@@ -33692,10 +33758,14 @@ local installTriggerbot=function(C)
         return true
     end
     local function recordGunScan(started)
-        local elapsed=math.clamp((os.clock()-started)*1000,0,500)
+        local elapsed=math.clamp((scanClock()-started)*1000,0,500)
         bot.LastScanMs,bot.ScanMsTotal=elapsed,bot.ScanMsTotal+elapsed
         bot.TimedScans+=1
         bot.MaxScanMs=math.max(bot.MaxScanMs,elapsed)
+        -- A slow miss can cost several render frames (45 ms observed live).
+        -- Rate-limit only repeated expensive automatic scans, not manual
+        -- clicks, inexpensive scans or the gun's normal 1.5-second cooldown.
+        bot.NextGunScanAt=elapsed>=8 and clock()+math.clamp(elapsed*.003,.035,.12) or nil
     end
     function bot.Step()
         if not State.Running or not (State.Config.Triggerbot or State.Config.KnifeTriggerbot) then
@@ -33742,6 +33812,10 @@ local installTriggerbot=function(C)
                 if pending.Item==item and now-pending.SentAt<.75 then reset("Waiting for shot feedback"); return end
             end
             if not world.CurrentCamera then reset("Waiting for camera"); return end
+            if bot.NextGunScanAt and now<bot.NextGunScanAt then
+                bot.SkippedGunChecks+=1
+                return
+            end
             if deferred(bot.GunRejection,item,now) then
                 bot.SkippedGunChecks+=1
                 return
@@ -33756,7 +33830,7 @@ local installTriggerbot=function(C)
             bot.AimChecks+=1
             -- Reuse gun prediction and path validation with an explicit screen-only
             -- policy. Both the visible body point and the lead point must stay on screen.
-            local scanStarted=os.clock()
+            local scanStarted=scanClock()
             local preferred,virtual
             if not State.Config.TargetSideShot and (State.Config.GunTriggerMode=="Crosshair ray"
                 or State.Config.GunTriggerMode=="Expanded hitbox") then
@@ -36546,7 +36620,7 @@ local createMobileUI = function(C)
             Desc="Immediately save toggles, numeric settings, keybinds and Sheriff dodge preferences.",
             Callback=function()
                 suppressInput()
-                local ok,message=State.SaveSettings()
+                local ok,message=State.SaveSettings(true)
                 if mobile.Toast then mobile.Toast(ok and "All settings saved" or tostring(message),
                     ok and "info" or "warn",true) end
                 if mobile.Refresh then mobile.Refresh() end
