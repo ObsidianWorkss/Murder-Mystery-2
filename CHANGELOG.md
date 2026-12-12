@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.99 — 2026-12-12
+
+- Reproduced persistent lag in a live rc.98 client: a historical 5.9-second frame gap, 327 ms peak settings write, 158 ms peak behavior-archive write and several 126–249 ms spectator frame stalls. Windows had about 1.36 GB free physical memory. No claim of eliminating Windows, GPU, server or third-party stalls.
+- Automatic settings saves now also defer while spectating an ongoing round; previously a death caused the active-round guard to turn off and could permit a synchronous settings write in the spectator camera.
+- Learning saves no longer force an immediate disk write when the player dies; pending model changes are retained across hot reload and flushed after the recorder reaches idle. Manual save/unload still persists explicitly. A disabled recorder cannot leave the phase guard stuck.
+- Spread the expensive Player ESP and dropped-gun ESP passes across different periodic callbacks instead of combining them every 0.5 seconds; manual menu updates still refresh both immediately.
+- Staggered periodic ping collection away from the 0.2-second weapon/visual work pass. After a major late frame, nonessential periodic work backs off temporarily but is allowed to run at least every 750 ms during sustained low FPS.
+- A settings or learning file operation exceeding 8 ms yields the remainder of that background refresh instead of immediately stacking weapon/UI/visual work onto the same slow frame. Added separate performance counters and isolated regression tests for visual scheduling, spectator persistence and slow-frame backpressure.
+
 ## 1.0.0-rc.98 — 2026-12-12
 
 - Fixed a P-mode 360-degree gun-trigger mismatch: the actual firing handler still rejected shots whenever the mouse was outside the Roblox viewport, even though the P target selector correctly allowed offscreen opponents. P no longer requires an input anchor for manual or automatic selection; F7 without P keeps its normal reticle/viewport policy.

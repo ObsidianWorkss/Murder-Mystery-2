@@ -15,7 +15,8 @@ root = Path(__file__).resolve().parent.parent
 source = (root / "main.lua").read_text(encoding="utf-8")
 for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py",
         "run_triggerbot_performance.py","run_lag_trace.py","run_behavior_export.py",
-        "run_behavior_archive.py","run_pm_offscreen_policy.py"):
+        "run_behavior_archive.py","run_pm_offscreen_policy.py","run_slow_frame_backpressure.py",
+        "run_rl_learning.py"):
     subprocess.run([sys.executable,str(root / "tests" / perf_test),
         "--luau",args.luau], check=True, timeout=75)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
@@ -629,6 +630,9 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     assert source.index("return", leave, sampler) < sampler
 
     rl = (root / "tests" / "rl_learning.luau").read_text(encoding="utf-8")
+    phase_begin=source.index("function State.IsCombatOrSpectating()")
+    phase_end=source.index("\ninstallSettings({",phase_begin)
+    rl=rl.replace("-- INSERT_PHASE_GUARD",source[phase_begin:phase_end])
     begin = source.index("local function styleSpaceDuration(")
     finish = source.index("local function styleSpinAngle(", begin)
     rl = rl.replace("-- INSERT_SPACE_DURATION", source[begin:finish])

@@ -9,12 +9,35 @@ end
 
 local now=10
 local playing=true
+local spectating=false
 local writes={}
 local State={Config={Aim=true,Triggerbot=false,MenuTheme="Midnight"},Performance={}}
+local player={}
+-- INSERT_PHASE_GUARD
+State.BehaviorRecorder={Phase="Playing"}
+check(State.IsCombatOrSpectating(),
+    "active match blocks disk persistence")
+State.BehaviorRecorder.Phase="Spectating"
+check(State.IsCombatOrSpectating(),
+    "spectator camera remains protected against synchronous saves")
+State.Config.BehaviorRecording=false
+check(not State.IsCombatOrSpectating(),
+    "stopped recorder cannot leave a stale spectating guard forever")
+State.GameContext={InRound=function() return true end}
+check(State.IsCombatOrSpectating(),
+    "disabled recorder still prevents disk writes for active game combat")
+State.GameContext.InRound=function() return false end
+State.Config.BehaviorRecording=true
+State.BehaviorRecorder.Phase="Idle"
+check(not State.IsCombatOrSpectating(),
+    "true lobby idle permits deferred settings and learning saves")
+State.BehaviorRecorder=nil
+check(not State.IsCombatOrSpectating(),
+    "startup before recorder initialization uses the existing fallback")
 local C={
     State=State,
     Clock=function() return now end,
-    InLiveRound=function() return playing end,
+    InLiveRound=function() return playing or spectating end,
     Http={
         JSONEncode=function(_,data)
             local config=data.Config
@@ -35,7 +58,11 @@ State.Config.Triggerbot=true
 check(State.SaveSettings() and #writes==0,
     "several changes in a match coalesce without disk I/O")
 playing=false
+spectating=true
 now+=.5
+State.SaveSettings()
+check(#writes==0,"spectating after death still buffers changed settings")
+spectating=false
 State.SaveSettings()
 check(#writes==0,"short intermission still debounces pending writes")
 now+=.5

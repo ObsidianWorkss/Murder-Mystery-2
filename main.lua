@@ -17724,6 +17724,8 @@ local previousMode = {AimMode = env.MM2Assist and env.MM2Assist.AimMode,
     FakeLagWalkSpeed = env.MM2Assist and env.MM2Assist.FakeLagWalk
         and env.MM2Assist.FakeLagWalk.SpeedMultiplier}
 local previousStats = env.MM2Assist and env.MM2Assist.Stats
+local previousLearningPending=env.MM2Assist and env.MM2Assist.LearningStorage
+    and env.MM2Assist.LearningStorage.Pending==true or false
 local previousStyle = env.MM2Assist and env.MM2Assist.StyleMoves
 local previousShotLog = env.MM2Assist and env.MM2Assist.ShotLog
 local previousBlockers = env.MM2Assist and env.MM2Assist.ServerBlockers
@@ -17976,12 +17978,20 @@ local installSettings=function(C)
     end
 end
 
+function State.IsCombatOrSpectating()
+    local recorder=State.BehaviorRecorder
+    -- The recorder intentionally stops ticking while recording is disabled.
+    -- Its last phase must not indefinitely block persistence in that case.
+    local activePhase=State.Config.BehaviorRecording~=false and recorder~=nil
+        and (recorder.Phase=="Playing" or recorder.Phase=="Spectating")
+    -- Regardless of the optional recorder preference, a live character in a
+    -- real round must never trigger an automatic file write.
+    return activePhase or State.GameContext~=nil and State.GameContext.InRound~=nil
+        and State.GameContext.InRound(player)==true or false
+end
 installSettings({State=State,Http=game:GetService("HttpService"),ReadFile=readfile,IsFile=isfile,
     WriteFile=writefile,MakeFolder=makefolder,IsFolder=isfolder,
-    InLiveRound=function()
-        return State.GameContext and State.GameContext.InRound
-            and State.GameContext.InRound(player)==true or false
-    end})
+    InLiveRound=State.IsCombatOrSpectating})
 end
 if previousConfig then
     for key, value in pairs(previousConfig) do
@@ -18076,7 +18086,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.98"
+State.Version = "1.0.0-rc.99"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -19331,7 +19341,10 @@ local function styleRLTick(now,inRound)
             if #learner.History>8 then table.remove(learner.History,1) end
             learner.Current=nil
         end
-        if State.SaveLearning then State.SaveLearning(true) end
+        -- A death can switch the client straight into spectating while the
+        -- match is still live. Queue the learning save rather than forcing a
+        -- synchronous executor write during that camera transition.
+        if State.SaveLearning then State.SaveLearning(false) end
     end
 end
 for _,name in ipairs({"Quick cut","Fake cut","Double fake","Brake cut","Jump cut",
@@ -22210,11 +22223,12 @@ State.AimLearning={
     RoundMisses=previousAimLearning and previousAimLearning.RoundMisses or 0,
     Last="Awaiting correlated server gun feedback"}
 State.LearningStorage={Path=learningFile,Status=learningLoadStatus,
-    LastFlush=-math.huge,Available=type(writefile)=="function"}
+    LastFlush=-math.huge,Available=type(writefile)=="function",
+    Pending=previousLearningPending}
 function State.SaveLearning(force)
     local storage=State.LearningStorage
-    if not force and State.BehaviorRecorder
-        and State.BehaviorRecorder.Phase=="Playing" then
+    if not force and State.IsCombatOrSpectating() then
+        storage.Pending=true
         storage.Status="Learning buffered until the round ends"
         return false
     end
@@ -22241,10 +22255,12 @@ function State.SaveLearning(force)
         writefile(learningFile,raw)
     end)
     if not saved then
+        storage.Pending=true
         storage.Status="Local learning save unavailable: "..tostring(reason):sub(1,100)
         return false
     end
     storage.LastFlush=now
+    storage.Pending=false
     storage.Status="Local learning saved"
     return true
 end
@@ -29181,15 +29197,26 @@ end
 local function autoPickup() State.TickGunPickup() end
 function State.RefreshVisuals(periodic)
     local now=os.clock()
-    -- Role/body ESP and dropped-gun adornments are the expensive visual
-    -- passes. Keep warnings at 5 Hz, but run visual geometry at 2 Hz.
-    -- Menu/setting changes still request an immediate full refresh.
-    if not periodic or now>=(State.NextPlayerESPAt or 0) then
+    -- The two expensive visual passes must not execute in the same periodic
+    -- callback. Stagger them across heartbeats while preserving immediate,
+    -- complete refreshes after an explicit menu/setting change.
+    local updatePlayers=not periodic or now>=(State.NextPlayerESPAt or 0)
+    local updateGuns=not periodic or now>=(State.NextGunESPAt or 0)
+    if periodic and updatePlayers and updateGuns then
+        if State.VisualRefreshTurn=="GunESP" then
+            updatePlayers=false
+            State.VisualRefreshTurn="PlayerESP"
+        else
+            updateGuns=false
+            State.VisualRefreshTurn="GunESP"
+        end
+    end
+    if updatePlayers then
         State.NextPlayerESPAt=now+State.GetBackgroundInterval(.5)
         State.FeatureGuard.Run("PlayerESP",updateESP)
     end
     State.FeatureGuard.Run("ThreatWarning",updateThreat)
-    if not periodic or now>=(State.NextGunESPAt or 0) then
+    if updateGuns then
         State.NextGunESPAt=now+State.GetBackgroundInterval(.5)
         State.FeatureGuard.Run("GunESP",updateGunESP)
     end
@@ -29386,6 +29413,22 @@ end
 installPerformancePreset({State=State,UpdateVisuals=function() updateESP(); updateThreat(); updateGunESP() end})
 end
 local elapsed, pingElapsed = 0, 0
+function State.ShouldDeferSlowFrameWork(dt,now)
+    local perf=State.Performance
+    if type(dt)~="number" or dt<.06 then
+        perf.SlowFrameWorkDeadline=nil
+        return false
+    end
+    -- Very low FPS must not permanently starve weapon synchronization or
+    -- gun pickup. Allow one background pass every 750 ms even if slow frames
+    -- persist continuously.
+    if not perf.SlowFrameWorkDeadline then
+        perf.SlowFrameWorkDeadline=now+.75
+    end
+    if now<perf.SlowFrameWorkDeadline then return true end
+    perf.SlowFrameWorkDeadline=now+.75
+    return false
+end
 local function timedBackground(name,callback)
     local started=os.clock()
     callback()
@@ -29405,6 +29448,7 @@ local function timedBackground(name,callback)
         perf.SlowBackgroundJobs=(perf.SlowBackgroundJobs or 0)+1
         perf.LastSlowBackgroundJob=name
     end
+    return spent
 end
 connect(RunService.Heartbeat, function(dt)
     if dt>=1/30 then
@@ -29432,8 +29476,17 @@ connect(RunService.Heartbeat, function(dt)
                 end
             end
         end
+        -- Ping collection calls per-player network APIs. Keep it away from
+        -- the same 0.2-second frame that refreshes UI, visuals and equipment.
+        return
     end
     if elapsed < 0.2 then return end
+    -- The frame is already seriously late. Let it recover rather than adding
+    -- noncritical ESP, UI and disk work on top of a rendering/physics stall.
+    if State.ShouldDeferSlowFrameWork(dt,os.clock()) then
+        State.Performance.DeferredSlowFrameWork=(State.Performance.DeferredSlowFrameWork or 0)+1
+        return
+    end
     elapsed = 0
     if player:GetAttribute("MM2UniversalInstance") ~= State.InstanceToken then
         -- A newer copy took over: unload this one, retrying each second if unload is refused.
@@ -29445,7 +29498,24 @@ connect(RunService.Heartbeat, function(dt)
     end
     if State.SaveSettings and os.clock() - (State.Settings.CheckedAt or -math.huge) >= 2 then
         State.Settings.CheckedAt = os.clock()
-        timedBackground("SettingsSave",State.SaveSettings)
+        local savedMs=timedBackground("SettingsSave",State.SaveSettings)
+        if savedMs>=8 then
+            -- Executor writefile() is synchronous even from task.spawn().
+            -- Never compound an already-slow persistence frame with a full
+            -- visuals pass, weapon scan or gun-pickup update.
+            State.Performance.DeferredAfterSave=(State.Performance.DeferredAfterSave or 0)+1
+            return
+        end
+    end
+    if State.SaveLearning and State.LearningStorage and State.LearningStorage.Pending
+        and not State.IsCombatOrSpectating() then
+        local learnedMs=timedBackground("LearningSave",function()
+            State.SaveLearning(false)
+        end)
+        if learnedMs>=8 then
+            State.Performance.DeferredAfterLearning=(State.Performance.DeferredAfterLearning or 0)+1
+            return
+        end
     end
     expirePendingGun(os.clock())
     timedBackground("WeaponSync",function() State.FeatureGuard.Run("Weapons",syncWeapons) end)

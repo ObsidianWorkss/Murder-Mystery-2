@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.98-7499ff" alt="Version 1.0.0-rc.98">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.99-7499ff" alt="Version 1.0.0-rc.99">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.98.** P-mode (360-degree gun Magic Bullet) no longer refuses its automatic trigger merely because the mouse is outside the viewport. For an offscreen opponent, the script now prefers a separately verified real-muzzle aim ray over a displaced target-side origin when the current path, timing and protection checks allow it. Cover-blocked shots keep their existing alternate-origin fallback, whose acceptance remains server-controlled. Ordinary F7, camera/crosshair settings, protected users, knife mode and rc.97 performance fixes are unchanged. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.99.** Further reduces script-side stutters: settings and learning file writes are buffered while spectating, ESP and gun adornment refreshes run on separate periodic frames, network-ping collection is isolated from background refreshes, and nonessential work is deferred briefly after a long frame or slow save. Gun and knife behavior, protected players, and rc.98 P-mode improvements remain intact. Major stalls caused by OS paging, the graphics driver, Roblox or external executor APIs are not fully controllable by Luau. See [changelog](CHANGELOG.md).
 
 ## Quick start
 

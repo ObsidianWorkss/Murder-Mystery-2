@@ -25,8 +25,12 @@ check(counts.PlayerESP==1 and counts.GunESP==1 and counts.ThreatWarning==5,
     "periodic updates avoid four repeated body/weapon scans")
 time+=.11
 State.RefreshVisuals(true)
-check(counts.PlayerESP==2 and counts.GunESP==2,
-    "ESP scans resume after a half-second without skipping permanent updates")
+check(counts.PlayerESP==2 and counts.GunESP==1 and counts.ThreatWarning==6,
+    "periodic ESP and gun geometry are staggered instead of sharing one frame")
+time+=.21
+State.RefreshVisuals(true)
+check(counts.PlayerESP==2 and counts.GunESP==2 and counts.ThreatWarning==7,
+    "deferred gun geometry runs on the next heartbeat without losing updates")
 State.RefreshVisuals()
 check(counts.PlayerESP==3 and counts.GunESP==3,
     "explicit menu changes still refresh immediately")

@@ -8,6 +8,8 @@ local State={
 }
 local learningFile="MM2Universal/learning-v1.json"
 local learningLoadStatus="Test learning storage"
+local previousLearningPending=false
+-- INSERT_PHASE_GUARD
 local savedPayload,writeCount,savedPath=nil,0,nil
 local learningHttp={
     JSONEncode=function(_,payload)
@@ -161,12 +163,18 @@ check("model is saved beneath the existing MM2Universal folder",
 State.BehaviorRecorder={Phase="Playing"}
 check("in-match learning updates defer synchronous disk writes",
     not State.SaveLearning(false) and writeCount==baselineWrites
-        and State.LearningStorage.Status=="Learning buffered until the round ends")
+        and State.LearningStorage.Status=="Learning buffered until the round ends"
+        and State.LearningStorage.Pending)
+State.BehaviorRecorder.Phase="Spectating"
+check("death-to-spectator learning remains in memory without disk I/O",
+    not State.SaveLearning(false) and writeCount==baselineWrites
+        and State.LearningStorage.Pending)
 State.BehaviorRecorder.Phase="Idle"
 check("repeated automatic writes are throttled",
     not State.SaveLearning(false) and writeCount==baselineWrites)
 check("explicit end-of-round flush overrides rate limit",
-    State.SaveLearning(true) and writeCount==baselineWrites+1)
+    State.SaveLearning(true) and writeCount==baselineWrites+1
+        and not State.LearningStorage.Pending)
 State.LearningStorage.Available=false
 check("client without file API retains session learning",
     not State.SaveLearning(true)
