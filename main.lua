@@ -18031,7 +18031,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.94"
+State.Version = "1.0.0-rc.95"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18158,6 +18158,7 @@ local installPlayerExclusions = function(C)
     -- Built-in protection is independent of the removable session list.
     local permanent = {
         [11767405934] = {Name = "NotroFable", DisplayName = "NotroFable"},
+        [5245130667] = {Name = "Chikasid", DisplayName = "Nico"},
     }
     local function userId(value)
         local kind = type(value)
@@ -18188,9 +18189,11 @@ local installPlayerExclusions = function(C)
     function State.SetPlayerExcluded(value, enabled)
         local id = userId(value)
         if id and permanent[id] and not enabled then
-            return false, "NotroFable is always protected; this entry cannot be removed"
+            return false, permanent[id].Name .. " is always protected; this entry cannot be removed"
         end
-        if id and permanent[id] and id == player.UserId then return true, "NotroFable is always protected" end
+        if id and permanent[id] and id == player.UserId then
+            return true, permanent[id].Name .. " is always protected"
+        end
         if not id or id == player.UserId then return false, "Select another player to exclude" end
         local key = tostring(id)
         if enabled then
@@ -18211,12 +18214,13 @@ local installPlayerExclusions = function(C)
             entries[key] = nil
         end
         State.ExclusionsRevision += 1
-        return true, permanent[id] and "NotroFable is always protected" or (enabled and "Player excluded from script attacks and fling" or "Player removed from exclusions")
+        return true, permanent[id] and (permanent[id].Name .. " is always protected")
+            or (enabled and "Player excluded from script attacks and fling" or "Player removed from exclusions")
     end
     function State.ClearPlayerExclusions()
         table.clear(entries)
         State.ExclusionsRevision += 1
-        return true, "Custom exclusions cleared; NotroFable remains protected; stopped actions stay stopped"
+        return true, "Custom exclusions cleared; built-in protected players remain protected; stopped actions stay stopped"
     end
 end
 
@@ -18781,7 +18785,9 @@ end
 local function roleFor(p)
     return State.GameContext.Role(p)
 end
-function State.IsCombatTarget(kind,p) return State.GameContext.Target(player,p,kind) end
+function State.IsCombatTarget(kind,p)
+    return not State.IsPlayerExcluded(p) and State.GameContext.Target(player,p,kind)
+end
 function State.CanUseCombatWeapon(kind) return State.GameContext.CanUse(player,kind) end
 function State.CanThrowKnife() return State.GameContext.CanThrow(player) end
 function State.GetGameModeSnapshot() return State.GameContext.Snapshot() end
@@ -31120,7 +31126,7 @@ local installKillAura=function(C)
     function State.CanAuraContact()
         local char=player.Character
         local hum=char and char:FindFirstChildOfClass("Humanoid")
-        return aura.Enabled and State.Running and State.Config.Aim and focused and char==aura.Character
+        return aura.Enabled and State.Running and focused and char==aura.Character
             and hum and hum.Health>0 and C.IsAlive(player) and knifeUser()
             and not (State.Invis and (State.Invis.Busy or State.Invis.Active and not State.Config.InvisibleKnife))
             and not (State.Fling and State.Fling.Active) and not C.InputBlocked()
@@ -31139,7 +31145,6 @@ local installKillAura=function(C)
         if aura.Enabled then State.Config.KillAura=true; return true,aura.Status end
         local ok,message=pcall(function()
             if State.StopAutoAttack then State.StopAutoAttack("Stopped for kill aura") end
-            State.Config.Aim=true
             if C.Prepare then C.Prepare() end
         end)
         if not ok then State.StopKillAura("Unavailable: "..tostring(message)); return false,aura.Status end
@@ -31265,7 +31270,6 @@ local installKillAura=function(C)
                 pause("Waiting for an eligible knife role"); return
             end
             if not root then pause("Waiting for your character"); return end
-            if not State.Config.Aim then pause("Paused  ·  turn on Aim assist"); return end
             if State.Invis and (State.Invis.Busy or State.Invis.Active and not State.Config.InvisibleKnife) then pause("Paused while invisible"); return end
             if State.Fling and State.Fling.Active then pause("Paused while flinging"); return end
             if not focused or C.InputBlocked() then pause("Paused  ·  close the menu or finish typing"); return end
@@ -31305,6 +31309,7 @@ local installKillAura=function(C)
             if not batch.Active and not canAttack then aura.Status=readinessReason or "Knife cooling down"; return end
             local best,bestChar,bestPart,bestDistance
             local radius=State.GetKillAuraRange()
+            local nativeOnly=not (State.WeaponHandlers and State.WeaponHandlers[item])
             local onlySelected=not batch.Active and State.Config.KillAuraTargetMode=="Selected player only"
             local selectedId=onlySelected and State.PlayerActions and State.PlayerActions.SelectedId
             if batch.Active then
@@ -31450,7 +31455,8 @@ local installKillAura=function(C)
                     local targetRoot=targetChar and targetChar:FindFirstChild("HumanoidRootPart")
                     if targetHum and targetHum.Health>0 and targetRoot then
                         local distance=(targetRoot.Position-root.Position).Magnitude
-                        if distance==distance and distance<=radius and better(p,distance,best,bestDistance) then
+                        if distance==distance and distance<=radius and (not nativeOnly or distance<=6.5)
+                            and better(p,distance,best,bestDistance) then
                             local part=State.GetAuraContactPart(p,root.Position)
                             if not part and State.Config.AuraRangedThrows
                                 and State.Config.KnifeTargetSideShot then
@@ -31471,6 +31477,7 @@ local installKillAura=function(C)
             if not best then
                 aura.TargetId=nil
                 aura.Status=onlySelected and "Selected player unavailable, protected or out of range"
+                    or nativeOnly and "No clear target within native knife reach (6.5 studs)"
                     or "No clear target in range"
                 aura.NextScanAt=clock()+(State.Config.PerformancePreset=="Low effects" and .1 or .05)
                 return
@@ -31542,7 +31549,16 @@ end
 
 local function auraKnifeReady(item)
     local record=State.WeaponHandlers[item]
-    if not record or not ready(record) then return false,"Waiting for your knife" end
+    if not record then
+        local native=item:FindFirstChild("KnifeClient")
+        if not native or not native:IsA("LocalScript") or native.Enabled==false then
+            return false,"Waiting for a usable knife controller"
+        end
+        if not State.CanAuraContact() then return false,"Aura paused" end
+        if os.clock()-(State.NativeAuraLastStab or -math.huge)<.85 then return false,"Stab cooling down" end
+        return true
+    end
+    if not ready(record) then return false,"Waiting for your knife" end
     if record.Charging then return false,"Paused for your throw" end
     local throwSpeed=item:GetAttribute("ThrowSpeed")
     throwSpeed=type(throwSpeed)=="number" and throwSpeed==throwSpeed and throwSpeed>0 and throwSpeed<math.huge and throwSpeed or 1
@@ -31562,6 +31578,30 @@ local function auraStab(item,target,part)
     if not part or not part:IsA("BasePart") or not part:IsDescendantOf(char)
         or not clearPath(ownRoot.Position,part.Position,char) then return false,"No clear body contact" end
     local record=State.WeaponHandlers[item]
+    if not record then
+        if (targetRoot.Position-ownRoot.Position).Magnitude>6.5 then
+            return false,"Native knife reach is limited to 6.5 studs"
+        end
+        local native=item:FindFirstChild("KnifeClient")
+        local events=item:FindFirstChild("Events")
+        local stab=events and events:FindFirstChild("KnifeStabbed")
+        local contact=events and events:FindFirstChild("HandleTouched")
+        if not native or not native:IsA("LocalScript") or native.Enabled==false
+            or not stab or not stab:IsA("RemoteEvent") or not contact or not contact:IsA("RemoteEvent") then
+            return false,"Native knife events unavailable"
+        end
+        local sent,why=pcall(function() stab:FireServer() end)
+        if not sent then return false,"Native stab failed: "..tostring(why) end
+        State.NativeAuraLastStab=os.clock()
+        State.Stats.StabRequests+=1
+        local reported,contactError=pcall(function() contact:FireServer(part) end)
+        State.LastStabContact={Target=target.Name,Part=part.Name,Source="AuraNativeFallback",
+            TouchRequested=false,RemoteSent=reported,DamageConfirmed=false,
+            Error=not reported and tostring(contactError) or nil}
+        if reported then State.Stats.StabContactReports+=1 end
+        return true,reported and "Native knife contact sent; damage unconfirmed"
+            or "Native swing sent; contact report failed",reported
+    end
     if not stabKnife(record,target) then return false,"Knife did not start a swing" end
     record.AuraStab=true
     local before=State.Stats.StabContactReports
@@ -31576,6 +31616,7 @@ local function auraBurst(item,candidates)
     if not batch or not batch.Active or not State.CanAuraContact() or not auraKnifeReady(item) then return false,"Knife unavailable" end
     local generation=batch.Targets
     local record=State.WeaponHandlers[item]
+    if not record then return false,"Kill all burst requires the managed knife controller" end
     -- A single native swing window can report several distinct body contacts.
     -- Do not sleep or start another swing between players in this burst.
     if not stabKnife(record,nil) then return false,"Knife did not start a swing" end
@@ -31614,7 +31655,8 @@ local function auraThrow(item,target)
     if not State.CanAuraContact() then return false,"Aura paused" end
     if not State.Config.KnifeAim then return false,"Turn on Knife throw prediction for aimed throws" end
     local record=State.WeaponHandlers[item]
-    if not record or not auraKnifeReady(item) then return false,"Knife cooling down" end
+    if not record then return false,"Ranged throws require the managed knife controller" end
+    if not auraKnifeReady(item) then return false,"Knife cooling down" end
     local generation=queued and batch.Targets
     local accepted=startThrow(record,target,true,function()
         local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")

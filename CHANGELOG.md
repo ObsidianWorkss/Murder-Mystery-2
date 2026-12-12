@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.95 — 2026-12-12
+
+- Permanently protect Roblox account `5245130667` (@Chikasid) alongside existing NotroFable account. Shared combat-target checks reject protected accounts across roles, including lookalike display-name cases. Built-in exclusions survive clearing custom exclusions.
+- Repair ordinary Kill Aura when a managed knife controller could not take over. If the native KnifeClient is active, Aura can send one short-range stab and body-contact request, without modifying the normal controller. The fallback is limited to 6.5 studs and respects roles, cover, focus, input blocking, cooldown, and exclusions.
+- Keep Kill Aura independent of Aim assist; enabling it no longer changes the user's Aim preference. Kill all burst and ranged throws explicitly require the managed controller rather than crashing without it. Existing hybrid P/M shots and full-body knife prediction are unchanged.
+- Add source-extracted Luau regressions for permanent exclusions, native fallback, range, cooldown, and failed requests. **Actual Roblox server damage remains unverified without a live match.**
+
 ## 1.0.0-rc.94 — 2026-12-06
 
 - **Independent solver-review hardening:** ensure conservative gun timing rays intersect the *exact chosen part*, not an included child; correct knife intercepts that converged on a later valid crossing instead of the earliest; independently test a bounded number of samples that start farther away but become reachable during a turn; avoid duplicate failed offset solves and enforce an absolute deadline inside the body-part intercept loop. Preserve existing gun cooldowns, protected-player checks, and actual collision bounds. Tests cover a 33 ms versus 50 ms crossing, a longer-at-acquisition body point that becomes reachable, wrong-body timing samples and expired scan budgets.

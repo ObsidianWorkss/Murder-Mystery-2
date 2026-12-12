@@ -114,6 +114,16 @@ local function fixture()
     f.Aura=installKillAura(C); f.UIS=UIS; f.Context=C
     function f.Step(dt) f.Now+=dt or .1; f.Callbacks[heartbeat](dt or .1) end
     function f.Enable() return State.SetKillAura(true) end
+    function f.UseNativeKnife()
+        State.WeaponHandlers[knife]=nil
+        knife.KnifeClient=node("KnifeClient","LocalScript",knife)
+        knife.KnifeClient.Enabled=true
+        knife.Events.KnifeStabbed=node("KnifeStabbed","RemoteEvent",knife.Events)
+        function knife.Events.KnifeStabbed:FireServer()
+            if f.NativeStabFail then error("native stab failed") end
+            f.NativeStabs=(f.NativeStabs or 0)+1
+        end
+    end
     return f
 end
 
@@ -132,6 +142,50 @@ do
     f.Step(.5); check(f.Aura.Attempts==2,"aura resumes after stab cooldown")
     check(f.State.StopKillAura() and not f.Aura.Enabled,"explicit stop disables aura")
     f.Step(1); check(f.Aura.Attempts==2,"stopped aura sends no later swing")
+end
+
+do
+    local f=fixture()
+    f.UseNativeKnife()
+    f.State.Config.Aim=false
+    check(f.Enable() and not f.State.Config.Aim,
+        "Kill Aura enables without changing normal aim setting")
+    f.Step()
+    check(f.Aura.Attempts==1 and f.NativeStabs==1 and f.State.Stats.StabContactReports==1,
+        "native fallback sends one stab and contact without replacing KnifeClient")
+    check(f.State.LastStabContact.Source=="AuraNativeFallback"
+        and f.ContactPart==f.Target.Character.UpperTorso,
+        "native fallback selects eligible visible body part")
+    f.Step(.4)
+    check(f.NativeStabs==1,"native fallback respects stab cooldown")
+    f.Step(.5)
+    check(f.NativeStabs==2,"native fallback resumes after cooldown")
+    f.Target.Excluded=true; f.Step(.9)
+    check(f.NativeStabs==2,"native fallback excludes protected players")
+end
+
+do
+    local f=fixture()
+    f.UseNativeKnife()
+    f.Target.Character=f.Character(20)
+    f.State.Config.UnlimitedCombatRange=true
+    f.Enable(); f.Step()
+    check(f.Aura.Attempts==0 and f.NativeStabs==nil
+        and f.Aura.Status:find("native knife reach",1,true),
+        "native fallback cannot make distant stab contacts")
+    f.Target.Character=f.Character(5)
+    f.Step(.1)
+    check(f.Aura.Attempts==1,"native fallback attacks after target enters reach")
+end
+
+do
+    local f=fixture()
+    f.UseNativeKnife()
+    f.NativeStabFail=true
+    f.Enable(); f.Step()
+    check(f.Aura.Attempts==0 and f.NativeStabs==nil
+        and f.State.Stats.StabContactReports==0,
+        "failed native stab does not send contact or count attempt")
 end
 
 do
@@ -354,7 +408,6 @@ end
 
 for _,case in ipairs({
     {"menu and text input",function(f) f.InputBlocked=true end},
-    {"master aim off",function(f) f.State.Config.Aim=false end},
     {"fling",function(f) f.State.Fling={Active=true} end},
     {"invisibility preparation",function(f) f.State.Invis={Busy=true} end},
     {"no invisible knife permission",function(f) f.State.Invis={Active=true}; f.State.Config.InvisibleKnife=false end},
@@ -367,6 +420,15 @@ for _,case in ipairs({
 }) do
     local f=fixture(); f.Enable(); case[2](f); f.Step()
     check(f.Aura.Attempts==0,"aura pauses or skips for "..case[1])
+end
+
+do
+    local f=fixture()
+    f.Enable()
+    f.State.Config.Aim=false
+    f.Step()
+    check(f.Aura.Attempts==1 and f.Aura.Contacts==1,
+        "Kill Aura stays independent when normal Aim toggle switches off")
 end
 
 do

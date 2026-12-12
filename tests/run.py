@@ -81,6 +81,9 @@ snapshot = source.index("GunTriggerEnabled = previousConfig and previousConfig.T
 cleanup = source.index("if env.MM2Assist and env.MM2Assist.Destroy then")
 restore = source.index("if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end")
 assert snapshot < cleanup < restore, "Gun trigger reload must snapshot before old-client cleanup mutates the configuration"
+assert "return not State.IsPlayerExcluded(p) and State.GameContext.Target(player,p,kind)" in source, (
+    "Shared combat target eligibility must reject permanently excluded players"
+)
 template = (root / "tests" / "combat.luau").read_text(encoding="utf-8")
 sections = {
     "HIT_CLASSIFIERS": ("local function isDirectBodyHit(", "local clearPath"),
@@ -425,6 +428,13 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     if "-- INSERT_" in aura:
         raise RuntimeError("Unexpanded aura-test source marker")
     harness.write_text(aura, encoding="utf-8")
+    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
+
+    exclusions = (root / "tests" / "player_exclusions.luau").read_text(encoding="utf-8")
+    start = source.index("local installPlayerExclusions = function(C)")
+    end = source.index("installPlayerExclusions({", start)
+    exclusions = exclusions.replace("-- INSERT_EXCLUSIONS", source[start:end])
+    harness.write_text(exclusions, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     equip = (root / "tests" / "equip.luau").read_text(encoding="utf-8")

@@ -77,6 +77,8 @@ Automatic gun requests respect a **1.5-second** readiness interval. Manual assis
 
 ### Using kill aura
 
+Kill Aura does not require the normal **Aim assist** toggle to remain on. When the managed KnifeClient cannot be installed, Aura can use an already-enabled native KnifeClient for short-range contacts (up to 6.5 studs) only. These are contact requests, not confirmed kills. All combat selection respects built-in protected accounts, including @Chikasid (UserId `5245130667`), as well as saved custom exclusions.
+
 Enable **Murderer → Kill Aura → Kill aura**, or press **K** from gameplay or from an open menu. Pressing K in the menu closes it when Aura turns on, unless you are typing in a text field. The K notification reports whether Aura is checking for your knife/targets or waiting for a knife-capable role; enabling it is not an instant kill. **Equip knife for aura** equips your knife automatically. An equipped knife with a missing handler is re-registered through the normal weapon setup path. While you are murderer, aura selects a clear body part, swings, and sends its contact report without waiting for a physical blade touch. It checks alternative body parts when the target's center is behind cover.
 
 **Aura range** controls the active attempted radius from **1–1,000 studs, default 1,000**. Previous default ranges of 6 or 60 and the old 200-stud maximum upgrade once; other custom active ranges are preserved. This is a client selection radius, not a measured server damage limit. Distant aura contacts can still be rejected.
