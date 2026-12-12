@@ -13,8 +13,9 @@ template=(ROOT/"tests"/"pm_offscreen_policy.luau").read_text(encoding="utf-8")
 start=source.index("function State.PModeScreenOnly(")
 end=source.index("local function sendGun(",start)
 assert "if not inputAnchor and State.PModeNeedsGunAimAnchor()" in source
-assert "State.PModePreferRealMuzzle(true,true,clear==true)" in source
-assert "local verifiedMuzzle=alternateFrame and preferOffscreenPGunMuzzle(" in source
+assert "local smartNormal=State.ShouldUseSmartNormalGun(requestedTrigger,strict)" in source
+assert "if alternateFrame and alternateMuzzleBlocked and solution and solution.Player then" in source
+assert "preferOffscreenPGunMuzzle(" not in source
 test=template.replace("-- INSERT_P_OFFSCREEN_POLICY",source[start:end])
 assert "-- INSERT_" not in test
 test=(ROOT/"tests"/"gun_target_side_cli_primitives.luau").read_text(encoding="utf-8")+"\n"+test

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.0-rc.100 — 2026-12-12
+
+- Fixed a gun triggerbot/Smart Normal routing defect found in live rc.99 diagnostics: automatic on-screen trigger calls were incorrectly going through the manual Smart Normal solver, producing more than 1,000 repeated offscreen/cover rejections and up to 51.7 ms per gun scan. Smart Normal now applies only to an ordinary manual, non-P, non-locked click; the automatic trigger uses its own viewport/FOV-constrained body solver.
+- Reverted the rc.98 offscreen P-mode real-muzzle preference that caused an additional expensive full-body scan for every otherwise clear offscreen P request. The previous fallback to the real gun muzzle when the displaced origin is blocked remains, as do P's 360-degree acquisition and separate input policy.
+- Corrected rc.99 backpressure ordering: refreshing actual gun/knife ownership and expiring pending shot feedback is no longer postponed by a late frame, slow settings/learning save or periodic network-ping collection. Deferral remains limited to nonessential visuals, persistence and pickup work.
+- Added source-extracted Luau tests for automatic versus manual Smart Normal routing, P-mode selection, and the background scheduler's critical weapon synchronization ordering. Changes improve response and prevent a confirmed wrong solver path; game-server hit acceptance is not guaranteed.
+
 ## 1.0.0-rc.99 — 2026-12-12
 
 - Reproduced persistent lag in a live rc.98 client: a historical 5.9-second frame gap, 327 ms peak settings write, 158 ms peak behavior-archive write and several 126–249 ms spectator frame stalls. Windows had about 1.36 GB free physical memory. No claim of eliminating Windows, GPU, server or third-party stalls.

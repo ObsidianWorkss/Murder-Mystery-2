@@ -18086,7 +18086,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.99"
+State.Version = "1.0.0-rc.100"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -24946,49 +24946,19 @@ end
 function State.PModeNeedsGunAimAnchor()
     return State.Config.TargetSideShot~=true
 end
--- A genuine muzzle is more likely to match what a server checks than a
--- displaced P origin. Only prefer it when the intended opponent is offscreen
--- and a separately validated muzzle-to-body solution actually exists.
-function State.PModePreferRealMuzzle(offscreen,verified,clear)
-    return State.Config.TargetSideShot==true and offscreen==true
-        and verified==true and clear==true
-end
 -- M independently opts into all-angle knife prediction without changing
 -- ordinary knife-throw settings when M is disabled.
 function State.MModeScreenOnly(strict)
     return not strict and not (State.Config.KnifeAllDirections
         or State.Config.KnifeTargetSideShot)
 end
-local function preferOffscreenPGunMuzzle(camera, solution, record, muzzleFrame, snapshot,
-    explicitClick, onScreenOnly)
-    if not State.Config.TargetSideShot or onScreenOnly or not camera or not solution
-        or not solution.Player or not solution.Character
-        or typeof(solution.BodyPoint)~="Vector3" then return nil end
-    local _,visible=camera:WorldToViewportPoint(solution.BodyPoint)
-    if visible then return nil end
-    -- Most distant offscreen P candidates have a wall between the genuine
-    -- muzzle and the body. Avoid a second costly full-body prediction scan
-    -- when even the current centre-line is blocked.
-    if not clearPath(muzzleFrame.Position,solution.BodyPoint,
-        solution.Character,true,true) then return nil end
-    -- Verify the SAME opponent from the real muzzle with the normal predicted
-    -- solver. A map corridor alone does not prove the predicted ray hits a body.
-    State.GunPathSnapshot=snapshot
-    local ok,real=pcall(chooseTarget,"Gun",muzzleFrame.Position,
-        record.Item,solution.Player,true,false)
-    State.GunPathSnapshot=nil
-    if not ok or not real or real.Player~=solution.Player
-        or real.Character~=solution.Character
-        or typeof(real.Position)~="Vector3"
-        or typeof(real.BodyPoint)~="Vector3" then return nil end
-    if State.Config.ConservativeGun and not State.GunTimingEvidenceValid(explicitClick,
-        real,State.GunRequiredTimingPasses(
-            solution.Character:FindFirstChild("HumanoidRootPart"),false)) then return nil end
-    local clear=clearPath(muzzleFrame.Position,real.Position,solution.Character,true,true)
-        and (not State.GunPathClear or State.GunPathClear(snapshot,
-            muzzleFrame.Position,real.Position,solution.Character))
-        and not State.ExcludedPlayerInShotPath(muzzleFrame.Position,real.Position)
-    return State.PModePreferRealMuzzle(true,true,clear==true) and real or nil
+-- Smart Normal is the deliberate mouse-click path. Automatic gun triggerbot
+-- must use its own on-screen/FOV solver: sending it through the manual solver
+-- caused thousands of camera-LOS misses and 40-50 ms scans on moving targets.
+function State.ShouldUseSmartNormalGun(requestedTrigger,strict)
+    return State.Config.SmartNormalShot==true
+        and State.Config.TargetSideShot~=true
+        and requestedTrigger~=true and strict~=true
 end
 local function sendGun(record, preferred, strict, onScreenOnly)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
@@ -25114,11 +25084,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         end
         return nil
     end
-    -- Manual clicks and non-locked trigger shots must use the same eligible
-    -- target scoring; previously manual clicks ranked body quality while
-    -- trigger shots ranked pointer proximity, causing the target to switch.
-    local smartNormal=State.Config.SmartNormalShot==true
-        and not State.Config.TargetSideShot and not strict
+    -- Smart Normal is deliberately manual; triggerbot must instead evaluate
+    -- the captured viewport/FOV and use its bounded on-screen body solver.
+    -- Both paths still enforce eligible opponents and final shot safety.
+    local smartNormal=State.ShouldUseSmartNormalGun(requestedTrigger,strict)
     local alternateFrame,alternateTarget,alternateName,alternateSolution,alternateMuzzleBlocked
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
@@ -25312,24 +25281,6 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
-    -- An offscreen P-mode shot may otherwise use a virtual origin even when
-    -- the real gun has a fully verified shot at the same opponent. Prefer the
-    -- real muzzle in that case; keep the virtual origin when cover prevents
-    -- a genuine muzzle ray. Never change the selected opponent.
-    local verifiedMuzzle=alternateFrame and preferOffscreenPGunMuzzle(
-        workspace.CurrentCamera,solution,record,muzzleFrame,snapshot,explicitClick,onScreenOnly)
-    if verifiedMuzzle then
-        alternateFrame,alternateMuzzleBlocked=nil,nil
-        originFrame=muzzleFrame
-        solution=verifiedMuzzle
-        targetFrame=CFrame.new(verifiedMuzzle.Position)
-        local scan=State.LastTargetSideScan
-        if scan then
-            scan.FallbackMuzzle=true
-            scan.OffscreenMuzzle=true
-            scan.Status="Offscreen P-mode: verified real-muzzle ray preferred over displaced origin"
-        end
-    end
     -- A virtual origin behind the shooter's cover is useful when the real
     -- muzzle has no shot. If the actual muzzle *does* have a qualified body
     -- ray, preserve that server-plausible path instead of replacing it with
@@ -29459,7 +29410,7 @@ connect(RunService.Heartbeat, function(dt)
     sampleMotion(os.clock())
     elapsed += dt
     pingElapsed += dt
-    if pingElapsed >= 3 then
+    if pingElapsed >= 3 and elapsed < 0.2 then
         pingElapsed = 0
         local success, ping = pcall(player.GetNetworkPing, player)
         if success then State.RecordLocalPing(ping) end
@@ -29476,17 +29427,10 @@ connect(RunService.Heartbeat, function(dt)
                 end
             end
         end
-        -- Ping collection calls per-player network APIs. Keep it away from
-        -- the same 0.2-second frame that refreshes UI, visuals and equipment.
-        return
+        -- Ping collection runs only in a non-refresh frame, without stealing
+        -- a required gun/knife synchronization tick.
     end
     if elapsed < 0.2 then return end
-    -- The frame is already seriously late. Let it recover rather than adding
-    -- noncritical ESP, UI and disk work on top of a rendering/physics stall.
-    if State.ShouldDeferSlowFrameWork(dt,os.clock()) then
-        State.Performance.DeferredSlowFrameWork=(State.Performance.DeferredSlowFrameWork or 0)+1
-        return
-    end
     elapsed = 0
     if player:GetAttribute("MM2UniversalInstance") ~= State.InstanceToken then
         -- A newer copy took over: unload this one, retrying each second if unload is refused.
@@ -29494,6 +29438,15 @@ connect(RunService.Heartbeat, function(dt)
             State.SupersededAt = os.clock()
             task.spawn(State.Destroy)
         end
+        return
+    end
+    -- Gun/knife controller ownership and pending shot feedback are gameplay
+    -- critical. Never postpone them for a slow frame or an executor file save.
+    expirePendingGun(os.clock())
+    timedBackground("WeaponSync",function() State.FeatureGuard.Run("Weapons",syncWeapons) end)
+    -- Backpressure applies only to noncritical disk and visual work.
+    if State.ShouldDeferSlowFrameWork(dt,os.clock()) then
+        State.Performance.DeferredSlowFrameWork=(State.Performance.DeferredSlowFrameWork or 0)+1
         return
     end
     if State.SaveSettings and os.clock() - (State.Settings.CheckedAt or -math.huge) >= 2 then
@@ -29517,8 +29470,6 @@ connect(RunService.Heartbeat, function(dt)
             return
         end
     end
-    expirePendingGun(os.clock())
-    timedBackground("WeaponSync",function() State.FeatureGuard.Run("Weapons",syncWeapons) end)
     if os.clock()>=(State.NextVisualUpdate or 0) then
         State.NextVisualUpdate=os.clock()+State.GetBackgroundInterval(.2)
         timedBackground("Visuals",function() State.RefreshVisuals(true) end)
