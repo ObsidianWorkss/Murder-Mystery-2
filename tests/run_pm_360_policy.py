@@ -29,6 +29,8 @@ assert 'local requestedTrigger=onScreenOnly==true' in source
 assert 'if not inputAnchor and State.PModeNeedsGunAimAnchor()' in source
 assert 'not (requestedTrigger and State.Config.GunTriggerMode=="Full screen")' in source
 assert 'if not cursor and onScreenOnly and State.Config.GunTriggerMode=="Full screen" then' in source
+assert 'function State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)' in source
+assert 'cursorScore=State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)' in source
 assert 'Request=requestedTrigger and "Trigger" or "ManualOrLocked"' in source
 assert 'solution.WorldDistance=score' in source
 assert 'solution.CursorDistance=nil' in source

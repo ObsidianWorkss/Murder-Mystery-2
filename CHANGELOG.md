@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.105 — 2026-12-12
+
+- Corrected M-mode knife targeting's mixed-coordinate ranking: previously visible opponents were scored by pixels to the mouse, while offscreen opponents received a 1,000,000-point penalty plus world distance. Unrestricted M-mode now compares both using actual world distance even without a usable cursor. Normal knife modes, regular reticle selection and P-mode gun scoring remain unchanged.
+- Hardened gun/knife selection against unavailable screen or mouse coordinates by skipping a candidate with no valid score instead of throwing an exception or assuming a hit.
+- Added source-extracted Luau regression assertions for M-mode offscreen/no-cursor scoring, normal knife mode isolation, malformed visible-screen input, and production behind-camera body sampling. No claims of guaranteed hits or server authority changes.
+
 ## 1.0.0-rc.104 — 2026-12-12
 
 - Fixed Full-screen gun Triggerbot wrongly treating the free mouse being outside the viewport as an aiming failure. Full-screen mode uses visible-body world-distance ranking without a pointer, substitutes a valid viewport-center selection anchor only for its on-screen solver, and allows that automatic request through the firing input check. Center FOV, Crosshair ray, Expanded hitbox and manual gun clicks continue to require their usual cursor input.

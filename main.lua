@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.104"
+State.Version = "1.0.0-rc.105"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -22762,6 +22762,18 @@ function State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistanc
     return visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
         or (1000000+worldDistance)
 end
+function State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
+    -- M-only 360-degree selection must not mix world units for hidden targets
+    -- with reticle pixels for visible targets. The ordinary knife aim score
+    -- remains cursor-relative when M is disabled or screen-only is requested.
+    if State.Config.KnifeTargetSideShot and not onScreenOnly then return worldDistance end
+    if not cursor then return nil end
+    if visible then
+        if not screen then return nil end
+        return (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
+    end
+    return 1000000+worldDistance
+end
 local function visibleBodySamples(char, kind, origin, camera, cursor, profileOverride, allowOffscreen, onScreenOnly)
     if not camera and kind ~= "Gun" then return nil, {} end
     local minimum, body, outsideFOV = nil, {}, 0
@@ -22807,9 +22819,8 @@ local function visibleBodySamples(char, kind, origin, camera, cursor, profileOve
                         local cursorScore
                         if kind=="Gun" then
                             cursorScore=State.GunSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
-                        elseif cursor then
-                            cursorScore=visible and (Vector2.new(screen.X,screen.Y)-cursor).Magnitude
-                                or (1000000+worldDistance)
+                        else
+                            cursorScore=State.KnifeSelectionScore(onScreenOnly,visible,screen,cursor,worldDistance)
                         end
                         if cursorScore and (not minimum or cursorScore<minimum) then
                             minimum=cursorScore
@@ -23361,7 +23372,11 @@ local function chooseTarget(kind, origin, item, preferred, strict, onScreenOnly,
             local solution = exposedSolution(char, root, kind, origin, item, camera, candidate.Body,onScreenOnly,trace)
             if solution then
                 local screen = solution.Screen
-                local score = solution.CursorScore or (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
+                local score = solution.CursorScore
+                    or (screen and cursor and (Vector2.new(screen.X, screen.Y) - cursor).Magnitude)
+                -- An unavailable reticle/projection must fail closed, not
+                -- throw out of the entire selection loop or invent a hit.
+                if score==nil then continue end
                 if kind=="Gun" and State.Config.TargetSideShot and not onScreenOnly then
                     solution.WorldDistance=score
                     solution.CursorDistance=nil

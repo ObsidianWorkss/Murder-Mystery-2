@@ -2,6 +2,14 @@
 local State={Config={TargetSideShot=false,KnifeTargetSideShot=false,
     KnifeAllDirections=false,SheriffPScreenOnly=true,GunTriggerMode="Center FOV",
     TriggerbotFOV=110}}
+local vector2Meta={}
+vector2Meta.__sub=function(a,b)
+    return setmetatable({X=a.X-b.X,Y=a.Y-b.Y},vector2Meta)
+end
+vector2Meta.__index=function(a,key)
+    if key=="Magnitude" then return math.sqrt(a.X*a.X+a.Y*a.Y) end
+end
+local Vector2={new=function(x,y) return setmetatable({X=x,Y=y},vector2Meta) end}
 
 -- INSERT_PM_SCREEN_POLICY
 -- INSERT_TRIGGER_FULL_SCREEN_POLICY
@@ -57,7 +65,19 @@ check(State.MModeScreenOnly(false)==false,
     "M-mode allows off-screen knife prediction even when normal all-direction aim is off")
 check(State.MModeScreenOnly(true)==false,
     "strict locked M-mode remains independent of camera direction")
+check(State.KnifeSelectionScore(false,false,nil,nil,24)==24,
+    "M-mode can select a target behind the camera without any free mouse cursor")
+check(State.KnifeSelectionScore(false,true,{X=1,Y=2},{X=500,Y=500},42)==42,
+    "M-mode ranks valid targets by world distance instead of favoring an unrelated reticle")
+check(State.KnifeSelectionScore(true,true,{X=1,Y=2},nil,42)==nil,
+    "manual screen-only knife aim never invents cursor input")
+check(State.KnifeSelectionScore(true,true,nil,{X=10,Y=20},42)==nil,
+    "malformed on-screen knife projection safely rejects a missing screen point")
 State.Config.KnifeTargetSideShot=false
+check(State.KnifeSelectionScore(false,false,{X=10,Y=20},{X=10,Y=20},24)==1000024,
+    "turning M off restores normal offscreen knife cursor ranking")
+check(State.KnifeSelectionScore(true,true,{X=10,Y=20},{X=10,Y=20},24)==0,
+    "normal screen-only knife aim keeps its original reticle center")
 check(State.MModeScreenOnly(false)==true,
     "turning M off restores normal knife direction rules")
 State.Config.KnifeAllDirections=true
@@ -110,8 +130,11 @@ check(ordinaryDistance==nil and #ordinaryBody.UpperTorso.Samples==0,
 State.Config.KnifeTargetSideShot=true
 local knifeDistance,knifeBody=visibleBodySamples(character,"Knife",Vector3.zero,camera,
     {X=500,Y=400},nil,true,false)
-check(knifeDistance==1000010 and #knifeBody.UpperTorso.Samples==1,
-    "production knife sampler retains an offscreen target when M-mode opts in")
+check(knifeDistance==10 and #knifeBody.UpperTorso.Samples==1,
+    "production M-mode knife sampler ranks offscreen targets by world distance rather than one million cursor pixels")
+local mNoCursor,mBody=visibleBodySamples(character,"Knife",Vector3.zero,camera,nil,nil,true,false)
+check(mNoCursor==10 and mBody.UpperTorso.Samples[1].CursorScore==10,
+    "production M-mode sampler retains a behind-camera opponent without a mouse cursor")
 State.Config.KnifeTargetSideShot=false
 local ordinaryKnifeDistance=visibleBodySamples(character,"Knife",Vector3.zero,camera,
     {X=500,Y=400},nil,false,false)

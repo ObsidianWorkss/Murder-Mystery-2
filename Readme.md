@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.104-7499ff" alt="Version 1.0.0-rc.104">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.105-7499ff" alt="Version 1.0.0-rc.105">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.104.** The main-thread lag fixes remove redundant passive full-body aim previews during Triggerbot/Kill Aura, reduce unarmed motion-history roster walks, throttle rejected distant knife throws, and avoid repeating the same paused Aura cleanup every frame. Full-screen gun Triggerbot also works when the free mouse pointer leaves the Roblox viewport; Center FOV, crosshair modes and manual shots retain their existing cursor safeguards. Kill Aura recovers a missed window-focus event after native input. P/M experimental origins, exclusions and native cooldowns remain intact. Server hit acceptance and a specific FPS gain cannot be guaranteed by offline tests. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.105.** Fixed M-mode knife selection scoring, which previously mixed screen-pixel distance for visible opponents with a million-point penalty for offscreen opponents even when all-direction selection was enabled. M-only unrestricted selection now uses consistent world-space distance independent of cursor position. Ordinary knife aim retains its original screen/cursor scoring. Also hardened missing-reticle selection to fail closed instead of interrupting a scan. The rc.104 lag, focus and Full-screen Triggerbot fixes remain intact. P/M experimental origins and real server hit acceptance are unchanged; client prediction cannot guarantee hits. See [changelog](CHANGELOG.md).
 
 ## Quick start
 
