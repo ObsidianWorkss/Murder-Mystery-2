@@ -101,4 +101,27 @@ check("manifest written only after all chunks",
         and writes[1].Data=="recorded-manifest")
 check("completed export reports saved path and clears queue",
     recorder.LastExport==path and #recorder.PendingExports==0)
+recorder.Round=3
+recorder.RoundStartSeq=312
+recorder.Seq=321
+recorder.Events={{N=312,Kind="Round start",Round=3},{N=321,Kind="Round end",Round=3}}
+recorder.ArchiveEvents={{N=312},{N=321}}
+recorder.ArchiveFiles={}
+recorder.Phase="Idle"
+local queuedOK=State.QueueCompletedBehaviorExport("round")
+local priorWrites=#writes
+local unfinished=recorder.PendingExports[1]
+check("new round export is queued with an active worker",
+    queuedOK and unfinished.WorkerActive==true)
+State.Running=false
+queued()
+check("old worker stops after reload without writing any archived data",
+    #writes==priorWrites and #recorder.PendingExports==1 and not unfinished.WorkerActive
+        and #unfinished.ArchiveEvents==2)
+State.Running=true
+resumeBehaviorExport(unfinished)
+queued()
+check("new recorder finishes inherited queue without losing chunks",
+    #writes==priorWrites+1 and #recorder.PendingExports==0 and #unfinished.ArchiveEvents==0
+        and not unfinished.WorkerActive)
 print(("%d queued match export assertions passed"):format(passed))

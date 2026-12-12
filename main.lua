@@ -17747,7 +17747,10 @@ local previousRecord = env.MM2Assist and env.MM2Assist.Invis and env.MM2Assist.I
 local repairRequired = (previousRecord and previousRecord.Swapped) or (env.MM2Assist and env.MM2Assist.RepairRequired) or false
 if env.MM2Assist and env.MM2Assist.Invis and env.MM2Assist.Invis.Mode ~= "NativeGhost" and env.MM2Assist.Invis.Mode ~= "LocalSeat" then repairRequired = true end
 if env.MM2Assist and env.MM2Assist.Destroy then
-    local ok, message = pcall(env.MM2Assist.Destroy)
+    -- Same-session reloads transfer the recorder/learning state in memory.
+    -- Do not synchronously flush the entire behavior archive before the new
+    -- script can initialize; large executor writes have frozen live clients.
+    local ok, message = pcall(env.MM2Assist.Destroy, true)
     if not ok or message==false then error("Previous cleanup incomplete; use its Restore character control before reloading: "..tostring(message)) end
 end
 
@@ -18073,7 +18076,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.96"
+State.Version = "1.0.0-rc.97"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18290,7 +18293,60 @@ local function mobileBlocked()
         and (ui.MenuOpen or os.clock() < (ui.InputUntil or 0)))
 end
 local refreshButtons = {}
+-- Optional bounded profiler for diagnosing freezes that the background-job
+-- counters miss. Disabled unless explicitly started; the normal callback path
+-- performs no timing, allocations or snapshot walks.
+function State.StartLagTrace(seconds)
+    local perf=State.Performance
+    perf.CallbackCosts={}
+    perf.CallbackTraceUntil=os.clock()+math.clamp(tonumber(seconds) or 30,1,90)
+    return perf.CallbackTraceUntil
+end
+function State.GetLagTrace()
+    local perf=State.Performance
+    local ranked={}
+    for label,entry in pairs(perf.CallbackCosts or {}) do
+        ranked[#ranked+1]={Callback=label,Calls=entry.Calls,Slow=entry.Slow,
+            MaxMs=entry.MaxMs,TotalMs=entry.TotalMs}
+    end
+    table.sort(ranked,function(a,b) return a.MaxMs>b.MaxMs end)
+    while #ranked>12 do table.remove(ranked) end
+    return {Active=perf.CallbackTraceUntil~=nil
+        and os.clock()<perf.CallbackTraceUntil,
+        Top=ranked,PeakFrameMs=perf.PeakFrameMs,
+        BackgroundPeakJob=perf.BackgroundPeakJob,
+        BackgroundPeakMs=perf.BackgroundPeakMs,
+        SettingsPeakWriteMs=perf.SettingsPeakWriteMs,
+        ArchivePeakWriteMs=perf.MaxArchiveWriteMs}
+end
 local function connect(signal, callback)
+    local signalName=signal==RunService.Heartbeat and "Heartbeat"
+        or signal==RunService.RenderStepped and "RenderStepped"
+        or signal==RunService.Stepped and "Stepped"
+        or RunService.PreSimulation and signal==RunService.PreSimulation and "PreSimulation"
+    if signalName then
+        local identifier=signalName..":"..tostring(debug.info(callback,"l"))
+            ..":"..tostring(#State.Connections+1)
+        local original=callback
+        callback=function(...)
+            local perf=State.Performance
+            if not perf.CallbackTraceUntil or os.clock()>=perf.CallbackTraceUntil then
+                return original(...)
+            end
+            local started=os.clock()
+            original(...)
+            local elapsedMs=(os.clock()-started)*1000
+            local entry=perf.CallbackCosts[identifier]
+            if not entry then
+                entry={Calls=0,Slow=0,MaxMs=0,TotalMs=0}
+                perf.CallbackCosts[identifier]=entry
+            end
+            entry.Calls+=1
+            entry.TotalMs+=elapsedMs
+            entry.MaxMs=math.max(entry.MaxMs,elapsedMs)
+            if elapsedMs>=8 then entry.Slow+=1 end
+        end
+    end
     local connection = signal:Connect(callback)
     table.insert(State.Connections, connection)
     return connection
@@ -20538,7 +20594,11 @@ function State.FlushBehaviorChunk(force,archive)
     target.ArchiveRetryAt=0
     target.ArchiveSeq=number
     target.ArchiveFiles[#target.ArchiveFiles+1]=path
-    for _=1,#chunk do table.remove(pending,1) end
+    -- Drop a finished chunk in one linear pass. Removing the first element
+    -- 150 times repeatedly shifts the entire remaining (up to 12k) backlog.
+    local length=#pending
+    table.move(pending,#chunk+1,length,1)
+    for i=length-#chunk+1,length do pending[i]=nil end
     if not target.ArchiveIncomplete then
         target.ArchiveStatus="Continuous event chunks saved locally"
     end
@@ -20675,43 +20735,30 @@ function State.ExportBehaviorLog(reason)
     recorder.LastExport=path
     return true,path
 end
-function State.QueueCompletedBehaviorExport(reason)
-    if type(writefile)~="function" or recorder.Round<=0 then
-        return false,"No local storage or completed round"
-    end
-    local events=behaviorEventsForRound(recorder.Events,recorder.Round)
-    if #events<=1 then return false,"No meaningful match evidence" end
-    -- Freeze the completed match before the live recorder clears its People
-    -- and starts a new map. No file writes occur in the Heartbeat callback.
-    local snapshot=State.GetBehaviorSnapshot()
-    local weakness=State.GetWeaknessReport()
-    snapshot.MatchHistory=nil
-    snapshot.RetainedEvents=#events
-    recorder.ExportSeq+=1
-    local stamp=("%d-%03d"):format(os.time(),recorder.ExportSeq)
-    local job={
-        Round=recorder.Round,ArchiveEvents=recorder.ArchiveEvents,
-        ArchiveFiles=recorder.ArchiveFiles,ArchiveSeq=recorder.ArchiveSeq,
-        ArchiveId=recorder.ArchiveId,ArchiveLost=recorder.ArchiveLost,
-        ArchiveIncomplete=recorder.ArchiveIncomplete,
-        ArchiveStatus=recorder.ArchiveStatus,ArchiveRetryAt=0,
-        RecordedEvents=math.max(0,recorder.Seq-recorder.RoundStartSeq+1),
-        Events=events,Snapshot=snapshot,Weakness=weakness,
-        Reason=tostring(reason or "round"),
-        Path="MM2Universal/diagnostics/"..stamp..".json",
-        Status="Queued",
-    }
-    recorder.PendingExports[#recorder.PendingExports+1]=job
-    recorder.LastExport=("Round %d queued for local archive"):format(job.Round)
+local function resumeBehaviorExport(job)
+    if job.WorkerActive then return end
+    job.WorkerActive=true
     task.spawn(function()
         task.wait(0.2)
+        local function cancelled()
+            if State.Running==false then
+                -- Hot reload passes this same job to the next live recorder.
+                -- The old worker must never write against its frozen phase.
+                job.WorkerActive=false
+                return true
+            end
+            return false
+        end
+        if cancelled() then return end
         local errors=0
         while #job.ArchiveEvents>0 do
             -- Save between matches, one chunk at a time. The executor file
             -- API can block a frame, even when invoked via task.spawn.
             while recorder.Phase=="Playing" or recorder.Phase=="Spectating" do
                 task.wait(0.4)
+                if cancelled() then return end
             end
+            if cancelled() then return end
             local ok,reason=State.FlushBehaviorChunk(true,job)
             if ok then
                 errors=0
@@ -20724,10 +20771,13 @@ function State.QueueCompletedBehaviorExport(reason)
                 end
                 task.wait(2)
             end
+            if cancelled() then return end
         end
         while recorder.Phase=="Playing" or recorder.Phase=="Spectating" do
             task.wait(0.4)
+            if cancelled() then return end
         end
+        if cancelled() then return end
         local snapshot=job.Snapshot
         snapshot.ArchiveStatus=job.ArchiveStatus
         snapshot.ArchivedChunks=#job.ArchiveFiles
@@ -20761,8 +20811,45 @@ function State.QueueCompletedBehaviorExport(reason)
             job.Status="Manifest failed: "..tostring(reason):sub(1,95)
             recorder.LastExport=job.Status
         end
+        job.WorkerActive=false
     end)
+end
+function State.QueueCompletedBehaviorExport(reason)
+    if type(writefile)~="function" or recorder.Round<=0 then
+        return false,"No local storage or completed round"
+    end
+    local events=behaviorEventsForRound(recorder.Events,recorder.Round)
+    if #events<=1 then return false,"No meaningful match evidence" end
+    -- Freeze the completed match before the live recorder clears its People
+    -- and starts a new map. No file writes occur in the Heartbeat callback.
+    local snapshot=State.GetBehaviorSnapshot()
+    local weakness=State.GetWeaknessReport()
+    snapshot.MatchHistory=nil
+    snapshot.RetainedEvents=#events
+    recorder.ExportSeq+=1
+    local stamp=("%d-%03d"):format(os.time(),recorder.ExportSeq)
+    local job={
+        Round=recorder.Round,ArchiveEvents=recorder.ArchiveEvents,
+        ArchiveFiles=recorder.ArchiveFiles,ArchiveSeq=recorder.ArchiveSeq,
+        ArchiveId=recorder.ArchiveId,ArchiveLost=recorder.ArchiveLost,
+        ArchiveIncomplete=recorder.ArchiveIncomplete,
+        ArchiveStatus=recorder.ArchiveStatus,ArchiveRetryAt=0,
+        RecordedEvents=math.max(0,recorder.Seq-recorder.RoundStartSeq+1),
+        Events=events,Snapshot=snapshot,Weakness=weakness,
+        Reason=tostring(reason or "round"),
+        Path="MM2Universal/diagnostics/"..stamp..".json",
+        Status="Queued",
+    }
+    recorder.PendingExports[#recorder.PendingExports+1]=job
+    recorder.LastExport=("Round %d queued for local archive"):format(job.Round)
+    resumeBehaviorExport(job)
     return true,job.Path
+end
+-- A hot reload inherits pending jobs, but not their old workers. Only the new
+-- recorder may finish them, and only when its own round state is idle.
+for _,job in ipairs(recorder.PendingExports) do
+    job.WorkerActive=false
+    resumeBehaviorExport(job)
 end
 local function behaviorText(parent,content,size,position,dimensions,color,fontSize)
     local label=Instance.new("TextLabel")
@@ -29046,16 +29133,20 @@ function State.RefreshVisuals(periodic)
     end
 end
 
-function State.Destroy()
-    -- Saved before unload switches features off. A copy replaced by a newer one never writes over newer settings.
-    if State.SaveSettings and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then State.SaveSettings(true) end
-    if State.ExportBehaviorLog and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then
+function State.Destroy(hotReload)
+    -- Activated passes an InputObject, not a reload flag. Only a literal true
+    -- skips disk I/O; deliberate Unload still persists/export data normally.
+    hotReload=hotReload==true
+    -- Reloaded settings and recorder events are transferred in memory.
+    local ownsInstance=player:GetAttribute("MM2UniversalInstance")==State.InstanceToken
+    if not hotReload and State.SaveSettings and ownsInstance then State.SaveSettings(true) end
+    if not hotReload and State.ExportBehaviorLog and ownsInstance then
         pcall(State.ExportBehaviorLog,"reload")
     end
     if State.BehaviorRecorder and State.BehaviorRecorder.View then
         pcall(function() State.BehaviorRecorder.View:Destroy() end)
     end
-    if State.SaveLearning and player:GetAttribute("MM2UniversalInstance") == State.InstanceToken then
+    if not hotReload and State.SaveLearning and ownsInstance then
         pcall(State.SaveLearning,true)
     end
     if State.StopFlingAll then local ok,message=State.StopFlingAll("Unloaded"); if ok==false then return false,message end end

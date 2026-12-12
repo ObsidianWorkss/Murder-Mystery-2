@@ -66,6 +66,12 @@ check("end-of-round forced flush preserves a final partial chunk",
 check("archive files are listed in production order",#recorder.ArchiveFiles==3)
 check("archive performance reports each attempted write, including failures",
     State.Performance.ArchiveWrites==4)
+queue(750,172)
+good=State.FlushBehaviorChunk(true)
+check("large archive batch removes exactly its first 150 events without shifting one by one",
+    good and #recorder.ArchiveEvents==600 and recorder.ArchiveEvents[1].N==322
+        and recorder.ArchiveEvents[600].N==921)
+recorder.ArchiveEvents={}
 local finished={
     Round=2,ArchiveId="finished-round",ArchiveEvents={{N=200,Round=2}},
     ArchiveSeq=0,ArchiveFiles={},ArchiveStatus="Ready",
@@ -75,7 +81,7 @@ recorder.Round=2
 good,path=State.FlushBehaviorChunk(true,finished)
 check("detached completed round saves through independent archive state",
     good and finished.ArchiveSeq==1 and #finished.ArchiveFiles==1
-        and #finished.ArchiveEvents==0 and recorder.ArchiveSeq==3)
+        and #finished.ArchiveEvents==0 and recorder.ArchiveSeq==4)
 check("detached archive preserves its own round identity and path",
     string.find(path,"events-finished-round-001.json",1,true)~=nil)
 recorder.Round=oldRound

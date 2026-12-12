@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.97 — 2026-12-12
+
+- Confirmed rc.96 still exhibited a 5,188 ms peak and an 859 ms freeze in a seven-second live sample while actually playing, even though its slowest logged background job was a one-off 131 ms visual update. The PC also had roughly 1 GB of available RAM, about 2 GB in Windows memory compression and frequent paging. Script changes alone cannot guarantee elimination of GPU, system-memory or server stalls.
+- Reload now calls the previous script's cleanup with an explicit same-session flag. When supported, it skips forced, synchronous settings/learning writes and the full behavior-log export because these records are transferred into the replacement instance. Manual Unload and explicit Export/Save still persist normally. The first upgrade from an older build may still run its old cleanup logic.
+- Completed-round export jobs detect an unloaded owner and stop before file writes. The new script resumes inherited queued jobs only while its own recorder is idle, preventing orphaned old workers from writing during later gameplay.
+- Replaced repeatedly removing 150 leading entries from a large pending event archive with a linear `table.move` and tail clear.
+- Added a bounded, disabled-by-default per-frame callback timer: `getgenv().MM2Assist.StartLagTrace(30)`, then `getgenv().MM2Assist.GetLagTrace()` to list script callbacks by maximum execution time. It does not change combat settings.
+- Tested archive preservation and worker transfer, lag tracer behavior, and compiled Luau. On heavily memory-constrained systems, closing unused programs after saving their work may still be necessary to eliminate long paging stalls.
+
 ## 1.0.0-rc.96 — 2026-12-12
 
 - Investigated a live MM2 client running rc.94: observed a 6,278 ms frame stall, a 6,410 ms settings-save peak and 45 ms automatic gun scans. Settings JSON encoding measured under 1 ms. Executor file writes are synchronous and can stall the Roblox scheduler.

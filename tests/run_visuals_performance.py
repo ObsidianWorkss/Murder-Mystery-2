@@ -11,7 +11,7 @@ args=parser.parse_args()
 source=(ROOT/"main.lua").read_text(encoding="utf-8")
 template=(ROOT/"tests"/"visuals_performance.luau").read_text(encoding="utf-8")
 start=source.index("function State.RefreshVisuals(periodic)")
-end=source.index("\nfunction State.Destroy()",start)
+end=source.index("\nfunction State.Destroy(",start)
 assert template.count("-- INSERT_VISUAL_REFRESH")==1
 test=template.replace("-- INSERT_VISUAL_REFRESH",source[start:end])
 with tempfile.TemporaryDirectory(prefix="mm2-visual-perf-") as folder:

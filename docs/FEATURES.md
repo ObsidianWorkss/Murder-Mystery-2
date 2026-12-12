@@ -107,6 +107,8 @@ Open **Home → Combat results** for session weapon totals and the last Kill all
 
 ### Performance preset
 
+For freezes that persist under **Low effects**, run `getgenv().MM2Assist.StartLagTrace(30)` from a supported console, then read `getgenv().MM2Assist.GetLagTrace()` after 30 seconds. This opt-in trace records the slowest callbacks in the hub rather than blaming every frame stall on the script. It automatically expires and does not persist a preference. Long frame gaps with no correspondingly slow callbacks can be caused by game rendering, the executor, disk paging or other applications. Reloading the hub no longer blocks on a full behavior archive; explicit manual export and save still write synchronously.
+
 Choose **Settings → General → Performance preset → Low effects** to suppress the aim marker, nearby threat notice, stable body fills and tactical/learned guidance, while using clean labels and a compact HUD. Role/body and dropped-gun ESP refresh every 0.5 seconds in Balanced mode or every 1 second in Low effects. Threat checks remain at 0.2/0.4 seconds; menu/HUD updates take 0.3/0.6 seconds; visual aim previews can be reused for 0.5/1 second. Actual assisted attacks still calculate fresh aim. Only automatic gun scans costing at least 8 ms receive a 35–120 ms adaptive rest; manual shots, knife triggerbot, cooldowns, protection and damage checks are unchanged.
 
 Contact reports for a locked target use a direct player lookup rather than fetching and scanning the full roster for each contact. When ordinary aura has no clear target, idle ray checks back off to 50 ms (100 ms under Low effects), with fresh validation on the next attempt. Triggerbot remains per heartbeat.
