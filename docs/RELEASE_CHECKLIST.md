@@ -1,6 +1,12 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.112**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.113**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Magic bullet and magic throw line (rc.113)
+
+- [x] Planner, send path and offline movement simulation.
+- [x] Gun and knife lines on moving dummies in the live client with simulated delay; no shot or throw was sent.
+- [ ] Real server hits with the gun (P) and knife (M) on a moving player.
 
 ## Spin fling (rc.111)
 

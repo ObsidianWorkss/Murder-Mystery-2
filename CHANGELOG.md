@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.113 — 2026-12-25
+
+- Magic bullet (P) and magic throw (M) no longer bet on one predicted point. They list where the target could be when the attack lands (early, late, stopped, reversed, strafed, jumped) and use the single line that passes through the most of those places. It is still one shot or throw per request.
+- They also learn from the target: the last three seconds of movement show how this player surprises you, and those surprises are covered first. Only movement seen in the current session is used, and nothing is saved.
+- Your own clicks still fire at once. The gun trigger may wait up to 0.35 seconds for a surer line.
+- Magic bullet, measured on moving dummies in the game client with 166 ms of delay, two runs of 44 shots each, before and after: jumping 64 to 77% became 100%, zigzag 68 to 73% became 89 to 100%, running and jumping 68 to 82% became 86 to 89%, strafing 68 to 93% became 80 to 93%, fully random movement 66 to 73% became 77 to 80%.
+- Magic throw, same method with 180 ms of delay plus the knife's flight: jumping 48 to 52% became 98%, zigzag 41 to 52% became 98%, running and jumping 41 to 45% became 68 to 73%, strafing 36 to 73% became 45 to 89%. Fully random movement did not improve (about 40% before and after).
+- Not a guarantee: a turn that has not happened yet cannot be known, and the server still decides every hit. Ordinary gun aim (P off) is unchanged, because the same idea did not help from a distant muzzle.
+
 ## 1.0.0-rc.112 — 2026-12-25
 
 - Fixed a risk added in rc.111: aiming ahead of a target who dives or falls could carry you into the void with them. The aimed spot is now checked too, and the fling stays on the visible target if it is too low, too far or invalid.

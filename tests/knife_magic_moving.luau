@@ -421,4 +421,35 @@ blocked=targetSideKnifeThrow(record,muzzle,nil,false)
 check(blocked==nil and State.LastKnifeTargetSideScan.Eligible==0,
     "excluded targets cannot be selected after motion refinement")
 
+-- Shot line: the throw uses the planned start and aim only when they cover more.
+victim.Excluded=false
+State.IsCombatTarget=State.IsCombatTarget or function() return true end
+local planned,coverage=0,.95
+root.Position=root.Position or vec(20,0,0)
+local lineStart,linePoint=vec(1,2,3),vec(4,5,6)
+State.PlanVirtualShot=function(kind,_,target,_,_,_,current)
+    planned+=1
+    check(kind=="Knife" and target==victim,"the throw line is planned for the selected opponent")
+    return {Frame=CFrame.new(lineStart),Origin=lineStart,Point=linePoint,Coverage=coverage,Current=current and .4 or 0,Studs=8,
+        Solution={Player=victim,Position=linePoint,BodyPoint=linePoint,AimPart="UpperTorso",KnifePredictionSpeed=96}}
+end
+local frame,aim,chosen=targetSideKnifeThrow(record,muzzle,nil,false)
+check(frame and frame.Position==lineStart and aim.Position==linePoint and chosen.Position==linePoint
+    and State.LastKnifeTargetSideScan.Selected and State.LastKnifeTargetSideScan.LineCoverage==.95,
+    "a line that covers more positions replaces the single-point throw")
+coverage=.41
+frame,aim=targetSideKnifeThrow(record,muzzle,nil,false)
+check(frame and frame.Position~=lineStart,"a line that is no better leaves the original throw alone")
+State.AllCandidatesFail=true
+coverage=.45
+check(targetSideKnifeThrow(record,muzzle,nil,false)==nil,"an unlikely line is not thrown when nothing else solved")
+coverage=.6
+frame=targetSideKnifeThrow(record,muzzle,nil,false)
+check(frame and frame.Position==lineStart,"a likely line is thrown when no single point solved")
+State.AllCandidatesFail=false
+victim.Excluded=true
+local before=planned
+check(targetSideKnifeThrow(record,muzzle,nil,false)==nil and planned==before,"a protected player is never planned for")
+State.PlanVirtualShot=nil
+
 print(("Moving Magic Throw selection passed: %d"):format(passed))

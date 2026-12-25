@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.112-7499ff" alt="Version 1.0.0-rc.112">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.113-7499ff" alt="Version 1.0.0-rc.113">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.112.** Spin fling launches on a single touch and aims where moving, jumping, circling and flying targets really are after network delay. Confirmed on a real second account standing still; moving targets were checked in a network-delay simulation, not yet on a real moving player.
+**Current build: v1.0.0-rc.113.** Magic bullet (P) and magic throw (M) now fire along the line that covers the most places a moving target can be, instead of at one predicted point. Checked with moving dummies and simulated delay; real server hits are not verified yet.
 
 ## Quick start
 

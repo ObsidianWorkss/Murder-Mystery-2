@@ -63,6 +63,8 @@ Clicking with a knife stabs; it does not automatically throw. Press **E or right
 
 Assistance does not move the camera or cursor. Gun shots retain wall, player-path, and exclusion checks. Nearby stab assistance respects range, exclusions, and line of sight. Target death, character replacement, weapon changes, or lost visibility can cancel a charged throw.
 
+**Shot line (P and M):** magic bullet and magic throw choose their start point and aim together. They compare lines through the places the target could reach before the attack lands, weighted by how that player moved in the last three seconds, and use the one that covers the most. Map cover, other players and protected accounts still block a line.
+
 **Hits and kills are not guaranteed.** The server decides damage, range, cooldowns, and whether an attack is accepted. Prediction cannot know future movement or eliminate network delay. A sent attack or reported ray hit is not proof of a kill.
 
 ### Using the triggerbot

@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.112"
+State.Version = "1.0.0-rc.113"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -24573,6 +24573,318 @@ end
 installGunPathGuard({State=State,Player=player,Players=Players,Intersects=segmentHitsBox,
     GetPassthrough=function() return CollectionService:GetTagged("WeaponPassthrough") end})
 end
+do
+-- One shot, many positions. The server judges a shot against where the target is by then, and nobody can know
+-- which way they turn in between. So list every place they could be (early, late, stopped, reversed, strafed,
+-- jumped) and pick the one line that passes through the most of them.
+function State.ShotHypotheses(positionAt, base, lead, late, gravity, grounded, walkSpeed)
+    local list = {}
+    local function add(point, weight)
+        if point and point.X == point.X and point.Y == point.Y and point.Z == point.Z then
+            table.insert(list, {Shift = point - base, Weight = weight})
+        end
+    end
+    local expected = positionAt(lead)
+    add(expected, 3)
+    for _, offset in ipairs({{-.03, 2}, {.03, 2}, {-.06, 1.2}, {.06, 1.5}, {.1, 1}}) do
+        add(positionAt(math.max(0, lead + offset[1] * late)), offset[2])
+    end
+    local ahead = positionAt(.05) - base
+    local flat = Vector3.new(ahead.X, 0, ahead.Z)
+    local moving = flat.Magnitude > .1
+    local forward = moving and flat.Unit or Vector3.new(0, 0, 1)
+    local side = Vector3.new(-forward.Z, 0, forward.X)
+    local speed = math.max(walkSpeed or 16, flat.Magnitude / .05)
+    -- They may have changed their mind at any moment since the last thing you saw.
+    for _, share in ipairs({.5, 1}) do
+        local since = lead * share
+        local turned = positionAt(lead - since)
+        local weight = share == 1 and .35 or .5
+        if moving then add(turned, weight) end
+        add(turned - forward * (speed * since), weight)
+        add(turned + side * (speed * since), weight)
+        add(turned - side * (speed * since), weight)
+        if not moving then add(turned + forward * (speed * since), weight) end
+        if grounded then
+            add(expected + Vector3.new(0, 50 * since - gravity * since * since / 2, 0), weight * 1.5)
+        end
+    end
+    return list
+end
+-- Unpredictable players still have habits. Replay this target's last few seconds: every time you would have
+-- guessed where they end up, how far off was the guess? Those same surprises are the likeliest ones now.
+function State.AddShotHabits(list, history, now, lead, gravity, velocity, grounded)
+    local count = history and #history or 0
+    if count < 12 or #list == 0 then return list end
+    local function heading(v)
+        local flat = Vector3.new(v.X, 0, v.Z)
+        return flat.Magnitude > 2 and flat.Unit or nil
+    end
+    local facing = heading(velocity)
+    local generic = 0
+    for _, entry in ipairs(list) do generic += entry.Weight end
+    local found, sum, later, floorY = {}, 0, 1, nil
+    for index = 1, count do
+        local old = history[index]
+        if old.Grounded then floorY = old.Position.Y end
+        while later < count and history[later].At < old.At + lead do later += 1 end
+        local after = history[later]
+        if after.At < old.At + lead or after.At - old.At > lead + .12 then
+            if after.At < old.At + lead then break end
+        elseif later > 1 then
+            local before = history[later - 1]
+            local share = math.clamp((old.At + lead - before.At) / math.max(after.At - before.At, 1e-4), 0, 1)
+            local real = before.Position + (after.Position - before.Position) * share
+            local fall = old.Grounded and 0 or old.Velocity.Y * lead - gravity * lead * lead / 2
+            local guess = old.Position + Vector3.new(old.Velocity.X * lead, fall, old.Velocity.Z * lead)
+            if not old.Grounded and floorY then guess = Vector3.new(guess.X, math.max(guess.Y, floorY), guess.Z) end
+            local miss, was = real - guess, heading(old.Velocity)
+            if miss.Magnitude < 14 then
+                if facing and was then
+                    -- Turn the surprise from the way they were heading then to the way they are heading now.
+                    local along, across = miss.X * was.X + miss.Z * was.Z, miss.Z * was.X - miss.X * was.Z
+                    miss = Vector3.new(facing.X * along - facing.Z * across, miss.Y, facing.Z * along + facing.X * across)
+                end
+                local weight = (old.Grounded == grounded and 1 or .15) * ((was ~= nil) == (facing ~= nil) and 1 or .25)
+                if not grounded then weight *= math.exp(-math.abs(old.Velocity.Y - velocity.Y) / 15) end
+                weight *= .5 + .5 * index / count
+                if weight > .03 then
+                    table.insert(found, {Shift = list[1].Shift + miss, Weight = weight})
+                    sum += weight
+                end
+            end
+        end
+    end
+    if #found < 6 then return list end
+    -- Keep the strongest matches; more than that only costs time.
+    table.sort(found, function(a, b) return a.Weight > b.Weight end)
+    local kept = 0
+    for index = 1, math.min(#found, 28) do kept += found[index].Weight end
+    for index = 1, math.min(#found, 28) do
+        table.insert(list, {Shift = found[index].Shift, Weight = found[index].Weight / kept * generic * 2.5})
+    end
+    return list
+end
+-- Plain numbers on purpose: this runs thousands of times for one shot.
+function State.PrepareShotBoxes(boxes, hypotheses)
+    for _, box in ipairs(boxes) do
+        local shifts = table.create(#hypotheses * 3)
+        for index, entry in ipairs(hypotheses) do
+            local shift = box.Frame:VectorToObjectSpace(entry.Shift)
+            local at = index * 3
+            shifts[at - 2], shifts[at - 1], shifts[at] = shift.X, shift.Y, shift.Z
+        end
+        box.Shifts, box.HalfX, box.HalfY, box.HalfZ = shifts, box.Half.X, box.Half.Y, box.Half.Z
+    end
+end
+-- How much of the possible positions a line passes through. A line that starts inside a box does not hit it: a
+-- ray never hits the part it starts in. `beat` stops early once the line can no longer reach that coverage.
+function State.ShotLineCoverage(origin, finish, boxes, hypotheses, beat)
+    local lines, total = table.create(#boxes), 0
+    for index, box in ipairs(boxes) do
+        local start, dir = box.Frame:PointToObjectSpace(origin), box.Frame:VectorToObjectSpace(finish - origin)
+        lines[index] = {start.X, start.Y, start.Z, math.abs(dir.X) < 1e-6 and 1e-6 or dir.X,
+            math.abs(dir.Y) < 1e-6 and 1e-6 or dir.Y, math.abs(dir.Z) < 1e-6 and 1e-6 or dir.Z}
+    end
+    for _, entry in ipairs(hypotheses) do total += entry.Weight end
+    if total <= 0 then return 0 end
+    local covered, missed, timed, nominalBox, nominalAt = 0, 0, 0, nil, nil
+    local allowed = beat and (1 - beat) * total or math.huge
+    for h, entry in ipairs(hypotheses) do
+        local at, found = h * 3, false
+        for index, box in ipairs(boxes) do
+            local line, shifts = lines[index], box.Shifts
+            local x, y, z = line[1] - shifts[at - 2], line[2] - shifts[at - 1], line[3] - shifts[at]
+            local dx, dy, dz = line[4], line[5], line[6]
+            local x1, x2 = (-box.HalfX - x) / dx, (box.HalfX - x) / dx
+            local y1, y2 = (-box.HalfY - y) / dy, (box.HalfY - y) / dy
+            local z1, z2 = (-box.HalfZ - z) / dz, (box.HalfZ - z) / dz
+            local enter = math.max(math.min(x1, x2), math.min(y1, y2), math.min(z1, z2))
+            local leave = math.min(math.max(x1, x2), math.max(y1, y2), math.max(z1, z2), 1)
+            if enter > 0 and enter <= leave then
+                found = true
+                covered += entry.Weight
+                -- The first five are the same path arriving a little earlier or later.
+                if h <= 5 then timed += 1 end
+                -- The expected position must be a real torso or head hit, first thing on the line.
+                if h == 1 and box.Core then nominalBox, nominalAt = box, (enter + leave) / 2 end
+                break
+            end
+        end
+        if not found then
+            missed += entry.Weight
+            if missed > allowed or h == 1 and beat then break end
+        end
+    end
+    return covered / total, nominalBox, nominalAt, timed
+end
+function State.PlanShotLine(boxes, hypotheses, options)
+    if #boxes == 0 or #hypotheses == 0 then return nil end
+    State.PrepareShotBoxes(boxes, hypotheses)
+    local expected = hypotheses[1].Shift
+    local mean, total = Vector3.new(0, 0, 0), 0
+    for _, entry in ipairs(hypotheses) do mean += entry.Shift * entry.Weight; total += entry.Weight end
+    mean = mean / total
+    local lines, best = {}, 0
+    local function try(origin, point, direction, penalty)
+        local ahead = 0
+        for _, entry in ipairs(hypotheses) do ahead = math.max(ahead, (entry.Shift - expected):Dot(direction)) end
+        local finish = point + direction * (ahead + 2)
+        local coverage, box, at, timed = State.ShotLineCoverage(origin, finish, boxes, hypotheses, math.max(0, best - .25))
+        local hit = box and origin + (finish - origin) * at
+        if hit and (hit - origin).Magnitude <= options.MaxStuds then
+            best = math.max(best, coverage)
+            table.insert(lines, {Origin = origin, Point = hit, Finish = finish,
+                Coverage = coverage, Timed = timed, Score = coverage - (penalty or 0), Box = box})
+        end
+        return coverage - (penalty or 0)
+    end
+    for _, box in ipairs(boxes) do
+        if box.Core then
+            local centre = box.Frame.Position + expected
+                -- The direction the possible positions are most spread along, found by repeated projection.
+                local spread = Vector3.new(.6, .3, .74)
+                for _ = 1, 8 do
+                    local pulled = Vector3.new(0, 0, 0)
+                    for _, entry in ipairs(hypotheses) do
+                        local away = entry.Shift - mean
+                        pulled += away * (away:Dot(spread) * entry.Weight)
+                    end
+                    if pulled.Magnitude < 1e-6 then break end
+                    spread = pulled.Unit
+                end
+                local toward = options.Toward
+                local flatSpread = Vector3.new(spread.X, 0, spread.Z)
+                local axes = {toward, spread, Vector3.new(0, 1, 0), box.Frame.LookVector, box.Frame.RightVector}
+                if flatSpread.Magnitude > .05 then table.insert(axes, flatSpread.Unit) end
+                table.insert(axes, (Vector3.new(toward.X, 0, toward.Z) + Vector3.new(0, -.45, 0)).Unit)
+                -- A few in-between angles catch mixes such as strafing while jumping.
+                for turn = 0, 3 do
+                    local angle = turn * math.pi / 4 + .39
+                    table.insert(axes, Vector3.new(math.cos(angle) * .8, .6, math.sin(angle) * .8))
+                    table.insert(axes, Vector3.new(math.cos(angle) * .8, -.6, math.sin(angle) * .8))
+                end
+                local tried = {}
+                local function aim(direction, up, pull)
+                    local behind = 0
+                    for _, entry in ipairs(hypotheses) do
+                        behind = math.max(behind, (expected - entry.Shift):Dot(direction))
+                    end
+                    local distance = math.min(math.max(behind + (options.Gap or 4), 3), options.MaxStuds)
+                    local point = centre + box.Frame.UpVector * (up * box.Half.Y) + (mean - expected) * pull
+                    -- Equal lines: prefer the one starting on your side.
+                    return try(point - direction * distance, point, direction, .02 * (1 - direction:Dot(toward)) + math.abs(up) * .004)
+                end
+                for _, axis in ipairs(axes) do
+                    for sign = -1, 1, 2 do
+                        local direction = axis * sign
+                        local best = math.max(aim(direction, 0, 0), aim(direction, 0, 1))
+                        table.insert(tried, {Direction = direction, Score = best})
+                    end
+                end
+                -- Look closer only along the most promising directions.
+                table.sort(tried, function(a, b) return a.Score > b.Score end)
+                for index = 1, math.min(#tried, 6) do
+                    for _, up in ipairs({-.7, .7, 1.6}) do
+                        for _, pull in ipairs({0, .5, 1}) do aim(tried[index].Direction, up, pull) end
+                    end
+                    aim(tried[index].Direction, 0, .5)
+                end
+                -- The torso's centre is enough to aim from; its shape and the other parts are in the score.
+                break
+        end
+    end
+    table.sort(lines, function(a, b) return a.Score > b.Score end)
+    for index = 1, math.min(#lines, options.Checks or 14) do
+        if not options.Clear or options.Clear(lines[index]) then return lines[index] end
+    end
+    return nil
+end
+local shotBodyParts = {"UpperTorso", "Torso", "LowerTorso", "Head", "LeftUpperLeg", "RightUpperLeg", "Left Leg", "Right Leg",
+    "LeftLowerLeg", "RightLowerLeg", "LeftUpperArm", "RightUpperArm", "Left Arm", "Right Arm"}
+local shotTrails = setmetatable({}, {__mode = "k"})
+State.ShotTrails = shotTrails
+local lastTrailAt = 0
+connect(RunService.Heartbeat, function()
+    local now = os.clock()
+    if now - lastTrailAt < 1 / 30 or not (State.Config.TargetSideShot or State.Config.KnifeTargetSideShot) then return end
+    lastTrailAt = now
+    for _, other in ipairs(Players:GetPlayers()) do
+        local char = other ~= player and other.Character
+        local root = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = root and char:FindFirstChildOfClass("Humanoid")
+        if hum and hum.Health > 0 then
+            local trail = shotTrails[other]
+            local last = trail and trail[#trail]
+            -- A respawn or teleport is not a movement habit.
+            if not trail or trail.Root ~= root or now - last.At > .5 or (last.Position - root.Position).Magnitude > 25 then
+                trail = {Root = root}
+                shotTrails[other] = trail
+            end
+            local velocity = root.AssemblyLinearVelocity
+            table.insert(trail, {At = now, Position = root.Position, Velocity = velocity,
+                Grounded = math.abs(velocity.Y) < 4 and not State.IsBallisticAimState(hum:GetState())})
+            if #trail > 100 then table.remove(trail, 1) end
+        end
+    end
+end)
+-- Magic bullet and magic throw: pick the start point AND the aim together, so the line covers the most positions.
+function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, current)
+    local char = other and other.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not root or not hum or hum.Health <= 0 then return nil end
+    local ghost = kind == "Gun" and State.IsGhostMurderer(char)
+    local boxes = {}
+    for _, name in ipairs(shotBodyParts) do
+        local part = char:FindFirstChild(name)
+        -- Aim only at the torso or head, but a shot that crosses a leg or arm still counts as covering that position.
+        if part and part:IsA("BasePart") and part.CanQuery and (part.Transparency < .95 or ghost) then
+            table.insert(boxes, {Part = part, Frame = part.CFrame, Half = part.Size / 2,
+                Core = kind == "Gun" and State.GunTargetBodyEligible(char, part, ghost) or kind ~= "Gun" and reliableGunPart(name)})
+        end
+    end
+    local body = boxes[1] and boxes[1].Core and boxes[1].Part
+    if not body or (body.Position - muzzle).Magnitude < 1 then return nil end
+    local started = os.clock()
+    local _, lead, airborne, source, positionAt, speed, delay = predict(body, root, muzzle, kind, item, body.Position)
+    if kind == "Knife" then lead = speed and delay and delay + 4 / speed end
+    if type(lead) ~= "number" or type(positionAt) ~= "function" then return nil end
+    local gravity, base = workspace.Gravity, body.Position
+    local places = State.ShotHypotheses(function(t) return (positionAt(t)) end, base, lead, kind == "Knife" and 1.4 or 1,
+        gravity, not airborne, hum.WalkSpeed)
+    local trail = shotTrails[other]
+    if trail and trail.Root == root then
+        State.AddShotHabits(places, trail, started, lead, gravity, root.AssemblyLinearVelocity, not airborne)
+    end
+    local plan = State.PlanShotLine(boxes, places, {Toward = (base - muzzle).Unit, MaxStuds = math.min(maxStuds, 12),
+        Gap = kind == "Knife" and 2.5 or 4, Clear = function(line) return clear(line.Origin, line.Point, line.Finish, char) end})
+    if not plan then return nil end
+    local along = current and current.Point - current.Origin
+    plan.Current = along and along.Magnitude > .01
+        and State.ShotLineCoverage(current.Origin, current.Point + along.Unit * 2, boxes, places) or 0
+    plan.Frame = CFrame.lookAt(plan.Origin, plan.Point)
+    plan.Studs = (plan.Origin - plan.Point).Magnitude
+    plan.Solution = {Player = other, Character = char, Position = plan.Point, BodyPoint = plan.Point - places[1].Shift,
+        AimPart = plan.Box.Part.Name, LeadTime = lead, Airborne = airborne, VelocitySource = source, ClearShot = true,
+        ExposureQuality = plan.Coverage, TimingCoverage = plan.Timed / 5, TimingPassed = plan.Timed, ValidationMode = "ShotLine",
+        ShotFinish = plan.Finish, LineCoverage = plan.Coverage,
+        KnifePositionAt = kind == "Knife" and positionAt or nil, KnifePredictionOrigin = kind == "Knife" and base or nil,
+        KnifePredictionSpeed = speed, KnifePredictionDelay = delay}
+    State.LastShotLine = {At = started, Kind = kind, Target = other.Name, Coverage = plan.Coverage, Before = plan.Current,
+        Places = #places, Habits = trail and #trail or 0, Milliseconds = (os.clock() - started) * 1000}
+    return plan
+end
+-- A start point inside a wall, or a line that could reach a protected or unrelated player, is never used.
+function State.ShotStartFree(origin, character)
+    local params = OverlapParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances = {character, player.Character}
+    params.RespectCanCollide = true
+    params.MaxParts = 1
+    return #workspace:GetPartBoundsInRadius(origin, .35, params) == 0
+end
+end
 local function targetSideStudLimit(value)
     if type(value)~="number" or value~=value or math.abs(value)==math.huge then return 10 end
     return math.clamp(math.floor(value+.5),3,1000)
@@ -25194,6 +25506,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             ScreenRejected=0,CandidatesTried=0,SheriffScreenOnly=sheriffScreenOnly,
             RequestedStuds=targetSideEffectiveLimit(State.Config.TargetSideStuds)}
         local bestScore,deferredDirect,deferredScore
+        local lineTarget,lineDistance
         for _,other in ipairs(Players:GetPlayers()) do
             if other~=player and (not strict or other==preferred)
                 and alive(other) and not State.IsPlayerExcluded(other)
@@ -25206,6 +25519,10 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                 local onScreen=(not sheriffScreenOnly or targetSideSheriffVisible(char,torso))
                     and targetSideTriggerEligible(torso,onScreenOnly)
                 if torso and not onScreen then scan.ScreenRejected+=1 end
+                if torso and onScreen then
+                    local distance=(torso.Position-muzzleFrame.Position).Magnitude
+                    if not lineDistance or distance<lineDistance then lineTarget,lineDistance=other,distance end
+                end
                 local candidates=torso and onScreen and targetSideGunFrames(
                     muzzleFrame,torso.Position,char,scan.RequestedStuds,nil,
                     true,true,true) or {}
@@ -25265,6 +25582,30 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             scan.SelectedStuds=candidate.Studs
             scan.SelectedOverhead=candidate.Overhead==true
             scan.SelectedDirectBodyRay=true
+        end
+        if State.PlanVirtualShot and State.Config.HybridGunRaycast then
+            local plan=State.PlanVirtualShot("Gun",record.Item,alternateSolution and alternateSolution.Player or lineTarget,
+                muzzleFrame.Position,scan.RequestedStuds,function(from,point,finish,char)
+                    return State.ShotStartFree(from,char)
+                        and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
+                        and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
+                        and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
+                        and not State.ExcludedPlayerInShotPath(from,finish)
+                end,alternateFrame and {Origin=alternateFrame.Position,Point=alternateSolution.Position})
+            -- Without another shot to fall back on, still insist that most possible positions are covered.
+            if plan and plan.Coverage>=(alternateFrame and plan.Current+.02 or .5) then
+                alternateFrame,alternateTarget,alternateName,alternateSolution=
+                    plan.Frame,CFrame.new(plan.Point),plan.Solution.Player.Name,plan.Solution
+                alternateMuzzleBlocked=nil
+                scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedDirectBodyRay=plan.Studs,false,false
+                scan.LineCoverage=plan.Coverage
+            end
+            -- The automatic trigger may wait a moment for a surer line. Your own click always fires at once.
+            if requestedTrigger and plan and plan.Coverage<.85 then
+                local now=os.clock()
+                if not State.ShotLineWait or now-State.ShotLineWait>1 then State.ShotLineWait=now end
+                if now-State.ShotLineWait<.35 then return skip("Shot held: waiting for a surer line") end
+            else State.ShotLineWait=nil end
         end
         if alternateFrame then
             originFrame=alternateFrame
@@ -25628,6 +25969,11 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         TimingCoverage=solution and solution.TimingCoverage,TimingPassed=solution and solution.TimingPassed,
         CursorDistance=solution and solution.CursorDistance,OnScreenOnly=onScreenOnly==true}
     table.insert(State.PendingGun,pending)
+    -- Aim past the body, to the end of the positions this line covers, so a target further along is still hit.
+    if alternateFrame and solution and solution.ShotFinish
+        and (not State.GunPathClear or State.GunPathClear(snapshot,origin,solution.ShotFinish,targetCharacter)) then
+        targetFrame=CFrame.new(solution.ShotFinish)
+    end
     record.GunSending=true
     local sent,why=pcall(function() remote:FireServer(originFrame,targetFrame) end)
     record.GunSending=false
@@ -26826,6 +27172,35 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
                     end
                 end
             end
+        end
+    end
+    if State.PlanVirtualShot then
+        local target=foundSolution and foundSolution.Player or strict and chargedTarget or nil
+        if not target then
+            local nearest
+            for _,other in ipairs(Players:GetPlayers()) do
+                local root=other~=player and other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+                if root and alive(other) and not State.IsPlayerExcluded(other) and State.IsCombatTarget("Knife",other) then
+                    local distance=(root.Position-muzzleFrame.Position).Magnitude
+                    if not nearest or distance<nearest then target,nearest=other,distance end
+                end
+            end
+        end
+        local eligible=target and alive(target) and not State.IsPlayerExcluded(target) and State.IsCombatTarget("Knife",target)
+        local plan=eligible and State.PlanVirtualShot("Knife",record.Item,target,muzzleFrame.Position,maxStuds,
+            function(from,point,finish,char)
+                return State.ShotStartFree(from,char) and clearPath(from,point,char,true,true)
+                    and knifeProjectilePathClear(from,point,char,true)
+                    and not State.ExcludedPlayerInShotPath(from,finish)
+            end,foundFrame and {Origin=foundFrame.Position,Point=foundTarget.Position})
+        if plan and plan.Coverage>=(foundFrame and plan.Current+.02 or .5) then
+            foundFrame,foundTarget,foundSolution,foundName=
+                plan.Frame,CFrame.new(plan.Point),plan.Solution,target.Name
+            scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedBehindTarget=math.floor(plan.Studs+.5),false,false
+            scan.SelectedSeedPart,scan.SelectedAimPart=nil,plan.Solution.AimPart
+            scan.SourceDisplacement=(plan.Origin-muzzleFrame.Position).Magnitude
+            scan.EstimatedFlightMs=plan.Studs/plan.Solution.KnifePredictionSpeed*1000
+            scan.LineCoverage=plan.Coverage
         end
     end
     scan.Selected=foundFrame~=nil

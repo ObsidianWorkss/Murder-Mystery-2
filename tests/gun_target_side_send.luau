@@ -365,4 +365,37 @@ record.LastGun=-math.huge
 ok=sendGun(record,nil,false,false)
 check(not ok and #shots==fullScreenBefore+1,
     "manual gun shots still reject a free cursor outside the game viewport")
+-- Magic bullet shot line: one request, from the planned start, aimed through every covered position.
+State.Config.TargetSideShot,State.Config.HybridGunRaycast=true,true
+State.GunAimAnchor=function() return Vector2.new(320,240),"Mouse" end
+local coverage,laneFree=.95,true
+local plainFrame=torso.CFrame
+torso.CFrame={Position=torso.Position,PointToObjectSpace=function(_,point) return point-torso.Position end}
+local lineStart,lineEnd=Vector3.new(30,0,-8),Vector3.new(30,0,6)
+State.PlanVirtualShot=function(kind,_,target,_,_,_,current)
+    check(kind=="Gun" and target==other,"the line is planned for the selected opponent")
+    return {Frame=CFrame.new(lineStart),Origin=lineStart,Point=torso.Position,Coverage=coverage,Current=current and .4 or 0,
+        Studs=8,Solution={Player=other,Character=targetChar,Position=torso.Position,BodyPoint=torso.Position,
+            AimPart="UpperTorso",TimingCoverage=1,TimingPassed=5,ValidationMode="ShotLine",ShotFinish=lineEnd}}
+end
+local pathClear=State.GunPathClear
+State.GunPathClear=function(_,_,point) return laneFree or point~=lineEnd end
+local function fire(trigger) local before=#shots; record.LastGun=-math.huge; sendGun(record,nil,false,trigger); return #shots-before,shots[#shots] end
+local sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position==lineStart and last.Target.Position==lineEnd,
+    "one request covers the whole line instead of a single point")
+laneFree=false
+sentCount,last=fire(false)
+check(sentCount==1 and last.Target.Position==torso.Position,"someone standing behind the target stops the extended aim")
+laneFree,coverage=true,.6
+check(fire(false)==1,"your own click fires at once even when the line is not certain")
+State.ShotLineWait=nil
+check(fire(true)==0,"the automatic trigger holds briefly for a surer line")
+State.ShotLineWait=os.clock()-.5
+check(fire(true)==1,"the automatic trigger does not hold forever")
+coverage=.41
+sentCount,last=fire(false)
+check(sentCount==1 and last.Target.Position~=lineEnd,"a line that is no better leaves the original shot alone")
+State.PlanVirtualShot,State.GunPathClear=nil,pathClear
+State.Config.HybridGunRaycast,torso.CFrame=nil,plainFrame
 print(passed.." target-side gun sending assertions passed")
