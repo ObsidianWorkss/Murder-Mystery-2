@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.110"
+State.Version = "1.0.0-rc.111"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -30049,7 +30049,7 @@ local installPlayerFling = function(C)
     local State, Players, player = C.State, C.Players, C.Player
     local clock = C.Clock or os.clock
     local fling = {Active = false, Status = "Idle", Engine = "ConstraintPhysics-v4",
-        BurstDuration = 0.55, SpinBurstDuration = 1.0, RecoveryDuration = 0.18,
+        BurstDuration = 0.55, SpinBurstDuration = 2.0, SpinSpeed = 50000, RecoveryDuration = 0.18,
         Attempts = 0, Requests = 0, Bursts = 0, Phase = "Idle", LaunchSpeed = 1100, LiftSpeed = 450,
         AdaptivePursuit = not State.Config or State.Config.FlingAdaptivePursuit ~= false,
         Mode = State.Config and State.Config.FlingSpinContact and "Spin"
@@ -30366,6 +30366,7 @@ local installPlayerFling = function(C)
             or movement.Magnitude > 900 * math.min(movementTime,0.1) + 6
             or (speed > 900 and movement.Magnitude > 6) then
             motion.Velocity, motion.Samples, motion.Until = Vector3.zero, 0, now + 0.35
+            motion.Turn, motion.Smooth, motion.Drift = 0, nil, nil
             motion.MovePosition, motion.MoveAt=position,now
             motion.Reason = changedRoot and "root replaced" or (dt > 0.25 and "position samples interrupted" or "abrupt position change")
             fling.MotionSource = "holding: " .. motion.Reason
@@ -30378,11 +30379,26 @@ local installPlayerFling = function(C)
         -- last measured direction briefly between updates.
         if movement.Magnitude >= .018 then
             if speed > 900 then velocity=velocity.Unit*900 end
+            -- Turn rate while circling or strafing. A sharp reversal is a new direction, not a curve.
+            local before=motion.Velocity
+            local cross,dot=before.X*velocity.Z-before.Z*velocity.X,before.X*velocity.X+before.Z*velocity.Z
+            local angle=(cross~=0 or dot~=0) and math.atan2(cross,dot) or 0
+            local turn=math.abs(angle)<.8 and math.clamp(angle/movementTime,-8,8) or 0
+            motion.Turn=(motion.Turn or 0)*.8+turn*.2
+            -- Uneven packet timing makes single readings jump around; average them unless the direction changed.
+            local smooth,drift=motion.Smooth or velocity,motion.Drift or velocity
+            local pull=(C.Workspace.Gravity or 196.2)*movementTime
+            -- Falling or flying: whichever explains the height changes better.
+            motion.Falls=(motion.Falls or 0)*.8+(math.abs(velocity.Y-smooth.Y)-math.abs(velocity.Y-smooth.Y+pull))*.2
+            local flat=math.abs(angle)<.8 and smooth or velocity
+            local expected=math.abs(velocity.Y-smooth.Y)<25 and smooth.Y-(motion.Falls>0 and pull or 0) or velocity.Y
+            motion.Smooth=Vector3.new(flat.X*.7+velocity.X*.3,expected*.7+velocity.Y*.3,flat.Z*.7+velocity.Z*.3)
+            motion.Drift=Vector3.new(drift.X*.95+velocity.X*.05,0,drift.Z*.95+velocity.Z*.05)
             motion.Velocity=velocity
             motion.MovePosition, motion.MoveAt=position,now
             fling.MotionSource="observed 3D position changes"
         elseif now-(motion.MoveAt or now)>=.12 then
-            motion.Velocity=Vector3.zero
+            motion.Velocity,motion.Turn,motion.Smooth,motion.Drift=Vector3.zero,0,nil,nil
             motion.MovePosition, motion.MoveAt=position,now
             fling.MotionSource="target stationary"
         else
@@ -30546,6 +30562,40 @@ local installPlayerFling = function(C)
         record.Direction=direction
         return direction
     end
+    -- You see a moving player late, and your body reaches their screen late again, so they are always ahead of
+    -- what you see. Sweep every spot on their path that the delay allows, soonest to latest. Sweeps alternate
+    -- between the two likeliest paths: keep turning or drift on average, and land and stay or land and jump again.
+    local function sweepLead(motion, elapsed, soonest, latest, drop, gravity, jump)
+        local velocity = motion.Smooth or motion.Velocity
+        local airborne = drop > 0.75
+        local steps = math.clamp(math.ceil(velocity.Magnitude * (latest - soonest) / 1.8), 1, 8)
+        local tick = math.floor(elapsed * 45)
+        local lead = soonest + (latest - soonest) * (tick % (steps + 1)) / steps
+        local other = math.floor(tick / (steps + 1)) % 2 == 1
+        local rise, half = velocity.Y * lead, (motion.Turn or 0) * lead / 2
+        if airborne and (motion.Falls or 0) > 0 then
+            local landing = (velocity.Y + math.sqrt(math.max(velocity.Y * velocity.Y + 2 * gravity * drop, 0))) / gravity
+            local after = lead - landing
+            rise = after <= 0 and rise - gravity * lead * lead / 2
+                or -drop + (other and math.max(jump * after - gravity * after * after / 2, 0) or 0)
+        elseif not airborne then
+            rise = math.max(rise, 0)
+            if other and motion.Drift then velocity, half = motion.Drift, 0 end
+        end
+        local c, n = math.cos(half), math.sin(half)
+        return Vector3.new((velocity.X * c - velocity.Z * n) * lead, rise, (velocity.X * n + velocity.Z * c) * lead)
+    end
+    local function dropBelow(record, targetRoot)
+        if not C.Workspace.Raycast then return 0 end
+        local params = RaycastParams.new()
+        params.FilterType = Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances = {record.Character, record.TargetCharacter}
+        params.RespectCanCollide = true
+        local hit = C.Workspace:Raycast(targetRoot.Position, Vector3.new(0, -80, 0), params)
+        local hum = record.TargetCharacter:FindFirstChildOfClass("Humanoid")
+        local standing = targetRoot.Size.Y / 2 + (hum and hum.RigType ~= Enum.HumanoidRigType.R6 and hum.HipHeight or 2)
+        return hit and math.max(hit.Distance - standing, 0) or 80
+    end
     local function applyContact(record, targetRoot, now)
         local elapsed = now - record.BurstStarted
         local direction = record.Mode == "Spin" and spinContactDirection(record) or record.Direction
@@ -30623,25 +30673,22 @@ local installPlayerFling = function(C)
             if record.Root.CollisionGroup ~= record.ContactCollisionGroup then
                 record.Root.CollisionGroup = record.ContactCollisionGroup
             end
-            local width = math.min(contact.Size.X, record.Root.Size.X)
-            local offset = math.clamp(width * 0.4, 0.05, 1.2)
-            local phase = math.floor(elapsed * 12) % 4
-            local verticalOffset = math.min(contact.Size.Y * 0.3, 0.65)
-            local center = contact.Position - direction * offset + side * (phase == 3 and offset * 0.5 or 0)
-                + Vector3.new(0, phase == 1 and verticalOffset or (phase == 2 and -verticalOffset or 0), 0)
-            local dt = math.clamp(now - (record.LastContactAt or now), 0, 1/30)
-            local velocity = finite(contact.AssemblyLinearVelocity) and contact.AssemblyLinearVelocity or Vector3.zero
-            if adaptive(record) and record.Motion and record.Motion.Samples > 0 then
-                velocity = record.Motion.Velocity
-            elseif velocity.Magnitude > 120 then velocity = Vector3.zero end
-            local lead = velocity * dt
-            local maxLead = math.clamp(width * 0.75, 0.05, 1.5)
-            if lead.Magnitude > maxLead then lead = lead.Unit * maxLead end
-            position = center + lead
-            if not finite(position) or position.Y < C.Workspace.FallenPartsDestroyHeight + 80
-                or (position - targetRoot.Position).Magnitude > 24 then
+            if not finite(contact.Position) or contact.Position.Y < C.Workspace.FallenPartsDestroyHeight + 80
+                or (contact.Position - targetRoot.Position).Magnitude > 24 then
                 recover(record, now, "Waiting: target body is outside safe contact reach | Stop remains available", 0.2, "NoContact")
                 return
+            end
+            -- Always just behind and below them, so the launch speed drives into the body and never away from it.
+            local turn = elapsed * 30
+            position = contact.Position - direction * (0.9 + math.sin(turn) * 0.4) + side * (math.cos(turn) * 0.4)
+                + Vector3.new(0, math.cos(turn * 0.7) * 0.6 - 0.4, 0)
+            if adaptive(record) and record.Motion and record.Motion.Samples > 0 then
+                local ping = C.Ping and C.Ping() or 0.05
+                local hum = record.TargetCharacter:FindFirstChildOfClass("Humanoid")
+                local gravity = C.Workspace.Gravity
+                local jump = not hum and 50 or hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * gravity * hum.JumpHeight)
+                position += sweepLead(record.Motion, elapsed, math.min(0.08 + ping * 2, 0.4), math.min(0.3 + ping * 6, 0.9),
+                    dropBelow(record, targetRoot), gravity, jump)
             end
             fling.ContactPartName = contact.Name
             fling.ContactPath = adaptive(record) and "IY spin / observed 3D pursuit" or "IY noclip / body-size and pose contact"
@@ -30655,20 +30702,9 @@ local installPlayerFling = function(C)
             end
             -- Recenter without replacing the orientation produced by the physics solver.
             record.Root.CFrame = CFrame.new(position) * record.Root.CFrame.Rotation
-            -- Let the torque constraint spin continuously; avoid oscillating it off every third tick.
-            -- Short forward pulses preserve solver response between writes, unlike a zero-velocity reset.
-            if not record.NextSpinPulse or now >= record.NextSpinPulse then
-                record.NextSpinPulse = now + 0.04
-                -- The previous 13-Hz / 900-stud pulse was too brief for many
-                -- real assemblies. Pulse throughout a bounded one-second burst
-                -- rather than chasing indefinitely or using unbounded force.
-                local pulseSpeed = elapsed > 0.2 and math.min(fling.LaunchSpeed * 2, 2200)
-                    or math.min(fling.LaunchSpeed, 1100)
-                record.Root.AssemblyLinearVelocity = velocity + direction * pulseSpeed
-                    + Vector3.new(0, math.min(fling.LiftSpeed, 150), 0)
-                record.SpinPulses = (record.SpinPulses or 0) + 1
-                fling.SpinPulses = record.SpinPulses
-            end
+            record.Root.AssemblyLinearVelocity = direction * fling.SpinSpeed + Vector3.new(0, fling.SpinSpeed / 2, 0)
+            record.SpinPulses = (record.SpinPulses or 0) + 1
+            fling.SpinPulses = record.SpinPulses
         else
             record.Root.CFrame = CFrame.new(position) * CFrame.Angles(elapsed * 24, elapsed * 31, elapsed * 15)
             record.Root.AssemblyAngularVelocity = record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160)
@@ -30920,7 +30956,8 @@ local installPlayerFling = function(C)
                 return
             end
             if not finite(record.Root.Position) or not finite(record.Root.AssemblyLinearVelocity)
-                or record.Root.Position.Y < dangerY or record.Root.AssemblyLinearVelocity.Magnitude > 3500 then
+                or record.Root.Position.Y < dangerY
+                or (record.Mode ~= "Spin" and record.Root.AssemblyLinearVelocity.Magnitude > 3500) then
                 recover(record, now, "Physics recovery: returned before retrying", 0.8, "Physics"); return
             end
             if not chooseContact(record, targetRoot, now) then
@@ -30944,10 +30981,24 @@ local installPlayerFling = function(C)
                 end
                 recover(record, now, "Returned safely; retrying until target is eliminated", nil, "BetweenBursts"); return
             end
-            applyContact(record, targetRoot, now)
+            if record.Mode ~= "Spin" or not C.RunService.PreSimulation then applyContact(record, targetRoot, now) end
         end)
         if not ok then State.StopFling("Fling interrupted: " .. tostring(message)) end
     end)
+    -- Spin contact is written after physics: written before, the launch speed carries you dozens of studs past
+    -- the target by the time your position is sent, and nobody else ever sees you touch them.
+    if C.RunService.PreSimulation then
+        C.Connect(C.RunService.Heartbeat, function()
+            local record = saved
+            if not record or record.Mode ~= "Spin" or record.Phase ~= "Launch" then return end
+            local ok, message = pcall(function()
+                local char = record.Target.Character
+                local targetRoot = char == record.TargetCharacter and rigRoot(char, char:FindFirstChildOfClass("Humanoid"))
+                if targetRoot and record.Root.Parent then applyContact(record, targetRoot, clock()) end
+            end)
+            if not ok then State.StopFling("Fling interrupted: " .. tostring(message)) end
+        end)
+    end
     C.Connect(player.CharacterRemoving, function() if fling.Active then State.StopFling("Fling stopped: respawning") end end)
     C.Connect(Players.PlayerRemoving, function(p)
         if saved and saved.Target == p then State.StopFling("Fling stopped: player left") end
@@ -30993,6 +31044,10 @@ installPlayerFling({State = State, Players = Players, Player = player, RunServic
     IsEliminated = function(p)
         local data = dataFor(p)
         return data and (data.Dead == true or data.Killed == true) or false
+    end,
+    Ping = function()
+        local ok, ping = pcall(player.GetNetworkPing, player)
+        return ok and ping or 0.05
     end,
     StopWeaponActions = function()
         stopWeaponActionsForFling(State.WeaponHandlers,os.clock())

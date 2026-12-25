@@ -16,6 +16,7 @@ meta.__index=function(a,k)
 end
 local Vector3={zero=vector(0,0,0),new=vector}
 local fling={}
+local C={Workspace={Gravity=196.2}}
 local function finite(v)
     return v.X==v.X and v.Y==v.Y and v.Z==v.Z
         and math.abs(v.X)<1e6 and math.abs(v.Y)<1e6 and math.abs(v.Z)<1e6
@@ -83,5 +84,26 @@ newer.Position=vector(12,1.2,300)
 check(not observeMotion(record,newer,1.28)
     and record.Motion.Velocity.X>150 and record.Motion.Velocity.X<300,
     "consecutive fast movement packets recover the actual high-speed direction")
+
+-- INSERT_SWEEP_LEAD
+-- Every spot the sweep visits for one motion, against where the target really is after the network delay.
+local function closest(motion,drop,truth)
+    local best,lowest=math.huge,math.huge
+    for tick=0,40 do
+        local lead=sweepLead(motion,(tick+.5)/45,.15,.5,drop,196.2,50)
+        best=math.min(best,(lead-truth).Magnitude); lowest=math.min(lowest,lead.Y)
+    end
+    return best,lowest
+end
+local delay=.33
+check(closest({Velocity=vector(0,0,0)},0,vector(0,0,0))==0,"a standing target is hit dead on")
+check(closest({Velocity=vector(16,0,0)},0,vector(16*delay,0,0))<1,"a runner is met where the delay has taken them")
+check(closest({Velocity=vector(0,40,0),Falls=1},2,vector(0,40*delay-98.1*delay^2,0))<1.3,"a jumper is met on the arc, not above it")
+local _,lowest=closest({Velocity=vector(0,-60,0),Falls=1},3,vector(0,-3,0))
+check(lowest>=-3.001,"a falling target is never chased through the floor")
+check(closest({Velocity=vector(0,-10,0),Falls=1},.8,vector(0,-.8+50*.25-98.1*.25^2,0))<2.5,"someone who keeps jumping is met on the next jump")
+check(closest({Velocity=vector(0,-20,0),Falls=-1},40,vector(0,-20*delay,0))<1.2,"a flying target is followed without gravity")
+local radius,angle=16/2.5,2.5*delay
+check(closest({Velocity=vector(16,0,0),Turn=2.5},0,vector(radius*math.sin(angle),0,radius*(1-math.cos(angle))))<1,"a circling target is met along the curve")
 
 print(("Moving target motion tests passed: %d"):format(count))

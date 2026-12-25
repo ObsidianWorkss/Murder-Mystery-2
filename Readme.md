@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.110-7499ff" alt="Version 1.0.0-rc.110">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.111-7499ff" alt="Version 1.0.0-rc.111">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.110.** Anti-fling stops flings before they land while everyone else stays solid: only a player or loose part at fling speed passes through you, and a hard bump can no longer trip or ragdoll you. Fly now handles like Infinite Yield. Checked in a live MM2 client against simulated flingers; a real flinger on a public server has not been recorded yet.
+**Current build: v1.0.0-rc.111.** Spin fling launches on a single touch and aims where moving, jumping, circling and flying targets really are after network delay. Confirmed on a real second account standing still; moving targets were checked in a network-delay simulation, not yet on a real moving player.
 
 ## Quick start
 

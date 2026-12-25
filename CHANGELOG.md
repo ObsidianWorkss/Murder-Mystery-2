@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.111 — 2026-12-25
+
+- Fixed spin fling barely working. Contact was written before physics, so by the time your position was sent you were on average 24 studs past the target. It is now written after physics, right behind the target and driving into them.
+- One touch is enough: contact speed went from 2,200 to 50,000 studs/s. On a real second account standing still, rc.110 needed 6 seconds for a 65-stud push at 260 studs/s. This version launched it in 5 of 5 attempts, in 0.9 to 3.9 seconds, four at 16,000 to 58,000 studs/s and one weaker at 1,300.
+- Moving targets are aimed at where they really are, not where you see them. The fling sweeps every spot the network delay allows and follows running, turning, jumps and landings, repeated jumping and flying.
+- The fling no longer interrupts itself because of its own speed, and each burst lasts 2 seconds instead of 1.
+- In a simulation with 150 and 250 ms of delay each way, dummies that walked, ran, zigzagged, jumped, run-jumped, circled, flew or stood still were launched in 48 of 48 attempts: usually within 1 second, 2 to 3 for flying at high delay, 4.6 at worst. A real moving player is still unverified.
+
 ## 1.0.0-rc.110 — 2026-12-25
 
 - Players are solid again. rc.109 let every player pass through you all the time; now only someone at fling speed (over 150 studs/s or 40 rad/s) does, until 3 seconds after they calm down.

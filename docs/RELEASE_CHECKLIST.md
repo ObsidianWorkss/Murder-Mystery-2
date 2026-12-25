@@ -1,6 +1,12 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.110**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.111**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Spin fling (rc.111)
+
+- [x] Real second account, standing: launched in 5 of 5 attempts (0.9 to 3.9 s, 1,300 to 58,000 studs/s); rc.110 managed 260 studs/s after 6 s.
+- [x] Network-delay simulation (150 and 250 ms each way): standing, walking, running, zigzag, jumping, run-jumping, circling and flying dummies launched in 48 of 48 attempts.
+- [ ] Fling a real player while they walk, jump and circle.
 
 ## Anti-fling and fly (rc.110)
 
