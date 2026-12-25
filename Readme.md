@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.115-7499ff" alt="Version 1.0.0-rc.115">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.116-7499ff" alt="Version 1.0.0-rc.116">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.115.** Players who have a role this round are shown and can be targeted wherever they stand, also outside the map, and ESP works from the lobby. Ordinary aim starts beside the target like magic bullet. Checked with moving dummies at a measured delay; real server hits on players are not verified yet.
+**Current build: v1.0.0-rc.116.** If a target dodges, up to two follow-up shots or throws go out by themselves. Magic bullet and magic throw go straight for the nearest opponent through walls; with them off, walls count. The triggerbot fires as fast as the server accepts and throws the knife too. Checked with moving dummies at a measured delay.
 
 ## Quick start
 

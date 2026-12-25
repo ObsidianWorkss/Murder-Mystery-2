@@ -416,6 +416,37 @@ check(sentCount==1 and last.Origin.Position==lineStart and last.Target.Position=
 State.Config.SureShot=false
 sentCount,last=fire(false)
 check(sentCount==1 and last.Origin.Position~=lineStart,"with the option off ordinary aim fires from the gun")
+-- Magic bullet goes through walls. With it off they count, for the shot and for its start point.
+local wall,clear=true,nil
+local oldPlan,oldClear,oldFree=State.PlanVirtualShot,clearPath,State.ShotStartFree
+clearPath=function(from,to) return not (wall and from.X<20 and to.X>20) end
+State.ShotStartFree=function() return true end
+State.PlanVirtualShot=function(kind,item,target,muzzle,studs,check,current)
+    clear=check
+    return check(lineStart,torso.Position,lineEnd,targetChar) and oldPlan(kind,item,target,muzzle,studs,check,current) or nil
+end
+State.Config.SureShot,coverage=true,.95
+local function straight(magic)
+    State.Config.TargetSideShot=magic
+    local before=#shots; record.LastGun=-math.huge
+    sendGun(record,other,true,false,true)
+    return #shots-before,shots[#shots]
+end
+aimPoint=function() return nil end
+sentCount,last=straight(true)
+check(sentCount==1 and last.Origin.Position==lineStart,"magic bullet hits a chosen player behind a wall")
+check(straight(false)==0,"with magic bullet off nobody behind a wall is shot")
+aimPoint=aimed; wall=false
+sentCount,last=straight(false)
+check(sentCount==1 and last.Origin.Position==lineStart,"in the open the best start point is still used")
+wall=true
+check(clear(lineStart,torso.Position,lineEnd,targetChar)==false,"but never one on the other side of a wall")
+State.NearestOpponent=function(kind) return kind=="Gun" and other or nil end
+State.Config.TargetSideShot,aimPoint=true,function() return nil end
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position==lineStart,"a click with magic bullet on goes straight for the nearest opponent")
+State.NearestOpponent,State.PlanVirtualShot,clearPath,State.ShotStartFree=nil,oldPlan,oldClear,oldFree
+State.Config.TargetSideShot,State.Config.SureShot=false,false
 aimPoint=oldAim
 State.HoldForSureShot=nil
 State.PlanVirtualShot,State.GunPathClear=nil,pathClear

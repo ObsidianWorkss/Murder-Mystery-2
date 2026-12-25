@@ -501,4 +501,59 @@ do
     check(not f.Bot.CanContact(),
         "unloading blocks outstanding automatic contact reports")
 end
+-- Insane: the nearest opponent in any direction, seen or not, as fast as the server allows.
+local function insane(kind)
+    local f=fixture(kind=="Gun",kind=="Knife")
+    f.State.Config.InsaneTrigger,f.State.Config.SureShot,f.State.Config.KnifeAim=true,true,true
+    f.State.Config.TargetSideShot,f.State.Config.KnifeTargetSideShot=true,true
+    f.State.GunReload=2.35; f.State.Stats={KnifeRequests=0}
+    f.OnScreen=false
+    local far={Name="Far",Character=f.Character(60),Alive=true,Role=f.Target.Role}
+    f.Context.Players={GetPlayers=function() return {f.Own,far,f.Target} end}
+    local send=f.Context.SendGun
+    f.Context.SendGun=function(r,p,strict,screen,direct) f.Direct=direct; return send(r,p,strict,screen) end
+    f.Throws={}
+    f.Context.ThrowKnife=function(_,p,strict,canRelease,direct)
+        table.insert(f.Throws,{Player=p,Strict=strict,CanRelease=canRelease,Direct=direct}); return true
+    end
+    f.Far=far
+    return f
+end
+do
+    local f=insane("Gun"); f.Step()
+    check(f.Attempts==1 and f.Preferred==f.Target and f.Strict==true and f.Direct==true and f.ScreenOnly==false,
+        "with magic bullet on the trigger shoots straight at the nearest opponent without needing to see them")
+    f.Hold(50)
+    check(f.Attempts==1,"and does not waste a shot before the reload is over")
+    f.Hold(12)
+    check(f.Attempts==2,"but fires again as soon as it is")
+    f.Target.Excluded=true; f.Hold(65)
+    check(f.Attempts==3 and f.Preferred==f.Far,"an excluded player is never chosen")
+    f.Far.Alive=false; f.TargetEligible=false; f.Hold(80)
+    check(f.Attempts==3,"with nobody left it stays quiet")
+end
+do
+    local f=insane("Gun"); f.State.Config.TargetSideShot=false; f.Step()
+    check(f.Attempts==1 and f.Preferred==nil and f.ScreenOnly==true and not f.Direct,
+        "with magic bullet off it only shoots opponents it can see")
+    f=insane("Knife"); f.State.Config.KnifeTargetSideShot=false; f.EnableKnife(); f.Step()
+    check(#f.Throws==1 and f.Throws[1].Player==nil and f.Throws[1].Strict and f.Throws[1].Direct==false,
+        "with magic throw off it throws only where the knife has a clear way")
+end
+do
+    local f=insane("Gun"); f.State.Config.InsaneTrigger=false; f.Step()
+    check(f.Attempts==1 and f.Preferred==nil and f.ScreenOnly==true,"switched off, only visible opponents count again")
+end
+do
+    local f=insane("Knife"); f.EnableKnife(); f.Far.Role="Innocent"; f.Step()
+    check(#f.Throws==1 and f.Throws[1].Player==f.Target and f.Throws[1].Strict and f.Throws[1].Direct,
+        "with nobody in reach of a stab it throws at the nearest opponent")
+    check(f.Throws[1].CanRelease==f.Bot.CanContact,"losing focus or opening the menu stops the raised knife")
+    f.Step()
+    check(#f.Throws==2 and f.Throws[2].Player==f.Far,"somebody it could not reach waits behind the others")
+    f.State.Stats.KnifeRequests+=1; f.Record.LastThrow=f.Now; f.Hold(40)
+    check(#f.Throws==2,"throws respect the cooldown")
+    f.OnScreen=true; f.Hold(20)
+    check(f.Attempts>=1 and #f.Throws==2,"somebody within reach is stabbed instead")
+end
 print(passed.." triggerbot assertions passed")

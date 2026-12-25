@@ -17776,7 +17776,7 @@ local State = {
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
         SheriffPScreenOnly = true, SmartNormalShot = true, NativeGunIntercept = true,
-        SureShot = true, HybridGunRaycast = true, KnifeFullBodyRaycast = true,
+        SureShot = true, FollowUpShots = true, InsaneTrigger = true, HybridGunRaycast = true, KnifeFullBodyRaycast = true,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -18039,6 +18039,8 @@ State.Config.ExperimentalInvisibility = false
 State.Config.TargetSideShot = State.Config.TargetSideShot==true
 State.Config.KnifeTargetSideShot = State.Config.KnifeTargetSideShot==true
 State.Config.SureShot = State.Config.SureShot~=false
+State.Config.FollowUpShots = State.Config.FollowUpShots~=false
+State.Config.InsaneTrigger = State.Config.InsaneTrigger~=false
 -- Overhead geometry is evaluated automatically in P/M-mode now.
 -- Retire the two old opt-in switches without changing other preferences.
 State.Config.GunOverheadSources=nil
@@ -18092,7 +18094,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.115"
+State.Version = "1.0.0-rc.116"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18151,8 +18153,8 @@ function State.GetSupportSnapshot()
         if connection.Connected ~= false then connections += 1 end
     end
     local flags = {}
-    for _, name in ipairs({"Aim", "MagicBullet", "SureShot", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
-        "RequireClearKnifeTarget", "StabAssist", "StabSweep", "ESP", "AutoKnifeDodge", "KillAura", "Triggerbot", "KnifeTriggerbot",
+    for _, name in ipairs({"Aim", "MagicBullet", "SureShot", "FollowUpShots", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
+        "RequireClearKnifeTarget", "StabAssist", "StabSweep", "ESP", "AutoKnifeDodge", "KillAura", "Triggerbot", "KnifeTriggerbot", "InsaneTrigger",
         "SpeedBoost", "JumpBoost", "InfiniteJump", "Noclip", "Fly", "XRay", "AntiFling"}) do
         flags[name] = State.Config[name] == true
     end
@@ -24825,16 +24827,26 @@ function State.PlanShotLine(boxes, hypotheses, options)
     for _, entry in ipairs(hypotheses) do mean += entry.Shift * entry.Weight; total += entry.Weight end
     mean = mean / total
     local lines, best = {}, 0
+    -- A blade needs time to arrive, and they keep moving meanwhile. `Drift` is how far they get per stud it flies;
+    -- the positions in `hypotheses` are for a blade that has flown `DriftAt` studs.
+    local drift, driftAt = options.Drift or Vector3.new(0, 0, 0), options.DriftAt or 0
     local function try(origin, point, direction, penalty)
         local ahead = 0
         for _, entry in ipairs(hypotheses) do ahead = math.max(ahead, (entry.Shift - expected):Dot(direction)) end
         local finish = point + direction * (ahead + 2)
-        local coverage, box, at, timed = State.ShotLineCoverage(origin, finish, boxes, hypotheses, math.max(0, best - .25))
+        local length = (finish - origin).Magnitude
+        local coverage, box, at, timed = State.ShotLineCoverage(origin + drift * driftAt, finish - drift * (length - driftAt),
+            boxes, hypotheses, math.max(0, best - .25))
+        -- A blade is checked in steps, one per frame, and a ray never hits a body it starts in. Somebody running at the
+        -- blade can step over it between two checks. Somebody running away from it cannot.
+        local closing = math.max(0, -direction:Dot(drift))
+        coverage /= 1 + closing
         local hit = box and origin + (finish - origin) * at
         if hit and (hit - origin).Magnitude <= options.MaxStuds then
             best = math.max(best, coverage)
             table.insert(lines, {Origin = origin, Point = hit, Finish = finish,
-                Coverage = coverage, Timed = timed, Score = coverage - (penalty or 0), Box = box})
+                Coverage = coverage, Timed = timed, Score = coverage - (penalty or 0), Box = box,
+                Moved = drift * (length * at - driftAt)})
         end
         return coverage - (penalty or 0)
     end
@@ -24869,10 +24881,16 @@ function State.PlanShotLine(boxes, hypotheses, options)
                     for _, entry in ipairs(hypotheses) do
                         behind = math.max(behind, (expected - entry.Shift):Dot(direction))
                     end
-                    local distance = math.min(math.max(behind + (options.Gap or 4), 3), options.MaxStuds)
+                    -- `direction` is how the blade should pass through the body. Seen from the ground it also has to
+                    -- follow their movement.
+                    local along = direction:Dot(drift)
+                    local share = math.sqrt(math.max(.05, along * along + 1 - drift:Dot(drift))) - along
+                    local flight = direction * share + drift
+                    local distance = math.min(math.max(behind + (options.Gap or 4), 3) / share, options.MaxStuds)
                     local point = centre + box.Frame.UpVector * (up * box.Half.Y) + (mean - expected) * pull
+                        + drift * (distance - driftAt)
                     -- Equal lines: prefer the one starting on your side.
-                    return try(point - direction * distance, point, direction, .02 * (1 - direction:Dot(toward)) + math.abs(up) * .004)
+                    return try(point - flight * distance, point, flight, .02 * (1 - direction:Dot(toward)) + math.abs(up) * .004)
                 end
                 for _, axis in ipairs(axes) do
                     for sign = -1, 1, 2 do
@@ -24977,6 +24995,7 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     end
     keepInsideWalls(places, base)
     local plan = State.PlanShotLine(boxes, places, {Toward = (base - muzzle).Unit, MaxStuds = math.min(maxStuds, 12),
+        Drift = kind == "Knife" and (positionAt(lead + .02) - positionAt(math.max(0, lead - .02))) / .04 / speed or nil, DriftAt = 4,
         Gap = kind == "Knife" and 2.5 or 4, Clear = function(line) return clear(line.Origin, line.Point, line.Finish, char) end})
     if not plan then return nil end
     local along = current and current.Point - current.Origin
@@ -24984,7 +25003,7 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
         and State.ShotLineCoverage(current.Origin, current.Point + along.Unit * 2, boxes, places) or 0
     plan.Frame = CFrame.lookAt(plan.Origin, plan.Point)
     plan.Studs = (plan.Origin - plan.Point).Magnitude
-    plan.Solution = {Player = other, Character = char, Position = plan.Point, BodyPoint = plan.Point - places[1].Shift,
+    plan.Solution = {Player = other, Character = char, Position = plan.Point, BodyPoint = plan.Point - places[1].Shift - plan.Moved,
         AimPart = plan.Box.Part.Name, LeadTime = lead, Airborne = airborne, VelocitySource = source, ClearShot = true,
         ExposureQuality = plan.Coverage, TimingCoverage = plan.Timed / 5, TimingPassed = plan.Timed, ValidationMode = "ShotLine",
         ShotFinish = plan.Finish, LineCoverage = plan.Coverage,
@@ -25497,8 +25516,13 @@ function State.ShouldUseSmartNormalGun(requestedTrigger,strict)
         and State.Config.TargetSideShot~=true
         and requestedTrigger~=true and strict~=true
 end
-local function sendGun(record, preferred, strict, onScreenOnly)
+-- Measured: the server drops a second shot 2.2 s after the first and takes one 2.3 s after it.
+State.GunReload=2.35
+-- `direct` is for magic bullet: it shoots at `preferred` from an open spot beside them, seen or not. The server judges
+-- a shot from where it starts.
+local function sendGun(record, preferred, strict, onScreenOnly, direct)
     local asked={preferred,strict,onScreenOnly}
+    direct=direct and State.Config.SureShot and State.Config.TargetSideShot and preferred
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
@@ -25555,7 +25579,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         Request=requestedTrigger and "Trigger" or "ManualOrLocked",
         Controller=State.GunControllerStatus}
     if not inputAnchor and State.PModeNeedsGunAimAnchor()
-        and not (requestedTrigger and State.Config.GunTriggerMode=="Full screen") then
+        and not direct and not (requestedTrigger and State.Config.GunTriggerMode=="Full screen") then
         return skip("Shot skipped: gun cursor is outside the game viewport")
     end
     State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
@@ -25631,6 +25655,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local function planLine(target,studs,current)
         return State.PlanVirtualShot("Gun",record.Item,target,muzzleFrame.Position,studs,function(from,point,finish,char)
             return State.ShotStartFree(from,char)
+                and (State.Config.TargetSideShot or clearPath(muzzleFrame.Position,from,char,true,true))
                 and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
                 and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
@@ -25649,7 +25674,17 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         end
         return true
     end
-    if State.Config.TargetSideShot then
+    -- Magic bullet goes straight for the nearest opponent. The slower search below is only for when no line is open.
+    local magicTarget=direct or State.Config.TargetSideShot and State.Config.SureShot and not sheriffScreenOnly
+        and (strict and preferred or State.NearestOpponent and State.NearestOpponent("Gun"))
+    local magicPlan=magicTarget and planLine(magicTarget,targetSideEffectiveLimit(State.Config.TargetSideStuds))
+    if direct and not magicPlan then return skip("Shot skipped: no open start point beside the target") end
+    if magicPlan and hold(magicPlan.Coverage) then return skip("Shot held: waiting for the target to commit") end
+    if magicPlan and (direct or magicPlan.Coverage>=.5) then
+        alternateFrame,alternateTarget,alternateName,alternateSolution=
+            magicPlan.Frame,CFrame.new(magicPlan.Point),magicTarget.Name,magicPlan.Solution
+        originFrame,alternateMuzzleBlocked=alternateFrame,false
+    elseif State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
             DirectBodyRays=0,
@@ -25864,7 +25899,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
     -- Ordinary aim keeps its own choice of target, then starts the shot beside them like magic bullet does.
-    if State.PlanVirtualShot and State.Config.SureShot and not State.Config.TargetSideShot
+    if State.PlanVirtualShot and State.Config.SureShot and not State.Config.TargetSideShot and not direct
         and targetFrame and solution and solution.Player then
         local plan=planLine(solution.Player,10,{Origin=originFrame.Position,Point=targetFrame.Position})
         if plan and plan.Coverage>=plan.Current+.02 then
@@ -26157,6 +26192,7 @@ local function sendGun(record, preferred, strict, onScreenOnly)
         GhostMurderer=solution and solution.GhostMurderer==true,
         HybridRaycast=solution and solution.HybridRaycast,
         TargetMode=solution and solution.TargetMode}
+    if explicitClick and not manual and targetPlayer and State.FollowUp then State.FollowUp(record,targetPlayer) end
     return true
 end
 
@@ -27010,7 +27046,9 @@ local knifePartialSeedPartNames={"Head","LeftUpperArm","RightUpperArm",
     "Left Arm","Right Arm","LeftUpperLeg","RightUpperLeg","Left Leg","Right Leg"}
 function State.KnifeShotLine(record,muzzleFrame,target,maxStuds,current)
     return State.PlanVirtualShot("Knife",record.Item,target,muzzleFrame.Position,maxStuds,function(from,point,finish,char)
+        -- Without magic throw a wall between you and the start point still counts.
         return State.ShotStartFree(from,char) and clearPath(from,point,char,true,true)
+            and (State.Config.KnifeTargetSideShot or clearPath(muzzleFrame.Position,from,char,true,true))
             and knifeProjectilePathClear(from,point,char,true)
             and not State.ExcludedPlayerInShotPath(from,finish)
     end,current)
@@ -27420,7 +27458,10 @@ end
 local function knifeThrowRetrySeconds()
     return .55
 end
-local function startThrow(record, preferred, strict, canRelease)
+-- `direct` is for magic throw: it throws at `preferred` from an open spot beside them, seen or not.
+local function startThrow(record, preferred, strict, canRelease, direct)
+    local magic=State.Config.KnifeTargetSideShot and State.Config.SureShot and State.Config.KnifeAim
+    direct=direct and strict and magic and preferred
     if record.Kind ~= "Knife" then return false end
     if State.CanThrowKnife and not State.CanThrowKnife() then knifeFeedback("This role / mode cannot throw knives"); return false end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Knife") then return false end
@@ -27446,9 +27487,9 @@ local function startThrow(record, preferred, strict, canRelease)
     -- time. Manual E/right-click must not inherit a transient target lock:
     -- native knife input can release normally even if that player moves away.
     local experimental=State.Config.KnifeTargetSideShot and State.Config.KnifeAim
-    local chosen=strict and State.Config.KnifeAim
+    local chosen=strict and State.Config.KnifeAim and not direct
         and chooseTarget("Knife",handle.Position,record.Item,preferred,true)
-    local deferred=strict and experimental and preferred and alive(preferred)
+    local deferred=strict and (experimental or direct) and preferred and alive(preferred)
         and not State.IsPlayerExcluded(preferred) and State.IsCombatTarget("Knife",preferred)
     if not chosen and strict and not deferred then
         State.Stats.SkippedKnifeThrows += 1
@@ -27497,7 +27538,7 @@ local function startThrow(record, preferred, strict, canRelease)
             if record.ThrowToken~=token then return end
             -- Keep the knife raised until this target is committed to a move. Every release check still runs after this.
             if State.Config.SureShot and State.KnifeShotLine and State.Config.KnifeAim and handle.Parent then
-                local victim=chargedTarget
+                local victim=chargedTarget or magic and State.NearestOpponent and State.NearestOpponent("Knife")
                 if not victim then
                     local _,_,found=aimPoint(record,nil,false,handle.Position,State.MModeScreenOnly(strict))
                     victim=found and found.Player
@@ -27533,7 +27574,22 @@ local function startThrow(record, preferred, strict, canRelease)
             local selectedAt=handle.Position
             local usingAlternate=false
             local requireAssistedHandle=false
-            if State.Config.KnifeTargetSideShot and State.Config.KnifeAim then
+            -- Magic throw goes straight for its target, or the nearest opponent. The slower search below is only for
+            -- when no line is open.
+            local magicTarget=magic and State.Config.KnifeTargetSideShot
+                and (chargedTarget or not strict and State.NearestOpponent and State.NearestOpponent("Knife"))
+            local plan=magicTarget and State.KnifeShotLine(record,originFrame,magicTarget,
+                targetSideEffectiveLimit(State.Config.KnifeTargetSideStuds))
+            if direct and not plan then
+                State.Stats.SkippedKnifeThrows+=1
+                cancel("Throw cancelled: no open start point beside the target")
+                return
+            end
+            if plan and (direct or plan.Coverage>=.5) then
+                originFrame,targetFrame,solution,targetName=plan.Frame,CFrame.new(plan.Point),plan.Solution,magicTarget.Name
+                usingAlternate,selectedAt=true,handle.Position
+                sourceMode,sourceStuds="KnifeTargetSideExperimental",math.floor(plan.Studs+.5)
+            elseif State.Config.KnifeTargetSideShot and State.Config.KnifeAim then
                 local alternate,aimFrame,aimSolution,aimName=
                     targetSideKnifeThrow(record,originFrame,chargedTarget,strict)
                 magicScan=State.LastKnifeTargetSideScan
@@ -27839,13 +27895,53 @@ local function startThrow(record, preferred, strict, canRelease)
             stopTracks(record); playTrack(record,"ThrowKnife")
             local sound=handle:FindFirstChild("Throw")
             if sound and sound:IsA("Sound") then sound:Play() end
+            if not strict and not manual and solution and solution.Player then State.FollowUp(record,solution.Player) end
         end)
         if not success then cancel((sent and "Knife request sent; local effects failed: " or "Throw failed: ")..tostring(why)) end
     end)
     return true
 end
 
+-- A shot cannot be steered once it left, so a late turn can still dodge it. The next one then goes out by itself as
+-- soon as the weapon is ready: same target, every check again, two more at most.
+function State.FollowUp(record,target)
+    record.FollowUp=nil
+    if not State.Config.FollowUpShots then return end
+    local run={Target=target,Sent=0}
+    record.FollowUp=run
+    local gun,character=record.Kind=="Gun",target.Character
+    local count=gun and "GunRequests" or "KnifeRequests"
+    local function going()
+        return record.FollowUp==run and State.Config.FollowUpShots and ready(record)
+            and target.Character==character and alive(target)
+    end
+    task.spawn(function()
+        local speed=record.Item:GetAttribute("ThrowSpeed")
+        speed=type(speed)=="number" and speed>0 and speed<math.huge and speed or 1
+        while run.Sent<2 do
+            -- The server drops anything sent before its cooldown is over. A throw needs `speed` to be raised, which
+            -- is the second half of its cooldown.
+            local readyAt=os.clock()+(gun and State.GunReload or speed)
+            local before=State.Stats[count]
+            while going() and State.Stats[count]==before and os.clock()<readyAt+2.5 do
+                if os.clock()>=readyAt and not record.Charging then
+                    if gun then
+                        if record.Item.Enabled then sendGun(record,target,true,false,State.Config.TargetSideShot) end
+                    else
+                        startThrow(record,target,true,going,State.Config.KnifeTargetSideShot)
+                    end
+                end
+                task.wait((record.HoldSince or record.Charging) and .04 or .15)
+            end
+            if State.Stats[count]==before then break end
+            run.Sent+=1
+        end
+        if record.FollowUp==run then record.FollowUp=nil end
+    end)
+end
+
 local function clickKnife(record)
+    record.FollowUp=nil
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Knife") then return end
     if not ready(record) then return end
     -- A stab cancels a pending charge before its release task can throw.
@@ -33571,7 +33667,7 @@ local installTacticalGuide = function(C)
             MapOrigin=origin,Episode=episodeSerial,Elapsed=clock()-episodeStarted,
             Coins=math.max(0,(State.Stats and State.Stats.ServerCoinEvents or 0)-coinBaseline),
             GunOwned=owned("Gun"),KnifeOwned=owned("Knife"),
-            GunReady=item and item.Name=="Gun" and item.Enabled~=false and clock()-(record and record.LastGun or -math.huge)>=1.5,
+            GunReady=item and item.Name=="Gun" and item.Enabled~=false and clock()-(record and record.LastGun or -math.huge)>=(State.GunReload or 1.5),
             KnifeReady=not record or clock()-(record.LastThrow or -math.huge)>=1.25,
             Projectiles=ownRole=="Sheriff" and State.Config.LearnedSheriffGuide and projectiles(root.Position) or {},
             Weapon=item and item.Name,Enabled=item and item.Enabled~=false,
@@ -34657,8 +34753,26 @@ local installTriggerbot=function(C)
     local bot={Active=false,Status="Off",Shots=0,Stabs=0,AimChecks=0,KnifeChecks=0,
         SkippedGunChecks=0,SkippedKnifeChecks=0,NilGunChecks=0,LastShot=-math.huge,
         ScanMsTotal=0,TimedScans=0,LastScanMs=0,MaxScanMs=0,FPS=0,Frames=0,
-        VirtualHitboxAcquisitions=0}
+        VirtualHitboxAcquisitions=0,Throws=0}
     State.Triggerbot=bot
+    -- Insane: as fast as the server allows, and the knife is thrown too. With magic bullet or magic throw on it goes for
+    -- the nearest opponent in any direction, seen or not.
+    local avoid=setmetatable({},{__mode="k"})
+    local function insane() return State.Config.InsaneTrigger==true and State.Config.SureShot==true end
+    local function nearest(kind,now)
+        local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        local best,bestDistance
+        for _,other in ipairs(own and C.Players:GetPlayers() or {}) do
+            local root=other~=player and other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+            if root and C.Alive(other) and not State.IsPlayerExcluded(other) and C.IsTarget(kind,other) then
+                -- Somebody the last attempt could not reach comes after everybody else for a moment.
+                local distance=(root.Position-own.Position).Magnitude+((avoid[other] or 0)>(now or clock()) and 1e6 or 0)
+                if not bestDistance or distance<bestDistance then best,bestDistance=other,distance end
+            end
+        end
+        return best
+    end
+    State.NearestOpponent=nearest
     -- Both gun and knife triggerbot retain an explicitly saved ON preference.
     -- Server-side role, weapon, eligibility and input guards still apply.
     State.Config.KnifeTriggerbot=State.Config.KnifeTriggerbot==true
@@ -34835,7 +34949,7 @@ local installTriggerbot=function(C)
             if not State.Config.Aim then reset("Turn on Aim assist"); return end
             if not State.Config.MagicBullet then reset("Turn on Gun aim"); return end
             if C.CanUseWeapon and not C.CanUseWeapon("Gun") or not C.CanUseWeapon and C.Role(player)~="Sheriff" and C.Role(player)~="Hero" then reset("Waiting for an eligible gun role"); return end
-            -- Match the existing 1.5 s gun-ready gate used by tactical guidance.
+            -- Match the gun-ready gate used by tactical guidance: the measured reload.
             -- Item.Enabled alone can remain true while the server rejects
             -- repeated requests during a reload. Keep the first-shot reaction
             -- immediate; toggling cannot shorten an existing reload window.
@@ -34843,7 +34957,7 @@ local installTriggerbot=function(C)
             -- native gun shot's cooldown. Preserve the global send timestamp.
             local latestGunShot=math.max(record.LastGun or -math.huge,bot.LastShot,
                 State.LastGunSentAt or -math.huge)
-            if not item.Enabled or record.GunSending or now-latestGunShot<1.5 then
+            if not item.Enabled or record.GunSending or now-latestGunShot<(State.GunReload or 1.5) then
                 reset("Waiting for gun cooldown"); return
             end
             for _,pending in ipairs(State.PendingGun or {}) do
@@ -34881,7 +34995,9 @@ local installTriggerbot=function(C)
             -- policy. Both the visible body point and the lead point must stay on screen.
             local scanStarted=scanClock()
             local preferred,virtual
-            if not State.Config.TargetSideShot and (State.Config.GunTriggerMode=="Crosshair ray"
+            local direct=insane() and State.Config.TargetSideShot and nearest("Gun",now)
+            if direct then preferred=direct
+            elseif not State.Config.TargetSideShot and (State.Config.GunTriggerMode=="Crosshair ray"
                 or State.Config.GunTriggerMode=="Expanded hitbox") then
                 preferred,virtual=C.CrosshairTarget()
                 if not preferred then
@@ -34893,7 +35009,9 @@ local installTriggerbot=function(C)
                     return
                 end
             end
-            local sent=C.SendGun(record,preferred,preferred~=nil,true)
+            local sent
+            if direct then sent=C.SendGun(record,direct,true,false,true)
+            else sent=C.SendGun(record,preferred,preferred~=nil,true) end
             recordGunScan(scanStarted)
             if virtual then bot.VirtualHitboxAcquisitions+=1 end
             if sent==true then
@@ -34932,6 +35050,26 @@ local installTriggerbot=function(C)
         end
         bot.KnifeChecks+=1
         local target,part=C.ScreenKnifeTarget()
+        if not target and insane() and C.ThrowKnife and State.Config.KnifeAim then
+            -- Nobody within reach of a stab, so throw: with magic throw at the nearest opponent, wherever they are,
+            -- otherwise at whoever the knife in your hand has a clear way to.
+            if bot.NextThrowScanAt and now<bot.NextThrowScanAt then return end
+            local magic=State.Config.KnifeTargetSideShot==true
+            local thrown=State.Stats.KnifeRequests or 0
+            if bot.ThrowAt and bot.ThrowsBefore==thrown then avoid[bot.ThrowAt]=now+3 end
+            bot.ThrowAt=magic and nearest("Knife",now) or nil
+            bot.ThrowsBefore=thrown
+            if (bot.ThrowAt or not magic) and C.ThrowKnife(record,bot.ThrowAt,true,bot.CanContact,magic) then
+                bot.Active=true
+                bot.Throws+=1
+                bot.Status="Throwing the knife"
+            else
+                bot.ThrowAt=nil
+                bot.NextThrowScanAt=now+.12
+                reset("Waiting for a clear throw")
+            end
+            return
+        end
         if not target or target==player or not C.Alive(target) or State.IsPlayerExcluded(target) then
             bot.KnifeRejection=reject(item,now,"Knife")
             reset("No clear on-screen opponent within knife reach"); return
@@ -35011,7 +35149,7 @@ installTriggerbot({State=State,Player=player,Players=Players,UIS=UIS,World=works
         end
         return false
     end,
-    ClearPath=clearPath,SendGun=sendGun,StabKnife=stabKnife,ReportContact=reportStabContact,
+    ClearPath=clearPath,SendGun=sendGun,ThrowKnife=startThrow,StabKnife=stabKnife,ReportContact=reportStabContact,
     CrosshairTarget=function()
         return selectCrosshairGunTarget({State=State,Player=player,Players=Players,World=workspace,
             Camera=function() return workspace.CurrentCamera end,Alive=alive,IsTarget=State.IsCombatTarget,
@@ -37153,6 +37291,8 @@ local createMobileUI = function(C)
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Sure shot", "SureShot",
         "ON by default. Gun and knife aim start beside the target, on the line that covers most of their possible moves. A click may wait up to half a second for the target to commit. Hits are not guaranteed.")
+    option(combat, "Follow-up shots", "FollowUpShots",
+        "ON by default. If the target survives your shot or throw, the next one goes out by itself as soon as the weapon is ready, two more at most. Stabbing or putting the weapon away stops it.")
     option(combat, "Hybrid Magic Bullet raycast", "HybridGunRaycast",
         "ON by default. Marginal shots search up to 256 samples across torso, head, arms and legs. Real muzzle, one shot, bounded computation, and solid-cover checks remain.")
     mobile.HybridGunStatus=combat:Paragraph({Title="Hybrid raycast",
@@ -37179,6 +37319,8 @@ local createMobileUI = function(C)
         Desc="OFF by default. Only server shot feedback can confirm a reported ray contact."})
     option(combat, "Conservative gun shots", "ConservativeGun",
         "Require all five bounded arrival-time checks for assisted shots. Manual clicks still work if no assist target qualifies.")
+    option(combat,"Insane triggerbot","InsaneTrigger",
+        "ON by default, used while a triggerbot is on. Fires as soon as the server accepts the next shot, and the knife is thrown as well as stabbed. With magic bullet or magic throw on it goes for the nearest opponent in any direction, through walls too. With them off, walls count. Needs Sure shot.")
     option(combat,"Gun triggerbot","Triggerbot","Normally requires a visible opponent in the chosen screen FOV or crosshair mode. With P enabled, automatically selects eligible targets at any camera angle instead. Pauses with cursor outside the game viewport; requires Aim assist and Gun aim. Server acceptance unverified.")
     combat:Paragraph({Title="Invisible geometry",
         Desc="Assisted gun paths can skip fully transparent geometry, including invisible collision shells, but preserve learned blockers and other-player protection. Server hit acceptance is unverified. Client-only invisible torsos remain valid when their server Transparency is below 1."})

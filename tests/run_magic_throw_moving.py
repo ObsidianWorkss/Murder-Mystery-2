@@ -13,7 +13,7 @@ args = parser.parse_args()
 
 source = (ROOT / "main.lua").read_text(encoding="utf-8")
 start = source.index("local knifePartialSeedPartNames=")
-end = source.index("local function startThrow(record, preferred, strict, canRelease)", start)
+end = source.index("local function startThrow(", start)
 fixture = (ROOT / "tests" / "knife_magic_moving.luau").read_text(encoding="utf-8")
 marker = "-- INSERT_MAGIC_THROW_SELECTOR"
 assert fixture.count(marker) == 1

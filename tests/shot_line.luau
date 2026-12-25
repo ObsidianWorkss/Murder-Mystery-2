@@ -99,3 +99,24 @@ local tested=0
 local second=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function() tested+=1; return tested==3 end})
 check(second~=nil and tested==3,"a blocked line falls through to the next best one")
 print(("Shot line tests passed: %d"):format(count))
+-- A thrown blade is checked in steps, one per frame, while they keep running.
+local function thrown(line,phase)
+    local direction,step=(line.Finish-line.Origin).Unit,96/60
+    for index=0,20 do
+        local from=line.Origin+direction*(step*index)
+        if hits({Origin=from,Finish=from+direction*step},runner(lead-4/96+phase+(index+.5)/60)) then return true end
+    end
+    return false
+end
+local function throwAt(drift)
+    local line=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=12,Gap=2.5,Drift=drift,DriftAt=4})
+    local hit=0
+    for index=-20,20 do if thrown(line,index/1000) then hit+=1 end end
+    return line,hit
+end
+local chase,hit=throwAt(new(16/96,0,0))
+check(hit==41,("a thrown knife hits a runner whenever it arrives (%d of 41)"):format(hit))
+check((chase.Finish-chase.Origin).Unit.X>0,"it flies the way they run, so they cannot step over it")
+local missed=0
+for index=-20,20 do if not thrown({Origin=new(8+index/20,3.2,0),Finish=new(0,3.2,0)},0) then missed+=1 end end
+check(missed>0,("a throw from the front can be stepped over (%d of 41)"):format(missed))

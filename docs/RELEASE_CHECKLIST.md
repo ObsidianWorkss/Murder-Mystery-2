@@ -1,6 +1,13 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.115**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.116**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Follow-ups, magic and triggerbot (rc.116)
+
+- [x] Gun reload and knife cooldown measured on the live server, shots and throws into the sky.
+- [x] Knife with follow-ups on moving dummies in the live client; no throw was sent.
+- [x] Walls: gun and knife send tests, and the knife line on a dummy behind a wall in the live client.
+- [ ] Follow-up and through-wall hits counted on real players.
 
 ## Players outside the map (rc.115)
 
@@ -98,7 +105,7 @@ Version: **1.0.0-rc.115**. Do not describe this candidate as fully verified unti
 
 ## Gun requests and feedback correlation (rc.49)
 
-- [x] Automatic gun requests use the script's existing 1.5-second gun-ready interval instead of 150 ms; the first valid shot is immediate, and failed aim checks still respond to camera movement and short cache expiry.
+- [x] Automatic gun requests use the script's gun-ready interval (1.5 seconds then, 2.35 since rc.116) instead of 150 ms; the first valid shot is immediate, and failed aim checks still respond to camera movement and short cache expiry.
 - [x] Different shots with identical ray geometry can each match a distinct server reply, while duplicate and stale reply safeguards remain in place.
 - [x] A real server reply remains visible in the gun HUD for up to two seconds when later aim checks are rejected; the current rejected-shot reason stays visible through triggerbot status.
 - [x] Full offline suite passes 1,270 Luau assertions (1,099 main runtime, 171 farm), with all five entry points compiling.

@@ -19,7 +19,7 @@ for perf_test in ("run_settings_spike_guard.py","run_visuals_performance.py",
         "run_behavior_archive.py","run_pm_offscreen_policy.py","run_slow_frame_backpressure.py",
         "run_rl_learning.py","run_knife_stab_contact_lifecycle.py",
         "run_gun_late_response_lifecycle.py","run_gun_target_side_send.py",
-        "run_overhead_origin_candidates.py","run_shot_line.py"):
+        "run_overhead_origin_candidates.py","run_shot_line.py","run_follow_up.py"):
     subprocess.run([sys.executable,str(root / "tests" / perf_test),
         "--luau",args.luau], check=True, timeout=75)
 subprocess.run([sys.executable,str(root / "tests" / "run_gun_final_corridor_policy.py"),
@@ -116,9 +116,9 @@ sections = {
     "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
     "STAB": ("function State.SelectStabAssistTarget(", "local function knifeFeedback(message)"),
     "M_MODE_POLICY": ("function State.MModeScreenOnly(strict)", "-- Smart Normal is the deliberate mouse-click path."),
-    "P_MODE_POLICY": ("function State.PModeScreenOnly(requested)", "local function sendGun(record, preferred, strict, onScreenOnly)"),
+    "P_MODE_POLICY": ("function State.PModeScreenOnly(requested)", "local function sendGun(record, preferred, strict, onScreenOnly"),
     "THROW": ("local function knifeFeedback(message)", "local function takeOver(item)"),
-    "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly)", "local installAuraTouch=function(C)"),
+    "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly", "local installAuraTouch=function(C)"),
 }
 for name, (start, end) in sections.items():
     code = source[source.index(start):source.index(end, source.index(start))]
@@ -160,10 +160,10 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     p_priority = (root / "tests" / "p_predicted_priority.luau").read_text(encoding="utf-8")
-    begin = source.index("    if State.Config.TargetSideShot then\n        local scan={At=os.clock()")
+    begin = source.index("    elseif State.Config.TargetSideShot then\n        local scan={At=os.clock()")
     finish = source.index("    local function selectAim()", begin)
     harness.write_text(p_priority.replace("-- INSERT_P_CANDIDATE_SCAN",
-        source[begin:finish]), encoding="utf-8")
+        source[begin:finish].replace("elseif", "if", 1)), encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     contact = (root / "tests" / "fling_contact_direction.luau").read_text(encoding="utf-8")

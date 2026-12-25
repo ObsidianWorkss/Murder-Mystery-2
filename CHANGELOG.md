@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.116 — 2026-12-25
+
+- New **Follow-up shots**, on by default. A shot cannot be steered once it left, so a late turn can still dodge it. If the target survives your click, the next shot or throw goes out by itself as soon as the weapon is ready, two more at most. Stabbing, putting the weapon away or attacking somebody else stops it.
+- Thrown knives now account for the target moving while the blade is in the air, and prefer to fly the way the target runs. The blade is checked in steps, one per frame, so somebody running towards it could step over it: 6 of 41 timings in the test, against none from behind.
+- Magic bullet (P) and magic throw (M) go straight for the nearest opponent, in any direction and through walls. The old, slower search is only used when no line beside them is open.
+- With P and M off, walls count. The start point of an ordinary shot or throw must have a clear way from the gun or knife in your hand, so nothing goes around or through cover. Follow-ups and the triggerbot obey the same rule.
+- New **Insane triggerbot** option, on by default and used while a triggerbot is on. It fires as soon as the server accepts the next shot, and the knife triggerbot also throws. With P or M on it picks the nearest opponent anywhere.
+- Measured on the live server by firing into the sky: a second gun shot is refused 2.2 s after the first and accepted after 2.3 s, a second throw is refused after 1.7 s and accepted after 1.85 s. Several shots or throws at once count as one. The script waited 1.5 s for the gun, so its next automatic shot was often refused; it now waits 2.35 s.
+- Moving dummies in the game client at about 100 ms of delay, 18 each for seven movements, knife from 40 studs: 121 of 126 hit by the first throw, all 126 within three. Offline simulation of six movements: 1,200 of 1,200 within three throws.
+- Not a guarantee: the server decides every hit, and somebody who reaches cover or leaves in time still gets away.
+
 ## 1.0.0-rc.115 — 2026-12-25
 
 - Players outside the map now keep their role. Anyone who still has a role this round and is not dead is shown by ESP and can be targeted, on a roof, under the map or in the lobby. Before, leaving the map area made them invisible to the script.
