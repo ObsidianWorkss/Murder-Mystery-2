@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.0-rc.112 — 2026-12-25
+
+- Fixed a risk added in rc.111: aiming ahead of a target who dives or falls could carry you into the void with them. The aimed spot is now checked too, and the fling stays on the visible target if it is too low, too far or invalid.
+
 ## 1.0.0-rc.111 — 2026-12-25
 
 - Fixed spin fling barely working. Contact was written before physics, so by the time your position was sent you were on average 24 studs past the target. It is now written after physics, right behind the target and driving into them.

@@ -106,4 +106,11 @@ check(closest({Velocity=vector(0,-20,0),Falls=-1},40,vector(0,-20*delay,0))<1.2,
 local radius,angle=16/2.5,2.5*delay
 check(closest({Velocity=vector(16,0,0),Turn=2.5},0,vector(radius*math.sin(angle),0,radius*(1-math.cos(angle))))<1,"a circling target is met along the curve")
 
+local here=vector(0,20,0)
+local function same(a,b)return (a-b).Magnitude==0 end
+check(same(safeLead(here,vector(10,0,0),-420),here+vector(10,0,0)),"a normal lead is used as is")
+check(same(safeLead(vector(0,-400,0),sweepLead({Velocity=vector(0,-400,0),Falls=-1},.5/45,.15,.5,80,196.2,50),-420),vector(0,-400,0)),"a target diving into the void is not followed below the safe height")
+check(same(safeLead(here,vector(400,0,0),-420),here),"an extreme speed reading cannot send you far away")
+check(same(safeLead(here,vector(0/0,0,0),-420),here),"an invalid lead falls back to where the target is seen")
+
 print(("Moving target motion tests passed: %d"):format(count))

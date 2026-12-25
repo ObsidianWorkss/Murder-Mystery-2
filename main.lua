@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.111"
+State.Version = "1.0.0-rc.112"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -30585,6 +30585,11 @@ local installPlayerFling = function(C)
         local c, n = math.cos(half), math.sin(half)
         return Vector3.new((velocity.X * c - velocity.Z * n) * lead, rise, (velocity.X * n + velocity.Z * c) * lead)
     end
+    -- Aiming ahead of someone who dives or falls must never take you into the void or far out of reach.
+    local function safeLead(position, lead, lowestY)
+        local led = position + lead
+        return finite(led) and led.Y >= lowestY and lead.Magnitude <= 150 and led or position
+    end
     local function dropBelow(record, targetRoot)
         if not C.Workspace.Raycast then return 0 end
         local params = RaycastParams.new()
@@ -30687,8 +30692,9 @@ local installPlayerFling = function(C)
                 local hum = record.TargetCharacter:FindFirstChildOfClass("Humanoid")
                 local gravity = C.Workspace.Gravity
                 local jump = not hum and 50 or hum.UseJumpPower and hum.JumpPower or math.sqrt(2 * gravity * hum.JumpHeight)
-                position += sweepLead(record.Motion, elapsed, math.min(0.08 + ping * 2, 0.4), math.min(0.3 + ping * 6, 0.9),
-                    dropBelow(record, targetRoot), gravity, jump)
+                position = safeLead(position, sweepLead(record.Motion, elapsed, math.min(0.08 + ping * 2, 0.4),
+                    math.min(0.3 + ping * 6, 0.9), dropBelow(record, targetRoot), gravity, jump),
+                    C.Workspace.FallenPartsDestroyHeight + 80)
             end
             fling.ContactPartName = contact.Name
             fling.ContactPath = adaptive(record) and "IY spin / observed 3D pursuit" or "IY noclip / body-size and pose contact"
