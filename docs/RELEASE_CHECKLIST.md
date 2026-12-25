@@ -5,7 +5,8 @@ Version: **1.0.0-rc.117**. Do not describe this candidate as fully verified unti
 ## Kill aura, voting, Christmas modes and crazy moves (rc.117)
 
 - [x] Kill aura and Kill all kill a second account on the live server without moving, also in Snowball Fight.
-- [x] Map voting on the live server: 19 to 22 votes in each of nine votes.
+- [x] Map voting on the live server: 16 to 22 votes in eleven votes, usually 20 or 21.
+- [x] One click kills from 21.7 studs with the hitbox extension, and Y with the knife kills in mid-air.
 - [x] Crazy juke and all trick types run live; the character always ends upright and keeps its health.
 - [x] Gun triggerbot kill on a second account, and no shot while that account was behind cover.
 - [ ] The special Toy Shop round with more than two players.
