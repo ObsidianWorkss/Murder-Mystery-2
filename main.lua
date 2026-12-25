@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.109"
+State.Version = "1.0.0-rc.110"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -33375,26 +33375,32 @@ local installMovement=function(C)
             fly={Velocity=velocity,Gyro=gyro,Humanoid=hum,Root=root,PlatformStand=hum.PlatformStand}
         end
         if not hum.PlatformStand then hum.PlatformStand=true end
-        -- Stick or WASD input follows the camera pitch, so looking up while moving climbs.
+        -- Same handling as Infinite Yield: keys push along the camera at full speed the moment they are down
+        -- (diagonals add up, forward carries a slight lift) and the body points wherever the camera looks.
         local camera=workspace.CurrentCamera
         local frame=camera and camera.CFrame or root.CFrame
-        local flat=Vector3.new(frame.LookVector.X,0,frame.LookVector.Z)
-        local direction=Vector3.zero
+        local typing=UIS:GetFocusedTextBox()~=nil
+        local function key(code) return not typing and UIS:IsKeyDown(code) and 1 or 0 end
+        local forward=key(Enum.KeyCode.W)-key(Enum.KeyCode.S)
+        local side=key(Enum.KeyCode.D)-key(Enum.KeyCode.A)
         local input=hum.MoveDirection
-        if input.Magnitude>1e-3 and flat.Magnitude>1e-3 then
-            local relative=CFrame.lookAt(Vector3.zero,flat):VectorToObjectSpace(input)
-            direction=frame.LookVector*-relative.Z+frame.RightVector*relative.X
+        if forward==0 and side==0 and input.Magnitude>1e-3 then
+            -- Touch stick and gamepad.
+            local flat=Vector3.new(frame.LookVector.X,0,frame.LookVector.Z)
+            if flat.Magnitude>1e-3 then
+                local relative=CFrame.lookAt(Vector3.zero,flat):VectorToObjectSpace(input)
+                forward,side=-relative.Z,relative.X
+            end
         end
-        -- Jump (keyboard or the mobile jump button) and Up rise; Ctrl and Down sink.
-        local rise,sink=hum.Jump==true or move.Vertical==1,move.Vertical==-1
-        if not UIS:GetFocusedTextBox() then
-            rise=rise or UIS:IsKeyDown(Enum.KeyCode.Space)
-            sink=sink or UIS:IsKeyDown(Enum.KeyCode.LeftControl)
-        end
-        if rise then direction+=Vector3.yAxis end
-        if sink then direction-=Vector3.yAxis end
-        fly.Velocity.Velocity=direction.Magnitude>1e-3 and direction.Unit*cfg.FlySpeed or Vector3.zero
-        if flat.Magnitude>1e-3 then fly.Gyro.CFrame=CFrame.lookAt(root.Position,root.Position+flat) end
+        -- E throws while a knife is in hand, so it only lifts without one.
+        local char=root.Parent
+        local lift=(char and char:FindFirstChild("Knife") and 0 or key(Enum.KeyCode.E))-key(Enum.KeyCode.Q)
+        local direction=frame.LookVector*forward+frame.RightVector*side+frame.UpVector*((forward+lift*2)*.2)
+        -- Jump or Up rises and Ctrl or Down sinks at full speed.
+        if hum.Jump==true or move.Vertical==1 or key(Enum.KeyCode.Space)==1 then direction+=Vector3.yAxis end
+        if move.Vertical==-1 or key(Enum.KeyCode.LeftControl)==1 then direction-=Vector3.yAxis end
+        fly.Velocity.Velocity=direction*cfg.FlySpeed
+        fly.Gyro.CFrame=frame
     end
     local function summary()
         local active={}
@@ -33469,10 +33475,9 @@ end
 
 
 do
--- Anti-fling: nobody can fling you. A fling needs contact, and waiting to see fling speed is already too late,
--- so every other player passes through you on your screen all the time, and so does any loose part next to you
--- at fling speed. If you are launched anyway, your speed is zeroed and you are put back where you stood.
--- Your own fling still collides with its target.
+-- Anti-fling: nobody can fling you, and everyone else stays solid. Right before each physics step, a player or
+-- loose part at fling speed stops colliding with you on your screen, so the hit never lands. If you are launched
+-- anyway you are put back in the same frame, and whoever was next to you passes through you for a few seconds.
 local installAntiFling=function(C)
     local State,Players,player=C.State,C.Players,C.Player
     local clock=C.Clock or os.clock
@@ -33480,9 +33485,9 @@ local installAntiFling=function(C)
     local guard={Status="Off",Stopped=0,Shielded=0}
     State.AntiFling=guard
     -- No walk, jump, fall or fly in this game or script comes near these; a fling goes far past them.
-    -- Normal play measured live: spins up to 20 rad/s (turning).
-    local ownSpin,looseSpeed,looseRadius,looseSeconds,grace=60,150,7,3,.5
-    local tracked,others,loose={},{},{}
+    -- Normal play measured live: spins up to 20 rad/s (turning), other players up to 65 studs/s.
+    local ownSpin,flingSpin,flingSpeed,flingSeconds,looseRadius,touchRadius,grace=60,40,150,3,7,15,.5
+    local tracked,others,loose,threats,touching={},{},{},{},{}
     local step,listedAt=0,-math.huge
     local safe={}
     local stableRoot,stableSince=nil,nil
@@ -33496,7 +33501,7 @@ local installAntiFling=function(C)
         if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Paused while invisible" end
         return nil
     end
-    -- Follows a character's parts as they come and go, so a tool drawn mid-attack never gets a solid frame.
+    -- Follows a flinger's parts as they come and go, so a tool drawn mid-attack never gets a solid frame.
     local function track(char)
         local entry=tracked[char]
         if entry then return entry end
@@ -33517,20 +33522,23 @@ local installAntiFling=function(C)
         entry.Added:Disconnect(); entry.Removing:Disconnect()
         for part in pairs(entry.Solid) do part.CanCollide=true end
     end
+    local function atFlingSpeed(part)
+        return part.AssemblyAngularVelocity.Magnitude>flingSpin or part.AssemblyLinearVelocity.Magnitude>flingSpeed
+    end
     local query=OverlapParams.new()
     query.FilterType=Enum.RaycastFilterType.Exclude
     query.RespectCanCollide=true
-    -- Flingers also throw parts they own: one next to you at fling speed is passable until it has calmed down.
-    local function disarmLoose(now)
-        local char=player.Character
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if not root then return end
+    -- Flingers also throw parts they own, including ones that came off their character.
+    local function disarmLoose(char,position,now)
         query.FilterDescendantsInstances={char}
-        for _,part in ipairs(workspace:GetPartBoundsInRadius(root.Position,looseRadius,query)) do
-            if not part.Anchored and (part.AssemblyAngularVelocity.Magnitude>ownSpin
-                or part.AssemblyLinearVelocity.Magnitude>looseSpeed) then
-                loose[part]=now+looseSeconds
-                part.CanCollide=false
+        for _,part in ipairs(workspace:GetPartBoundsInRadius(position,looseRadius,query)) do
+            if not part.Anchored and atFlingSpeed(part) then
+                local owner
+                for _,other in ipairs(others) do
+                    if other.Character and part:IsDescendantOf(other.Character) then owner=other; break end
+                end
+                if owner then threats[owner]=now+flingSeconds
+                else loose[part]=now+flingSeconds; part.CanCollide=false end
             end
         end
     end
@@ -33539,31 +33547,60 @@ local installAntiFling=function(C)
             if now>=untilAt then loose[part]=nil; part.CanCollide=true end
         end
     end
+    -- A hard bump trips a humanoid into a tumble; while guarded, yours cannot be knocked over.
+    local tumble={Enum.HumanoidStateType.FallingDown,Enum.HumanoidStateType.Ragdoll}
+    local steady=nil
+    local function keepUpright(hum)
+        if steady and steady.Humanoid==hum then return end
+        if steady then
+            for state,was in pairs(steady.Was) do steady.Humanoid:SetStateEnabled(state,was) end
+            steady=nil
+        end
+        if not hum then return end
+        steady={Humanoid=hum,Was={}}
+        for _,state in ipairs(tumble) do
+            steady.Was[state]=hum:GetStateEnabled(state)
+            hum:SetStateEnabled(state,false)
+        end
+    end
     local function stop(message)
+        keepUpright(nil)
         for char in pairs(tracked) do release(char) end
         restoreLoose(math.huge)
-        others,listedAt,safe={},-math.huge,{}
+        others,listedAt,safe,threats,touching={},-math.huge,{},{},{}
         stableRoot,stableSince=nil,nil
         guard.Shielded,guard.Status=0,message or "Off"
     end
     function State.StopAntiFling() stop("Off"); return true end
-    -- Before physics: nothing that could fling you is solid when the step runs.
+    -- Before physics: nobody at fling speed is solid when the step runs.
     function guard.StepShield()
         if not State.Running then return end
         local ok,err=pcall(function()
             step+=1
             local count,now=0,clock()
             restoreLoose(now)
+            table.clear(touching)
             if cfg.AntiFling and not flinging() then
-                disarmLoose(now)
                 if now-listedAt>=.05 then others,listedAt=Players:GetPlayers(),now end
+                local mine=player.Character
+                local myRoot=mine and mine:FindFirstChild("HumanoidRootPart")
+                if myRoot then disarmLoose(mine,myRoot.Position,now) end
                 for _,other in ipairs(others) do
                     local char=other~=player and other.Character
-                    if char then
-                        local entry=track(char)
-                        entry.Step=step; count+=1
-                        for part in pairs(entry.Parts) do
-                            if part.CanCollide then entry.Solid[part]=true; part.CanCollide=false end
+                    local root=char and char:FindFirstChild("HumanoidRootPart")
+                    if root then
+                        if atFlingSpeed(root) then threats[other]=now+flingSeconds end
+                        if myRoot and (root.Position-myRoot.Position).Magnitude<touchRadius then table.insert(touching,other) end
+                    end
+                    if char and threats[other] then
+                        if now>=threats[other] then
+                            threats[other]=nil
+                        else
+                            local entry=track(char)
+                            entry.Step=step; count+=1
+                            for part in pairs(entry.Parts) do
+                                if part.CanCollide then entry.Solid[part]=true; part.CanCollide=false end
+                            end
                         end
                     end
                 end
@@ -33588,14 +33625,17 @@ local installAntiFling=function(C)
             -- A stop caused by an error keeps its reason on screen until anti-fling is switched on again.
             if not cfg.AntiFling then
                 safe={}; stableRoot,stableSince=nil,nil
+                keepUpright(nil)
                 guard.Status=guard.Error or "Off"; return
             end
             guard.Error=nil
             if not (hum and root and hum.Health>0) then
                 safe={}; stableRoot,stableSince=nil,nil
+                keepUpright(nil)
                 guard.Status="On"; return
             end
             local blocked=paused() or (hum.SeatPart and "Paused while seated")
+            keepUpright(not blocked and hum or nil)
             if blocked then
                 safe={}; stableRoot,stableSince=nil,nil
                 resumeAt=clock()+grace; guard.Status=blocked; return
@@ -33604,7 +33644,9 @@ local installAntiFling=function(C)
             local velocity,spin=root.AssemblyLinearVelocity,root.AssemblyAngularVelocity
             local side,up=limits(hum)
             local fallen=safe.Root==root and velocity.Y<-400 and velocity.Y-safe.VelocityY<-150
-            local launched=spin.Magnitude>ownSpin or Vector3.new(velocity.X,0,velocity.Z).Magnitude>side or velocity.Y>up or fallen
+            -- Fly turns the body with the camera, and a quick flick passes any spin limit.
+            local spun=not cfg.Fly and spin.Magnitude>ownSpin
+            local launched=spun or Vector3.new(velocity.X,0,velocity.Z).Magnitude>side or velocity.Y>up or fallen
             if launched then
                 -- Consume the recovery point after one rewind. Repeated CFrame
                 -- and zero-velocity writes while a launch persists lock movement.
@@ -33612,6 +33654,7 @@ local installAntiFling=function(C)
                 if safe.Root==root and now>=resumeAt then
                     root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
                     root.CFrame=safe.Frame
+                    for _,other in ipairs(touching) do threats[other]=now+flingSeconds end
                     safe={}
                     guard.Stopped+=1
                     if now-lastToast>=3 and State.MobileUI and State.MobileUI.Toast then
@@ -36811,13 +36854,13 @@ local createMobileUI = function(C)
         slider("Jump power","JumpPower",50,150)
         option(motion,"Infinite jump","InfiniteJump","Jump again in mid-air.")
         option(motion,"Noclip","Noclip","Walk through walls.")
-        option(motion,"Fly","Fly","Fly where you look. Jump or Up to rise, Ctrl or Down to sink.")
+        option(motion,"Fly","Fly","Fly where you look. E or Space to rise, Q or Ctrl to sink.")
         slider("Fly speed","FlySpeed",16,120)
         mobile.MovementStatus=motion:Paragraph({Title="Status",Desc=State.Movement and State.Movement.Status or "Off"})
     end
     if State.AntiFling then
         local shield=mobile.Pages.AntiFling.Section
-        option(shield,"Anti-fling","AntiFling","Nobody can fling you. Other players pass through you on your screen.")
+        option(shield,"Anti-fling","AntiFling","Nobody can fling you. Players stay solid; only a flinger passes through you.")
         mobile.AntiFlingStatus=shield:Paragraph({Title="Status",Desc=State.AntiFling.Status})
     end
     if State.StopXRay then

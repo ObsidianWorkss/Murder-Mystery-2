@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.110 — 2026-12-25
+
+- Players are solid again. rc.109 let every player pass through you all the time; now only someone at fling speed (over 150 studs/s or 40 rad/s) does, until 3 seconds after they calm down.
+- Flingers are checked right before every physics step instead of 20 times a second, so the hit is gone before it can land. If one gets through anyway, you are put back in the same frame and whoever was within 15 studs passes through you for 3 seconds, so there is no second hit.
+- A hard bump can no longer trip or ragdoll you while anti-fling is on. Switching it off gives back the states the game had set.
+- Fly handles like Infinite Yield: W/S/A/D push along the camera at full speed and stop at once, diagonals add up, E lifts, Q sinks, and your body points where you look. Space, Ctrl, the jump button and the mobile Up/Down buttons still work. E keeps throwing while a knife is in hand.
+- Flicking the camera while flying is no longer mistaken for a fling.
+- In a live MM2 client, simulated flingers (contact, one-frame spikes, tool drawn mid-attack, thrown loose part, speed hidden until physics) moved a character dummy 0.0 studs on screen, and a calm player walking into it stayed solid in all 458 measured frames. A real flinger on a public server is still unverified.
+
 ## 1.0.0-rc.109 — 2026-12-25
 
 - Fixed anti-fling not stopping flings. The shield only switched on after it had seen a player at fling speed, so the first contact always landed, and the single rewind that followed was used up before the next hit. Every other player now passes through you on your screen from the first physics step, whether or not they look like they are flinging.

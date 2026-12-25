@@ -169,7 +169,7 @@ do
     function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},vectorMeta) end
     local Vector3={new=vector,zero=vector(0,0,0),yAxis=vector(0,1,0)}
     local CFrame={lookAt=function(position) return {Position=position,LookVector=vector(0,0,-1)} end}
-    local Enum={KeyCode={Space="Space",LeftControl="LeftControl"},Material={Air="Air",Grass="Grass"},
+    local Enum={KeyCode={Space="Space",LeftControl="LeftControl",W="W",A="A",S="S",D="D",E="E",Q="Q"},Material={Air="Air",Grass="Grass"},
         HumanoidStateType={Jumping="Jumping"}}
     local workspace={Gravity=196.2}
     local created={}
@@ -181,15 +181,17 @@ do
     end}
     local function part(collide) return {CanCollide=collide,Parent=true,IsA=function(_,class) return class=="BasePart" end} end
     local head,torso,leg=part(true),part(true),part(false)
-    local root=part(true); root.Position=vector(0,5,0); root.CFrame={LookVector=vector(0,0,-1),RightVector=vector(1,0,0)}
+    local root=part(true); root.Position=vector(0,5,0); root.CFrame={LookVector=vector(0,0,-1),RightVector=vector(1,0,0),UpVector=vector(0,1,0)}
     local states={}
     local hum={Health=100,Parent=true,WalkSpeed=16,JumpPower=50,JumpHeight=7.2,UseJumpPower=true,PlatformStand=false,
         FloorMaterial="Grass",MoveDirection=vector(0,0,0)}
     function hum:ChangeState(state) table.insert(states,state) end
     local char={hum=hum}
     function char:FindFirstChildOfClass(class) return class=="Humanoid" and hum or nil end
-    function char:FindFirstChild(name) return name=="HumanoidRootPart" and root or nil end
+    local knifeInHand=nil
+    function char:FindFirstChild(name) return name=="HumanoidRootPart" and root or name=="Knife" and knifeInHand or nil end
     function char:GetChildren() return {head,torso,leg,root} end
+    root.Parent=char
     local player={Character=char}
     local keys={}
     local UIS={GetFocusedTextBox=function() return nil end,IsKeyDown=function(_,key) return keys[key]==true end,JumpRequest={}}
@@ -239,7 +241,27 @@ do
     check(created[1].Velocity.Y==-50,"fly sinks while the mobile Down button is held")
     move.Vertical=0; hum.Jump=true; move.Step()
     check(created[1].Velocity.Y==50,"holding the jump button rises while flying")
-    hum.Jump=false; move.Vertical=1
+    hum.Jump=false
+    local function flown(...)
+        for _,name in ipairs({...}) do keys[name]=true end
+        move.Step()
+        for _,name in ipairs({...}) do keys[name]=nil end
+        local v=created[1].Velocity
+        return math.round(v.X),math.round(v.Y),math.round(v.Z)
+    end
+    local function flies(x,y,z,...) local a,b,c=flown(...); return a==x and b==y and c==z end
+    check(flies(0,10,-50,"W") and flies(0,-10,50,"S"),"W and S fly along the camera with a slight lift, as in Infinite Yield")
+    check(flies(50,0,0,"D") and flies(-50,0,0,"A") and flies(50,10,-50,"W","D"),"strafing is full speed and diagonals add up")
+    check(flies(0,20,0,"E") and flies(0,-20,0,"Q"),"E lifts and Q sinks")
+    knifeInHand={}
+    check(flies(0,0,0,"E"),"E never lifts while a knife is in hand, since it throws")
+    knifeInHand=nil
+    check(flies(0,0,0),"letting go stops at once")
+    check(created[2].CFrame==root.CFrame,"the body points exactly where the camera looks")
+    UIS.GetFocusedTextBox=function() return {} end
+    check(flies(0,0,0,"W"),"typing never moves you")
+    UIS.GetFocusedTextBox=function() return nil end
+    move.Vertical=1
     now+=1; move.JumpRequested()
     check(#states==2,"infinite jump stays off while flying")
     State.ReleaseFly()
@@ -771,16 +793,21 @@ do
     check(writes==before+1,"reset is saved right away")
 end
 do
-    -- Anti-fling on fake characters: nobody is ever solid to you, and a launch you did not make is undone.
+    -- Anti-fling on fake characters: only flingers lose collision with you, and a launch you did not make is undone.
     local now=0
-    local vectorMeta={}
-    local function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},vectorMeta) end
+    local vector
+    local vectorMeta={__sub=function(a,b) return vector(a.X-b.X,a.Y-b.Y,a.Z-b.Z) end}
+    function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},vectorMeta) end
     local Vector3={new=vector,zero=vector(0,0,0)}
     local nearby={}
     local workspace={Gravity=196.2,GetPartBoundsInRadius=function() return nearby end}
     local OverlapParams={new=function() return {} end}
-    local Enum={RaycastFilterType={Exclude="Exclude"}}
-    local function part(collide) return {CanCollide=collide,Parent=true,IsA=function(_,class) return class=="BasePart" end} end
+    local Enum={RaycastFilterType={Exclude="Exclude"},HumanoidStateType={FallingDown="FallingDown",Ragdoll="Ragdoll"}}
+    local function part(collide)
+        local item={CanCollide=collide,Parent=true,IsA=function(_,class) return class=="BasePart" end}
+        function item:IsDescendantOf(char) return self.Owner==char end
+        return item
+    end
     local function signal()
         local listeners={}
         return {Connect=function(_,callback)
@@ -789,10 +816,12 @@ do
         end,Fire=function(_,item) for callback in pairs(listeners) do callback(item) end end,
         Count=function() local n=0; for _ in pairs(listeners) do n+=1 end; return n end}
     end
-    local function body(name)
-        local root=part(true); root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=vector(0,0,0),vector(0,0,0)
+    local function body(name,x)
+        local root=part(true); root.Position=vector(x or 0,0,0); root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=vector(0,0,0),vector(0,0,0)
         local parts={root,part(true),part(true),part(false)}
-        local hum={Health=100,WalkSpeed=16,JumpPower=50,JumpHeight=7.2,UseJumpPower=true}
+        local hum={Health=100,WalkSpeed=16,JumpPower=50,JumpHeight=7.2,UseJumpPower=true,States={FallingDown=true,Ragdoll=false}}
+        function hum:GetStateEnabled(state) return self.States[state] end
+        function hum:SetStateEnabled(state,on) self.States[state]=on end
         local char={DescendantAdded=signal(),DescendantRemoving=signal()}
         function char:FindFirstChild(n) return n=="HumanoidRootPart" and root or nil end
         function char:FindFirstChildOfClass(class) return class=="Humanoid" and hum or nil end
@@ -800,8 +829,8 @@ do
         return {Name=name,Character=char},root,parts,hum
     end
     local me,myRoot,_,myHum=body("me")
-    local friend,_,friendParts=body("friend")
-    local spinner,spinnerRoot,spinnerParts=body("spinner")
+    local friend,friendRoot,friendParts=body("friend",10)
+    local spinner,spinnerRoot,spinnerParts=body("spinner",100)
     local toasts={}
     local State={Running=true,Config={AntiFling=true,Fly=false,FlySpeed=50},
         MobileUI={Toast=function(text) table.insert(toasts,text) end}}
@@ -817,24 +846,37 @@ do
     local guard=State.AntiFling
     local function frame(dt) now+=dt or 1/60; guard.StepShield(); guard.StepSelf() end
     check(connections.Stepped==guard.StepShield and connections.Heartbeat==guard.StepSelf,"anti-fling runs before and after physics")
-    guard.StepShield()
-    check(not friendParts[1].CanCollide and not friendParts[2].CanCollide and not spinnerParts[1].CanCollide
-        and not spinnerParts[2].CanCollide and guard.Shielded==2,"players pass through you before the first physics step, without any fling speed")
+    friendRoot.AssemblyLinearVelocity,friendRoot.AssemblyAngularVelocity=vector(16,0,0),vector(0,25,0)
+    frame()
+    check(friendParts[1].CanCollide and friendParts[2].CanCollide and guard.Shielded==0,"players moving and turning normally stay solid")
     check(myRoot.CanCollide,"your own body stays solid")
+    check(myHum.States.FallingDown==false and myHum.States.Ragdoll==false,"a bump cannot trip or ragdoll you")
+    spinnerRoot.AssemblyAngularVelocity=vector(0,300,0)
+    now+=1/240; guard.StepShield()
+    check(not spinnerParts[1].CanCollide and not spinnerParts[2].CanCollide and guard.Shielded==1,"a player who starts spinning passes through you before that physics step")
+    check(friendParts[1].CanCollide,"other players stay solid while one is shielded")
     spinnerParts[1].CanCollide=true; frame(1/240)
     check(not spinnerParts[1].CanCollide,"collision the game turns back on is off again on the very next step")
     local handle=part(true)
     spinner.Character.DescendantAdded:Fire(handle); frame(1/240)
     check(not handle.CanCollide,"a tool drawn mid-attack is passable on the next step")
-    spinner.Character.DescendantRemoving:Fire(handle)
-    check(handle.CanCollide,"a dropped tool is solid again once it leaves the character")
+    spinner.Character.DescendantRemoving:Fire(handle); frame(1/240)
+    check(handle.CanCollide,"a dropped tool is solid again and no longer tracked")
+    spinnerRoot.AssemblyAngularVelocity=vector(0,0,0)
+    frame(2)
+    check(not spinnerParts[1].CanCollide,"the shield holds for a few seconds after the spin stops")
+    frame(1.5)
+    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and not spinnerParts[4].CanCollide and guard.Shielded==0,
+        "collisions come back afterwards and parts that never collided stay that way")
+    spinnerRoot.AssemblyLinearVelocity=vector(0,900,0)
     frame(1/240)
-    check(handle.CanCollide,"a dropped tool is no longer tracked")
-    local oldBody,newBody=spinner.Character,body("respawned").Character
+    check(not spinnerParts[1].CanCollide,"a player launched at fling speed is shielded too")
+    local oldBody,newBody=spinner.Character,body("respawned",100).Character
     spinner.Character=newBody; frame(1/240)
     check(not newBody:GetDescendants()[1].CanCollide and oldBody.DescendantAdded.Count()==0 and oldBody.DescendantRemoving.Count()==0,
-        "a respawned character is shielded at once and the old one is let go")
-    spinner.Character=oldBody; frame(1/240)
+        "a flinger who respawns stays shielded and the old character is let go")
+    spinner.Character=oldBody
+    spinnerRoot.AssemblyLinearVelocity=vector(0,0,0); frame(3.5)
     -- Loose parts: only one at fling speed next to you is made passable, and only until it calms down.
     local function loosePart(anchored,speed,spin)
         local item=part(true); item.Anchored=anchored
@@ -849,6 +891,11 @@ do
     check(not thrown.CanCollide,"a flung part stays passable for a few seconds")
     frame(1.5)
     check(thrown.CanCollide and spun.CanCollide,"flung parts are solid again after they calm down")
+    local hat=loosePart(false,900,0); hat.Owner=spinner.Character
+    nearby={hat}; frame(1/240); nearby={}
+    check(not spinnerParts[1].CanCollide and guard.Shielded==1,"a body part thrown off a character gives its owner away")
+    frame(3.5)
+    check(spinnerParts[1].CanCollide,"the owner is solid again once it is over")
     local scansBefore=shieldScans
     for _=1,60 do frame(1/60) end
     check(shieldScans-scansBefore<=22,
@@ -860,6 +907,9 @@ do
     myRoot.AssemblyAngularVelocity=vector(0,25,0)
     move(16,0,0); myRoot.AssemblyAngularVelocity=vector(0,0,0); myHum.WalkSpeed=60; move(60,0,0); myHum.JumpPower=150; move(0,150,0)
     State.Config.Fly,State.Config.FlySpeed=true,120; move(120,0,0); move(0,120,0)
+    myRoot.AssemblyAngularVelocity=vector(0,140,0); move(0,0,0)
+    check(guard.Stopped==0,"flicking the camera while flying is not a fling")
+    myRoot.AssemblyAngularVelocity=vector(0,0,0)
     State.Config.Fly=false
     for y=0,-700,-4 do move(0,y,0) end
     check(guard.Stopped==0 and myRoot.AssemblyLinearVelocity.Y==-700,"walking, turning, speed boost, jumping, flying and falling are left alone")
@@ -869,6 +919,8 @@ do
     myRoot.CFrame={"flung"}; move(900,40,0)
     check(guard.Stopped==1 and myRoot.CFrame==safe and myRoot.AssemblyLinearVelocity.Magnitude==0,"a sideways launch is undone and you are put back")
     check(#toasts==1 and toasts[1]=="Fling blocked","a toast says a fling was blocked")
+    guard.StepShield()
+    check(not friendParts[1].CanCollide and spinnerParts[1].CanCollide,"whoever was touching you cannot land a second hit, everyone else stays solid")
     myRoot.CFrame={"continuing launch"}; move(900,40,0); move(900,40,0)
     check(guard.Stopped==1 and myRoot.CFrame~=safe,
         "the same launch cannot repeatedly rewind and immobilize the character")
@@ -899,9 +951,10 @@ do
     check(guard.Stopped==3,"anti-fling retains a recovery grace after a fling spot flight")
     now+=1; move(0,0,0); frame(.55); myRoot.CFrame={"late"}; move(0,0,1100)
     check(guard.Stopped==4,"anti-fling resumes after the wait")
-    State.Invis={Active=true}; move(0,0,0); move(0,0,1100)
+    State.Invis={Active=true}; spinnerRoot.AssemblyAngularVelocity=vector(0,300,0); move(0,0,0); move(0,0,1100)
     check(guard.Stopped==4 and guard.Status=="Paused while invisible","invisibility moves you without interference")
-    check(not spinnerParts[1].CanCollide,"players still pass through you while invisible")
+    check(not spinnerParts[1].CanCollide,"flingers still pass through you while invisible")
+    spinnerRoot.AssemblyAngularVelocity=vector(0,0,0)
     State.Invis=nil
     -- Off and unload restore every collision it changed.
     now+=1; spinnerRoot.AssemblyAngularVelocity=vector(0,300,0); frame()
@@ -910,6 +963,7 @@ do
     check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and not spinnerParts[4].CanCollide and guard.Status=="Off",
         "switching off restores collisions and parts that never collided stay that way")
     check(spinner.Character.DescendantAdded.Count()==0,"switching off lets go of every character")
+    check(myHum.States.FallingDown==true and myHum.States.Ragdoll==false,"switching off gives back exactly the states the game had")
     move(0,0,0); move(900,0,0)
     check(guard.Stopped==4,"switched off, nothing is undone")
     State.Config.AntiFling=true; frame()
