@@ -44,7 +44,7 @@ local function fixture(mode)
         node("HumanoidRootPart","BasePart",p.Character).Position=vector(0,0,0)
     end
     local round={PlayerData={Own={Role="Sheriff"},Other={Role="Murderer"}}}
-    local ctx=createGameContext({World=world,Round=round,Player=own,Clock=function() return f.Now end,ToolFor=function(p,kind) return p.Tools[kind] end})
+    local ctx=createGameContext({World=world,Round=round,Player=own,Players={GetPlayers=function() return {own,enemy} end},Clock=function() return f.Now end,ToolFor=function(p,kind) return p.Tools[kind] end})
     f.World,f.Map,f.Base,f.Lobby,f.Own,f.Other,f.Round,f.Context=world,map,base,lobby,own,enemy,round,ctx
     function f.Roles(a,b) round.PlayerData.Own={Role=a};round.PlayerData.Other={Role=b} end
     function f.Refresh() f.Now+=3.1 end
@@ -162,6 +162,17 @@ do
     check(c.Role(f.Other)=="Unknown" and not c.Target(f.Own,f.Other,"Gun"),"missing role cannot make an unknown player a gun target")
     f.Other.Character:FindFirstChild("HumanoidRootPart").Position=vector(1000,0,0)
     check(not c.Alive(f.Other),"healthy lobby character does not become a combat target")
+    f.Round.PlayerData.Other={Role="Murderer"}
+    check(c.Alive(f.Other) and c.Target(f.Own,f.Other,"Gun"),"a Murderer standing outside the map is still a gun target")
+    check(not c.InRound(f.Other) and c.Visible(f.Other),"and is shown, although they are not inside the map")
+    f.Round.PlayerData.Other.Dead=true
+    check(not c.Alive(f.Other),"someone who died this round is not a target in the lobby")
+    f.Round.PlayerData.Other={Role="Murderer"}
+    f.Own.Character:FindFirstChild("HumanoidRootPart").Position=vector(1000,0,0);f.Now+=.3
+    check(not c.Alive(f.Other),"with nobody inside the map, last round's roles do not count")
+    f.Own.Character:FindFirstChild("HumanoidRootPart").Position=vector(0,0,0);f.Now+=.3
+    check(c.Alive(f.Other),"a new round counts again")
+    f.Round.PlayerData.Other=nil
     f.Other.Character:FindFirstChild("HumanoidRootPart").Position=vector(0,0,0)
     f.Other.Character:FindFirstChildOfClass("Humanoid").Health=0
     check(not c.Alive(f.Other),"native death respected without a row")
@@ -295,7 +306,10 @@ do
     f.Own.Character:FindFirstChild("HumanoidRootPart").Position=vector(1000,0,0)
     check(f.State.GetESPSnapshot().ViewerInMap and f.State.GetESPSnapshot().Drawn==1,"spectator camera in a map keeps ESP while own rig is in the lobby")
     f.World.CurrentCamera.CFrame.Position=vector(1000,0,0);f.Update()
-    check(f.State.GetESPSnapshot().Drawn==0,"lobby camera and rig hide round ESP")
+    check(f.State.GetESPSnapshot().Drawn==1,"a running round is shown from the lobby and from far away too")
+    f.Other.Character:FindFirstChild("HumanoidRootPart").Position=vector(1000,0,0);f.Now=(f.Now or 0)+3.1;f.Update()
+    check(f.State.GetESPSnapshot().Drawn==0,"with nobody inside the map there is no round to show")
+    f.Other.Character:FindFirstChild("HumanoidRootPart").Position=vector(0,0,0);f.Now+=3.1;f.Update()
     f.World.CurrentCamera.CFrame.Position=vector(0,0,0);f.Update()
     f.Map.Parent=nil;f.Update()
     check(f.State.GetESPSnapshot().Drawn==0,"removed map immediately clears native role adornments")

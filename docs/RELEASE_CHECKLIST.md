@@ -1,6 +1,12 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.114**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.115**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Players outside the map (rc.115)
+
+- [x] In the live client: a stand-in far outside the map with a role counts as playing, one without a role does not.
+- [x] The server accepts a throw that starts far from the player (60 and 254 studs).
+- [ ] A real hit on a player standing outside the map.
 
 ## Sure shot and fling release (rc.114)
 

@@ -18092,7 +18092,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.114"
+State.Version = "1.0.0-rc.115"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18665,12 +18665,36 @@ local createGameContext=function(C)
         end
         return false
     end
+    -- Round data keeps last round's roles, so they only count while a map is in use.
+    local mapUse={At=-math.huge,Used=false}
+    function context.MapInUse()
+        local now=clock()
+        if now-mapUse.At>=.25 then
+            mapUse.At,mapUse.Used=now,false
+            if #context.Areas()>0 then
+                for _,other in ipairs(C.Players:GetPlayers()) do
+                    if context.InRound(other) then mapUse.Used=true; break end
+                end
+            end
+        end
+        return mapUse.Used and #context.Maps()>0
+    end
+    -- Outside the map, in the lobby or on a roof: whoever still has a role this round is still playing.
+    function context.InPlay(p)
+        if context.InRound(p) then return true end
+        local char,row=p.Character,context.Data(p)
+        local role=row and row.Role
+        if not char or not char:IsDescendantOf(world) or not char:FindFirstChild("HumanoidRootPart")
+            or type(role)~="string" or role=="Unknown" or role=="Spectator" or role=="Spectating"
+            or row.Dead or row.Killed or row.Spectating==true or row.Spectator==true then return false end
+        return context.MapInUse()
+    end
     function context.Visible(p)
         local char=p.Character
         local hum=char and char:FindFirstChildOfClass("Humanoid")
         -- Visuals track the living rig, including frozen/temporarily incomplete rigs.
         -- Stale combat death metadata must not suppress those visuals.
-        return hum~=nil and hum.Health>0 and context.InRound(p)
+        return hum~=nil and hum.Health>0 and context.InPlay(p)
     end
     function context.Alive(p)
         local char=p.Character
@@ -28623,6 +28647,8 @@ end
 -- The same round geometry is used by visuals, attacks, HUD and map tools.
 local function espInRoundArea(position) return State.GameContext.Contains(position) end
 local function espViewerAtRound()
+    -- From the lobby or far outside the map, a running round is still shown.
+    if State.GameContext.MapInUse() then return true end
     local camera=workspace.CurrentCamera
     local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     return (camera~=nil and espInRoundArea(camera.CFrame.Position)) or (root~=nil and espInRoundArea(root.Position))
@@ -33717,7 +33743,7 @@ local installCombatHUD = function(C)
 end
 
 installCombatHUD({State=State,Player=player,Players=Players,RoleFor=roleFor,EquippedWeapon=equippedWeapon,IsAlive=alive,
-    InRound=function() local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart"); return root~=nil and espInRoundArea(root.Position) end})
+    InRound=function() return State.GameContext.InPlay(player) end})
 end
 
 
@@ -36640,10 +36666,7 @@ installRoleReveal({State=State,Player=player,Players=Players,RoleFor=roleFor,
     Mode=State.GameContext.Mode,Groups=State.GameContext.Groups,IsAlive=alive,
     RawRole=function(p) local data=dataFor(p); return data and data.Role or nil end,
     HasGun=function(p) return toolFor(p,"Gun")~=nil end,
-    InRound=function(p)
-        local root=alive(p) and p.Character:FindFirstChild("HumanoidRootPart")
-        return root~=nil and root~=false and espInRoundArea(root.Position)
-    end,
+    InRound=function(p) return alive(p)==true end,
     ViewerInRound=function() return espViewerAtRound() end,
     Send=function(message)
         local chat=game:GetService("TextChatService")

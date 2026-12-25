@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.115 — 2026-12-25
+
+- Players outside the map now keep their role. Anyone who still has a role this round and is not dead is shown by ESP and can be targeted, on a roof, under the map or in the lobby. Before, leaving the map area made them invisible to the script.
+- ESP and gun ESP also work while you are in the lobby or far away from the map yourself.
+- Still not targets: people who died this round, spectators, and people without a role. Roles left over from the last round do not count while nobody is inside a map.
+- Lobby NPCs are not targets because the server does not let them die: a thrown knife reached one and stopped on it, and its health stayed at 100.
+- Measured how far a player on your screen is behind the server, with two players in Roblox Studio at almost no ping: 44 to 84 ms has to be aimed ahead, plus your own ping. The delay the script already uses is inside that range, so it was not changed.
+- Aim on moving dummies in the game client at that delay (about 100 ms). Ordinary gun aim: 112 of 112 shots hit, 16 for each of seven movements. Ordinary knife throws from 40 studs, about 13 each: 100% standing, running, zigzag, jumping and running jumps, 92% strafing, 77% fully random (23 to 85% before for the moving ones).
+- Not a guarantee: someone who turns after the shot has left can still get away, and the server decides every hit.
+
 ## 1.0.0-rc.114 — 2026-12-25
 
 - Fixed being stuck in one place after a fling. The script kept retrying while the target was out of reach and put you back on your starting spot every frame, with no time limit. The fling now ends as soon as the target is launched, after three seconds without a reachable target, or when you press a movement key.

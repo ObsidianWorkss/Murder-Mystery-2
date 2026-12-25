@@ -33,8 +33,12 @@ assert(not c.Target(f.Own,f.Other,"Knife"),"spectator flag excludes in-map avata
 f.Round.PlayerData.Other.Spectator=false
 assert(c.Target(f.Own,f.Other,"Knife"),"clearing spectator flags restores eligibility")
 f.Other.Character:FindFirstChild("HumanoidRootPart").Position=vector(1000,0,0)
-assert(not c.Target(f.Own,f.Other,"Knife"),"living lobby avatar is not a target")
-print("Production spectator eligibility passed: 6")
+assert(c.Target(f.Own,f.Other,"Knife"),"someone with a role this round is a target outside the map too")
+f.Round.PlayerData.Other.Spectating=true
+assert(not c.Target(f.Own,f.Other,"Knife"),"a spectator in the lobby is not")
+f.Round.PlayerData.Other=nil
+assert(not c.Target(f.Own,f.Other,"Knife"),"a lobby avatar without a role is not a target")
+print("Production spectator eligibility passed: 8")
 """
 with tempfile.TemporaryDirectory(prefix="mm2-spectator-") as directory:
     harness = Path(directory) / "spectator.luau"
