@@ -42,7 +42,7 @@ local item={FindFirstChild=function(_,name)
     return name=="Events" and events or nil
 end}
 local record={TriggerbotStab=true,Item=item,StabbingUntil=13,
-    StabContacts={},StabContactFailures={},AuraStab=false}
+    StabContacts={},StabContactFailures={}}
 -- INSERT_REPORT_STAB_CONTACT
 
 local passed=0

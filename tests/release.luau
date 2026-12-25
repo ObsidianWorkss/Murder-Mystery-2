@@ -386,13 +386,10 @@ do
     local UIS={InputBegan="InputBegan",GetFocusedTextBox=function() return focused end}
     local toasts,tones,forced,refreshed,synced={},{},{},0,0
     local cfg={Aim=true,MagicBullet=true,KillAura=false,ESP=true,XRay=false,Fly=false,Noclip=false,SpeedBoost=false,
-        JumpBoost=false,InfiniteJump=false,Invisibility=false,MageAnimations=true,
+        JumpBoost=false,InfiniteJump=false,Invisibility=false,MageAnimations=true,HitboxExtend=false,
         Keybinds={Fly="Q",Noclip="W",InfiniteJump="Q",ESP="H",RepairCamera="F10"}}
     local State={Running=true,Config=cfg,MobileUI={MenuOpen=false,Refresh=function() refreshed+=1 end,
         Toast=function(text,tone,force) table.insert(toasts,text); table.insert(tones,tone); table.insert(forced,force) end}}
-    State.ReachControl={Enabled=false,Dynamic=true}
-    function State.ReachControl.SetEnabled(enabled) State.ReachControl.Enabled=enabled; return true end
-    function State.ReachControl.SetDynamic(enabled) State.ReachControl.Dynamic=enabled; return true end
     State.FakeLagWalk={Enabled=false}
     function State.FakeLagWalk.SetEnabled(enabled) State.FakeLagWalk.Enabled=enabled; return true end
     State.SheriffShotDodge={Enabled=false}
@@ -406,7 +403,6 @@ do
     function State.SetTriggerbot(enabled) cfg.Triggerbot=enabled end
     function State.SetKnifeTriggerbot(enabled) cfg.KnifeTriggerbot=enabled end
     function State.StartKillAll() return false,"Kill all requires a living murderer" end
-    function State.StopKillAll() return true,"Kill all stopped" end
     function State.SetKillAura(enabled) if enabled then return false,"Waiting until you are murderer" end cfg.KillAura=false; return true end
     function State.SetInvisibility(enabled) cfg.Invisibility=enabled end
     function State.SetStreamerMode(enabled) cfg.StreamerMode=enabled; return true end
@@ -427,13 +423,11 @@ do
     check(cfg.Keybinds.Noclip=="None","a saved reserved key is dropped")
     check(cfg.Keybinds.InfiniteJump=="None" and cfg.Keybinds.XRay=="X","a saved duplicate key stays with the earlier action")
     check(cfg.Keybinds.Aim=="F6" and cfg.Keybinds.KillAura=="K" and cfg.Keybinds.RevealRoles=="None","missing keybinds use their defaults")
-    check(cfg.Keybinds.DynamicReach=="F9" and cfg.Keybinds.ReachToggle=="F10" and cfg.Keybinds.RepairCamera=="None",
-        "F9 and F10 belong to the integrated reach controls; legacy F10 camera binding is migrated")
-    check(press("F10")=="Hitbox reach ON" and State.ReachControl.Enabled and tones[#tones]=="on" and forced[#forced]==true,
-        "F10 enables reach and forces the hub's native ON toast")
-    check(press("F9")=="Dynamic reach OFF" and not State.ReachControl.Dynamic and tones[#tones]=="off" and forced[#forced]==true,
-        "F9 disables adaptive reach and forces the hub's native OFF toast")
-    check(press("F10")=="Hitbox reach OFF" and not State.ReachControl.Enabled and tones[#tones]=="off",
+    check(cfg.Keybinds.HitboxExtend=="F10" and cfg.Keybinds.RepairCamera=="None",
+        "F10 belongs to the hitbox extension; a legacy F10 camera binding is migrated")
+    check(press("F10")=="Hitbox extension on" and cfg.HitboxExtend and tones[#tones]=="on" and forced[#forced]==true,
+        "F10 switches the hitbox extension on and always shows the toast")
+    check(press("F10")=="Hitbox extension off" and not cfg.HitboxExtend and tones[#tones]=="off",
         "F10 toggles the reach back off without touching H")
     check(cfg.Keybinds.FakeLagWalk=="F2" and press("F2")=="Fake lag walk ON"
         and State.FakeLagWalk.Enabled and tones[#tones]=="on" and forced[#forced]==true,
@@ -503,9 +497,9 @@ do
         return true,enabled and "On  ·  checking knife and nearby targets" or "Off"
     end
     check(press("K",true)=="On  ·  checking knife and nearby targets"
-        and cfg.KillAura and closes==1 and not State.MobileUI.MenuOpen,
-        "K activates aura and closes the menu while showing the real readiness status")
-    focused={}
+        and cfg.KillAura and closes==0 and State.MobileUI.MenuOpen,
+        "K activates aura inside the open menu too and shows the real status")
+    State.MobileUI.MenuOpen=false; focused={}
     check(press("K",true)==nil and cfg.KillAura,
         "typing in a focused box never triggers the aura shortcut")
     focused=nil
@@ -568,11 +562,9 @@ do
     State.SetKeybind("KnifeTriggerbot","B")
     check(press("B")=="Knife triggerbot on" and options[#options]=="KnifeTriggerbot=true",
         "knife trigger key uses its independent menu setter")
-    check(cfg.Keybinds.KillAll=="None" and cfg.Keybinds.StopKillAll=="None","Kill all and its stop action are rebindable and start unbound")
+    check(cfg.Keybinds.KillAll=="None","Kill all is rebindable and starts unbound")
     State.SetKeybind("KillAll","P")
     check(press("P")=="Kill all requires a living murderer" and tones[#tones]=="warn","Kill all key reports a role refusal")
-    State.SetKeybind("StopKillAll","L")
-    check(press("L")=="Kill all stopped","Stop Kill all key runs the stop action")
     State.MobileUI.SetOption=nil
     State.ResetKeybinds()
     check(cfg.Keybinds.Fly=="F" and cfg.Keybinds.Noclip=="N" and cfg.Keybinds.RevealRoles=="None" and cfg.Keybinds.Menu=="RightShift"
@@ -705,7 +697,7 @@ do
     end
     local function defaults()
         return {Aim=true,Fly=false,WalkSpeed=24,Ping=0.04,MenuTheme="Midnight",Keybinds=false,ExcludedPlayers={},AnimationPack="Mage",
-            KillAllMode="Burst",TargetPriority="Nearest",PerformancePreset="Balanced",MapVoteRepeat=false,AutoKnifeDodge=true,KnifeDodgeMode="Side teleport",
+            HitboxExtend=true,HitboxRange=30,PerformancePreset="Balanced",MapVoteRepeat=false,AutoKnifeDodge=true,KnifeDodgeMode="Side teleport",
             SheriffShotDodge=false,SheriffDodgeRange=100,FakeLagWalk=false,FakeLagWalkSpeed=1,TargetSideShot=false,KnifeTargetSideShot=false,
             SmartNormalShot=true}
     end
@@ -724,7 +716,7 @@ do
     check(writes==1,"nothing is written when nothing changed")
     first.Config.WalkSpeed,first.Config.Fly,first.Config.MenuTheme,first.Config.Ping=40,true,"Light",0.2
     first.Config.Keybinds={Menu="F4",Fly="G"}
-    first.Config.KillAllMode,first.Config.TargetPriority,first.Config.PerformancePreset="Aimed throws","Sheriff first","Low effects"
+    first.Config.HitboxExtend,first.Config.HitboxRange,first.Config.PerformancePreset=false,120,"Low effects"
     first.Config.MapVoteRepeat=true
     first.Config.AutoKnifeDodge=false
     first.Config.SheriffShotDodge,first.Config.SheriffDodgeRange=true,160
@@ -757,7 +749,7 @@ do
     check(not session.Config.MapVoteRepeat and session.Config.AutoRevealGun==nil,"older files cannot arm map vote respawns or restore auto-reveal")
     check(session.Config.AutoKnifeDodge==false,"legacy saved auto knife-dodge OFF is respected")
     check(session.Config.KnifeDodgeMode=="Side teleport","older settings without a dodge mode use the new side teleport default")
-    check(second.Config.KillAllMode=="Aimed throws" and second.Config.TargetPriority=="Sheriff first" and second.Config.PerformancePreset=="Low effects",
+    check(second.Config.HitboxExtend==false and second.Config.HitboxRange==120 and second.Config.PerformancePreset=="Low effects",
         "mode, priority and performance preset survive saved-settings reload")
     check(second.DefaultConfig.WalkSpeed==24 and second.DefaultConfig.ExcludedPlayers["123"]==nil,"defaults are kept apart from saved values")
     files[path]=Http:JSONEncode({Version=1,Config={WalkSpeed="fast",Aim=false,Removed=true}})
@@ -788,8 +780,8 @@ do
     check(switched.Fly==false and second.Config.Fly==false and second.Config.WalkSpeed==24,"reset turns switches off through the menu and moves sliders back")
     check(applied=="Midnight" and synced and second.Config.Keybinds.Menu=="RightShift","reset restores the theme, slider positions and keybinds")
     check(second.Config.ExcludedPlayers["123"]~=nil,"reset keeps protected players")
-    check(second.Config.KillAllMode=="Burst" and second.Config.TargetPriority=="Nearest" and second.Config.PerformancePreset=="Balanced",
-        "reset restores mode, priority and performance defaults")
+    check(second.Config.HitboxExtend==true and second.Config.HitboxRange==30 and second.Config.PerformancePreset=="Balanced",
+        "reset restores hitbox and performance defaults")
     check(writes==before+1,"reset is saved right away")
 end
 do
@@ -975,7 +967,7 @@ do
     check(State.Config.AntiFling==false and guard.Status:find("Anti-fling stopped",1,true)==1,"an error switches anti-fling off and says why")
 end
 do
-    local defaults={CleanVisuals=true,CompactHUD=true,StableBodyESP=false,AimMarker=true,ThreatWarning=true,TacticalGuide=true,LearnedSheriffGuide=true}
+    local defaults={CleanVisuals=true,CompactHUD=true,AimMarker=true,ThreatWarning=true,TacticalGuide=true,LearnedSheriffGuide=true}
     local State={Config={PerformancePreset="Balanced",Aim=true,Triggerbot=true,TacticalGuide=false},DefaultConfig=defaults,PreviewCache={}}
     local redraws,guide=0,nil
     State.SetTacticalGuide=function(value) guide=value end
@@ -997,22 +989,14 @@ do
     check(not State.Config.AimMarker and not State.Config.TacticalGuide,"saved low-effects preset is reapplied on startup")
 end
 do
-    local starts,retries,closes=0,0,0
-    local accepted=false
-    local State={StartKillAll=function() starts+=1; return accepted,"Start result" end,
-        RetryKillAll=function() retries+=1; return accepted,"Retry result" end}
-    local window={Close=function() closes+=1 end}
-    local mobile={Toast=function() end}
+    local starts,accepted,tones=0,false,{}
+    local State={StartKillAll=function() starts+=1; return accepted,"Start result" end}
+    local mobile={Toast=function(_,tone) table.insert(tones,tone) end}
     local function suppressInput() end
     -- INSERT_RUN_KILLALL
-    local ok,message=mobile.RunKillAll(true)
-    check(not ok and message=="Retry result" and retries==1 and starts==0 and closes==0,
-        "refused retry never falls back to attacking everyone or closes the menu")
-    ok,message=mobile.RunKillAll(false)
-    check(not ok and message=="Start result" and starts==1 and closes==0,"refused start preserves its message and menu")
-    accepted=true; ok,message=mobile.RunKillAll(false)
-    check(ok and message=="Start result" and starts==2 and closes==1,"successful start closes the menu exactly once")
-    ok,message=mobile.RunKillAll(true)
-    check(ok and message=="Retry result" and retries==2 and starts==2 and closes==2,"successful retry closes menu without starting a full queue")
+    local ok,message=mobile.RunKillAll()
+    check(not ok and message=="Start result" and starts==1 and tones[1]=="warn","a refused Kill all shows why")
+    accepted=true; ok=mobile.RunKillAll()
+    check(ok and starts==2 and tones[2]=="info","Kill all starts from the menu")
 end
 print(string.format("%d release assertions passed",passed))

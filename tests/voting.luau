@@ -14,125 +14,91 @@ local function signal()
     end
     return s
 end
-local function fixture(noTouch)
-    local f={Now=10,Resets=0,Begins=0,Ends=0,Moves=0,Char={},Hum={Health=100},Root={},OriginalFrame={}}
-    f.Heartbeat=signal(); f.Pad={Touched=signal(),Parent=true,Frame=f.OriginalFrame}
-    f.Entry={Pad=f.Pad,Map={},Name="Test map",Voting=true,Votes=1}
+local function fixture()
+    local f={Now=10,Resets=0,Moves=0,Char={},Hum={Health=100},Root={}}
+    f.Heartbeat=signal(); f.Pad={Touched=signal()}
+    f.Entry={Pad=f.Pad,Map={},Name="Test map",Voting=true,Votes=0}
     f.State={Running=true,Config={MapVoteRepeat=true}}
-    local function touch(root,pad,kind)
-        if kind==0 then f.Begins+=1; if f.BeginError then error("begin") end
-        else f.Ends+=1; if f.EndError then error("end") end end
-    end
-    installMapVoteRepeat({State=f.State,Clock=function() return f.Now end,Heartbeat=f.Heartbeat,
+    installMapVoteRepeat({State=f.State,Clock=function() return f.Now end,Heartbeat=f.Heartbeat,Hold=.12,
         Connect=function(s,fn) return s:Connect(fn) end,Watch=function(s,fn) return s:Connect(fn) end,
-        Touch=not noTouch and touch or nil,ReadPads=function() return f.Removed and {} or f.ReadOverride and f.ReadOverride() or {f.Entry} end,
+        ReadPads=function() return f.Removed and {} or f.ReadOverride and f.ReadOverride() or {f.Entry} end,
         OwnTouch=function(hit) return hit==f.Root end,Blocked=function() return f.Blocked end,
         OnPad=function() return f.InPad==true end,
         Character=function() return f.Char,f.Hum,f.Root end,
-        ApproachPad=function(root,pad)
-            if f.ApproachError then error("approach") end
-            f.Moves+=1; f.LastApproach={Root=root,Pad=pad}
-        end,
+        ApproachPad=function(root,pad) f.Moves+=1; f.LastApproach={Root=root,Pad=pad} end,
         Reset=function(hum,char) f.Resets+=1; f.ResetCharacter=char; if f.ResetError then error("reset") end; hum.Health=0 end})
-    function f.Advance(dt) f.Now+=dt or .26; f.Heartbeat:Fire() end
+    function f.Advance(dt) f.Now+=dt or .11; f.Heartbeat:Fire() end
     function f.Enable() local ok=f.State.SetMapVoteRepeat(true); f.Advance(); return ok end
     function f.Select() f.Pad.Touched:Fire(f.Root) end
-    function f.FirstReset() f.Enable(); f.Select(); f.Advance(1.01) end
-    function f.Spawn() f.Char={}; f.Hum={Health=100}; f.Root={}; f.Advance(); f.Advance(.36) end
-    function f.FinishTouch(increase)
-        f.Advance(.26)
-        if increase then f.Entry.Votes+=1 end
-        f.Advance(2.01)
-    end
+    function f.FirstReset() f.Enable(); f.Entry.Votes+=1; f.Select(); f.Advance(.13) end
+    function f.Spawn() f.Char={}; f.Hum={Health=100}; f.Root={}; f.Advance(.01) end
     return f
 end
 
 do
     local f=fixture()
-    check(not f.State.Config.MapVoteRepeat,"voting automation always starts off, including after reload")
-    f.Enable(); f.Advance(10)
-    check(f.Resets==0 and f.Begins==0,"enabling alone never respawns or touches a map")
-    check(f.State.MapVote.Status:find("Voting is open",1,true),"armed status explains that voting is open but no map has been selected")
-    f.Pad.Touched:Fire({}); f.Advance(2)
+    check(not f.State.Config.MapVoteRepeat,"repeated voting always starts off, including after reload")
+    f.Enable(); f.Advance(5)
+    check(f.Resets==0 and f.Moves==0,"switching it on never moves or respawns you")
+    check(f.State.MapVote.Status:find("step on your map",1,true),"the status says what to do")
+    f.Pad.Touched:Fire({}); f.Advance()
     check(f.Resets==0,"another player's touch cannot select your map")
-    f.Select(); f.Advance(.5)
-    check(f.Resets==0,"natural vote gets a settling interval before reset")
-    f.Advance(.6)
-    check(f.Resets==1 and f.State.MapVote.Phase=="AwaitRespawn","your chosen live pad requests one respawn")
-    f.Advance(1)
-    check(f.Resets==1 and f.Begins==0,"old character is never treated as a respawn")
-    f.Spawn()
-    check(f.Begins==1 and f.Moves==1 and f.LastApproach.Root==f.Root and f.LastApproach.Pad==f.Pad,
-        "new character returns to the same actual voting detector before re-voting")
-    f.FinishTouch(false)
-    check(f.Ends==1 and f.Pad.Frame==f.OriginalFrame,"paired touch ends without ever moving the voting pad")
-    check(f.Resets==1 and not f.State.Config.MapVoteRepeat and f.State.MapVote.Status:find("No additional",1,true),
-        "unchanged server count stops further respawns")
+    f.Select(); f.Advance(.05)
+    check(f.Resets==0 and f.LastApproach.Pad==f.Pad,"you are held on the pad long enough for the server to see you")
+    f.Advance(.08)
+    check(f.Resets==1 and f.ResetCharacter==f.Char and f.State.MapVote.Phase=="Respawning","then your character respawns")
+    f.Advance(.3); check(f.Resets==1,"the old character is never reset twice")
+    f.Spawn(); check(f.LastApproach.Root==f.Root and f.Resets==1,"the new character goes straight to the same pad")
+    f.Advance(.13); check(f.Resets==2,"and votes again")
 end
-
 do
-    local f=fixture(); f.FirstReset()
-    for i=1,3 do f.Spawn(); f.FinishTouch(true) end
-    check(f.Resets==3 and f.Begins==3 and f.Ends==3,"even growing totals cannot exceed three respawns per activation")
-    check(not f.State.Config.MapVoteRepeat and f.State.MapVote.ObservedIncrease==3,"bounded run ends with observed total increase, not attributed votes")
-    local snap=f.State.GetMapVoteSnapshot(); snap.Respawns=100
-    check(f.State.MapVote.Respawns==3,"support snapshots cannot mutate voting counters")
+    -- The real timing: voting is open for 15.0 s, a respawn takes 0.55 s.
+    local f=fixture(); f.Enable(); f.InPad=true
+    local opened,respawnAt,onPad,counted=f.Now,nil,0,nil
+    while f.Now-opened<15 do
+        f.Now+=1/60; local moves=f.Moves; f.Heartbeat:Fire()
+        if f.Hum.Health<=0 then
+            respawnAt=respawnAt or f.Now+.55
+            if f.Now>=respawnAt then f.Char,f.Hum,f.Root={},{Health=100},{}; respawnAt=nil; onPad=0 end
+        elseif f.Moves>moves then
+            onPad+=1/60
+            if onPad>=.1 and counted~=f.Char then counted=f.Char; f.Entry.Votes+=1 end
+        end
+    end
+    check(f.Entry.Votes>=20 and f.State.MapVote.Votes==f.Entry.Votes,"one voting round gives at least 20 votes ("..f.Entry.Votes..")")
+    check(f.Hum.Health>0,"you are alive again when voting closes")
+    local resets=f.Resets; f.Entry.Voting=false; f.InPad=false; f.Advance(); f.Advance(3)
+    check(f.Resets==resets and f.State.Config.MapVoteRepeat and f.State.MapVote.Status:find(f.Entry.Votes.." votes for Test map",1,true),
+        "after voting it says how many votes counted and stays ready")
+    f.Entry.Voting,f.Entry.Votes,f.Entry.Name=true,0,"Next map"; f.Advance(); f.InPad=true; f.Advance(); f.Advance(.13)
+    check(f.Resets==resets+1,"the next vote works without switching it on again")
 end
-
-for _,reason in ipairs({"off","voting ended","maps changed","pad removed","menu blocked","character replaced","unload"}) do
-    local f=fixture(); f.FirstReset(); f.Spawn()
+for _,reason in ipairs({"off","voting ended","maps changed","pad removed","unload"}) do
+    local f=fixture(); f.FirstReset(); f.Spawn(); local resets=f.Resets
     if reason=="off" then f.State.SetMapVoteRepeat(false)
-    elseif reason=="voting ended" then f.Entry.Voting=false; f.Advance()
-    elseif reason=="maps changed" then f.Entry.Map={}; f.Advance()
-    elseif reason=="pad removed" then f.Removed=true; f.Pad.Parent=false; f.Advance()
-    elseif reason=="menu blocked" then f.Blocked=true; f.Advance()
-    elseif reason=="character replaced" then f.Char={}; f.Advance()
-    elseif reason=="unload" then f.State.DestroyMapVoteRepeat() end
-    check(f.Ends==1 and (not f.Pad.Parent or f.Pad.Frame==f.OriginalFrame) and not f.State.Config.MapVoteRepeat,
-        reason.." cancels touch without moving map geometry")
-    f.Advance(2)
-    check(f.Resets==1 and f.Begins==1,reason.." cannot continue a queued respawn or touch")
+    elseif reason=="voting ended" then f.Entry.Voting=false
+    elseif reason=="maps changed" then f.Entry.Map={}
+    elseif reason=="pad removed" then f.Removed=true
+    else f.State.DestroyMapVoteRepeat() end
+    for _=1,20 do f.Advance() end
+    check(f.Resets==resets,reason.." ends the respawns")
 end
-
 do
-    local f=fixture(); f.FirstReset(); f.Advance(12.1)
-    check(f.Resets==1 and not f.State.Config.MapVoteRepeat and f.Begins==0,"failed respawn times out without repeated resets")
-    f=fixture(true); f.FirstReset(); f.Spawn(); f.FinishTouch(false)
-    check(f.Resets==1 and f.Moves==1 and f.Begins==0 and f.Ends==0,
-        "normal physical re-voting works without the optional executor touch API")
-    f=fixture(); f.Enable(); f.Entry.Voting=false; f.Select(); f.Advance(2)
-    check(f.Resets==0,"closed voting pads cannot select a map")
-    f=fixture(); f.Enable(); f.Entry.Map=nil; f.Select(); f.Advance(2)
-    check(f.Resets==0,"pads without a map cannot select a map")
-    f=fixture(); f.FirstReset(); f.BeginError=true; f.Spawn()
-    check(f.Begins==1 and f.Ends==1 and f.Pad.Frame==f.OriginalFrame and not f.State.Config.MapVoteRepeat,
-        "touch begin errors still pair end without moving the pad")
+    local f=fixture(); f.FirstReset(); f.Advance(6.1)
+    check(f.Resets==1 and not f.State.Config.MapVoteRepeat,"a respawn that never comes stops it")
+    f=fixture(); f.Enable(); f.Entry.Voting=false; f.Select(); f.Advance(2); check(f.Resets==0,"closed pads cannot select a map")
+    f=fixture(); f.Enable(); f.Entry.Map=nil; f.Select(); f.Advance(2); check(f.Resets==0,"pads without a map cannot select a map")
     f=fixture(); f.ResetError=true; f.FirstReset(); f.Advance(2)
-    check(f.Resets==1 and not f.State.Config.MapVoteRepeat,"reset errors stop without retry loops")
-    f=fixture(); f.FirstReset(); f.Spawn(); f.EndError=true
-    check(not f.State.SetMapVoteRepeat(false),"failed touch end is reported, not hidden")
-    f.EndError=false; f.Advance()
-    check(f.Pad.Frame==f.OriginalFrame and f.Ends==2,"failed touch end retries cleanup without repeating vote or reset")
-    f=fixture(); f.FirstReset(); f.Spawn(); local external={}; f.Pad.Frame=external; f.FinishTouch(false)
-    check(f.Pad.Frame==external,"cleanup never writes external pad positioning")
+    check(f.Resets==1 and not f.State.Config.MapVoteRepeat,"a failed respawn request stops it")
     f=fixture(); f.Enable(); f.State.Config.MapVoteRepeat=false; f.Advance(); f.Select(); f.Advance(2)
-    check(f.Resets==0 and f.Pad.Touched.Connections[1].Disconnected,"direct off disconnects pad listeners")
-    f=fixture(); f.State.Config.MapVoteRepeat=true; f.Enable(); f.Select(); f.Advance(1.1)
-    check(f.Resets==1,"menu preassignment still initializes the armed session")
+    check(f.Resets==0 and f.Pad.Touched.Connections[1].Disconnected,"switching it off directly removes the pad listeners")
     f=fixture(); f.FirstReset(); f.Spawn(); installEmergencyStop({State=f.State}); f.State.EmergencyStop(); f.Advance(2)
-    check(f.Resets==1 and f.Ends==1 and f.Pad.Frame==f.OriginalFrame and not f.State.Config.MapVoteRepeat,
-        "emergency stop cancels voting and pairs the touch")
-    f=fixture(); f.Enable(); f.InPad=true; f.Advance(); f.Advance(1.01)
-    check(f.Resets==1,"standing inside a real detector selects a map even without a fresh Touched event")
-    check(f.ResetCharacter==f.Char,"reset receives the exact character that cast the vote")
-    f=fixture(); f.FirstReset(); f.ApproachError=true; f.Spawn()
-    check(f.Begins==0 and not f.State.Config.MapVoteRepeat,"failed physical approach stops before sending a fake contact")
+    check(f.Resets==1 and not f.State.Config.MapVoteRepeat,"emergency stop ends it")
     f=fixture(); f.Entry.Voting=false; f.Enable()
-    check(f.State.MapVote.Status=="Waiting for map voting to open" and f.State.MapVote.ActivePads==0,"closed voting has an explicit waiting reason")
-    f=fixture(); f.Blocked="Close the script menu"; f.Enable(); f.Select(); f.Advance(2)
-    check(f.Resets==0 and f.State.MapVote.Status:find("Close the script menu",1,true),"input conflict reports the exact reason without resetting")
-    f=fixture(); f.Removed=true; f.Enable()
-    check(f.State.MapVote.Status:find("Voting pads unavailable",1,true),"missing pads report a separate waiting reason")
+    check(f.State.MapVote.Status=="Waiting for map voting to open" and f.State.MapVote.ActivePads==0,"closed voting has its own message")
+    f=fixture(); f.Blocked="you are in the round"; f.Enable(); f.Select(); f.InPad=true; f.Advance(2)
+    check(f.Resets==0 and f.State.MapVote.Status:find("in the round",1,true),"it never respawns you during a round")
+    f=fixture(); f.Removed=true; f.Enable(); check(f.State.MapVote.Status=="Waiting for the lobby","missing pads have their own message")
 end
 
 do
@@ -186,8 +152,8 @@ do
     f.FirstReset()
     check(f.Resets==1 and f.State.MapVote.Detection=="Touch" and f.State.MapVote.MetadataSource=="VotingBoard",
         "shipped controller and board adapter start a reset after a genuine map-pad touch")
-    f.Spawn(); count.Text="Votes: 3"; f.FinishTouch(false)
-    check(f.Resets==2 and f.State.MapVote.ObservedIncrease==1,"board count updates drive the next repeated reset")
+    count.Text="Votes: 3"; f.Spawn(); f.Advance(.13)
+    check(f.Resets==2 and f.State.MapVote.Votes==2,"the board count shows how many votes were added")
     local breaks=0; local char={BreakJoints=function() breaks+=1 end}; local hum={Health=100,Parent=char}
     resetMapVoteCharacter(hum,char)
     check(hum.Health==0 and breaks==1,"reset adapter requests death and breaks the current character's joints")

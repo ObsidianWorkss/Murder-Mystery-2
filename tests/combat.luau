@@ -655,6 +655,13 @@ do
     check(State.SelectStabAssistTarget()==far,"clicked stab skips dead opponents")
     near.Dead=false; near.Character=character(7); far.Character=character(8)
     check(State.SelectStabAssistTarget()==nil,"clicked stab does not exceed 6.5 studs")
+    State.Config.HitboxExtend,State.Config.HitboxRange=true,30; near.Character=character(25)
+    check(State.StabReach()==30 and State.SelectStabAssistTarget()==far,"the hitbox extension makes a click reach further")
+    far.Character=character(31)
+    check(State.SelectStabAssistTarget()==near,"up to the chosen reach"); blocked[near.Character]=true
+    check(State.SelectStabAssistTarget()==nil,"and never through a wall")
+    blocked[near.Character]=nil; State.Config.HitboxExtend=false
+    check(State.SelectStabAssistTarget()==nil,"switching it off restores the normal reach")
     near.Character=character(3); far.Character=character(6)
     player.Role="Sheriff"
     check(State.SelectStabAssistTarget()==nil,"clicked stab assist requires murderer role")

@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.117 — 2026-12-25
+
+- **Kill aura** works again and uses the stab. It reports everyone in range at once from where you stand, through walls and however they move. Measured on the live server: kills at 57 studs, 145 studs through a wall and 1,000 studs, each in under 0.1 s and without moving you.
+- **Kill all** does the same for every opponent and stops after 8 seconds. It took 0.11 s live. The old Kill all modes, target priority and retry are gone.
+- New **Hitbox extension** (F10), on by default. Your own stabs and the knife triggerbot reach 30 studs, adjustable from 7 to 300. It replaces the old reach extra on F9 and F10.
+- **Map voting** now gives 19 to 22 votes for one step on a pad, before it stopped after 3. About 20 is the most one account can get: voting is open for 15 seconds and every vote needs a respawn.
+- The **Christmas modes** are supported: Snowball Fight with its two teams, and Toy Shop. Before, the script took Snowball Fight for a normal round and everyone in it for the murderer. New limited-time modes are recognised by the roles the server sends.
+- **Quick juke** (B) never moved you unless you were already walking, because the walk command came too late in the frame. Fixed.
+- New **Crazy** style for juke and trickshot, on by default. The juke is five dashes in 0.55 seconds at 62 studs per second with hard turns, and as murderer you end up behind them. The trickshot (Y) is one of eight flips and spins, up to 13 studs high, that shoots or throws on the way. The automatic versions keep the switch you had.
+- Removed **Downward contact** (fling) and **Stable body colors**. Invisibility is no longer called experimental. K no longer closes the menu.
+
 ## 1.0.0-rc.116 — 2026-12-25
 
 - New **Follow-up shots**, on by default. A shot cannot be steered once it left, so a late turn can still dodge it. If the target survives your click, the next shot or throw goes out by itself as soon as the weapon is ready, two more at most. Stabbing, putting the weapon away or attacking somebody else stops it.

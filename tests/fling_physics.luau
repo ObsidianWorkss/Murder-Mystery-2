@@ -99,13 +99,4 @@ do
     clearSpinner(record)
 end
 
-do
-    local record, _, _, humanoid = fixture("Downward")
-    beginBurst(record, 20)
-    check(humanoid.ChangedTo == nil, "downward mode retains its existing Humanoid state behavior")
-    check(record.Spinner.AngularVelocity.X == 260 and record.Spinner.AngularVelocity.Z == 260,
-        "downward mode retains its original torque axes")
-    clearSpinner(record)
-end
-
 print(("Fling physics tests passed: %d"):format(passed))

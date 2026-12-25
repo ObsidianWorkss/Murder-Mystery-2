@@ -200,11 +200,38 @@ do
     f.Round.PlayerData=false
     check(c.Role(f.Own)=="Unknown","malformed role table handled without errors")
 end
+do
+    -- Limited-time modes: GameMode stays "Classic", the map carries the name and team maps have no "Spawns".
+    local f,c=fixture(); f.Roles("Blue Team","Red Team")
+    f.Map:FindFirstChild("Spawns").Name="Blue TeamSpawns"; local red=node("Red TeamSpawns","Folder",f.Map)
+    local custom=node("CustomGameMode","StringValue",f.Map); custom.Value="SnowballFight"; f.Refresh()
+    f.Own.Tools.Knife,f.Other.Tools.Knife={},{}
+    check(c.Mode()=="SnowballFight" and c.InRound(f.Own) and c.Alive(f.Other),"the snowball map counts as a round")
+    check(c.Role(f.Own)=="Blue Team" and c.Role(f.Other)=="Red Team","holding a knife there does not make anybody the Murderer")
+    check(c.Target(f.Own,f.Other,"Knife") and c.CanThrow(f.Own) and c.Threat(f.Own,f.Other),"the other team can be attacked and is a threat")
+    check(not c.CanUse(f.Own,"Gun"),"a weapon you do not have stays unusable")
+    check(c.SpawnsOf(f.Map).Name=="Blue TeamSpawns","your own team's spawns are used"); f.Roles("Red Team","Red Team")
+    check(c.SpawnsOf(f.Map)==red and not c.Target(f.Own,f.Other,"Knife") and not c.Threat(f.Own,f.Other),"teammates are never targets")
+    f.Roles("Red Team","Spectator"); check(not c.Target(f.Own,f.Other,"Knife"),"spectators are never targets")
+    f.Roles("Red Team","Blue Team"); check(c.ResolveRole("Opponent")=="Blue Team","the opponent group is the other team")
+    local snapshot=c.Snapshot(); check(snapshot.Supported and snapshot.Mode=="SnowballFight" and snapshot.Role=="Red Team","support details name the mode")
+    custom.Value="ToyShop"; f.Refresh(); f.Roles("Murderer","Innocent"); f.Other.Tools.Knife=nil
+    check(c.Mode()=="ToyShop" and c.Target(f.Own,f.Other,"Knife"),"the Toy Shop murderer can attack innocents")
+    f.Roles("Innocent","Murderer"); f.Own.Tools.Knife=nil
+    check(c.Threat(f.Own,f.Other) and not c.CanUse(f.Own,"Knife"),"Toy Shop innocents are warned about the murderer")
+    f.Roles("Sheriff","Murderer"); f.Own.Tools.Gun={}; check(c.Target(f.Own,f.Other,"Gun"),"a gun there aims at the murderer")
+    custom.Value="NextYearMode"; f.Refresh(); f.Roles("Red Team","Blue Team"); f.Own.Tools.Knife={}
+    check(c.Snapshot().Supported and c.Target(f.Own,f.Other,"Knife"),"a new team mode works from the roles alone")
+    f.Roles("Murderer","Innocent"); check(c.Target(f.Own,f.Other,"Knife"),"and so does a new murderer mode")
+    f.Roles("Elf","Reindeer"); check(not c.Snapshot().Supported and not c.CanUse(f.Own,"Knife"),"roles that mean nothing yet are not guessed")
+    custom.Parent.Name="ToyShop"; custom.Name="Unused"; f.Refresh(); f.Roles("Sheriff","Murderer")
+    check(c.Mode()=="Classic" and c.Target(f.Own,f.Other,"Gun"),"the same Toy Store map without the mode value is a normal round")
+end
 local Color3={fromRGB=function(r,g,b) return {r,g,b} end}
 -- INSERT_COLORS
 local function roleFor(p) return p.Role end
 -- INSERT_VISUAL_ROLE
-for _,role in ipairs({"Zombie","Survivor","Freezer","Runner","Murderer","Sheriff","Hero","Innocent"}) do
+for _,role in ipairs({"Zombie","Survivor","Freezer","Runner","Murderer","Sheriff","Hero","Innocent","Red Team","Blue Team"}) do
     check(visualRoleFor({Role=role})==role and colors[role]~=nil,"ESP retains role and color: "..role)
 end
 check(visualRoleFor({Role="unrecognized"})=="Unknown","unknown ESP stays neutral")

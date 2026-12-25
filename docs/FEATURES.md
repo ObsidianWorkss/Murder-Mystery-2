@@ -6,13 +6,16 @@ Detailed behavior and controls for **v1.0.0-rc.90**. Experimental actions remain
 
 ## Halloween and event modes
 
-The shared game context reads the actual `GameMode`, current player data and character state. It recognizes Classic, Infection and FreezeTag instead of treating every knife holder as a murderer. Round maps can use Base or Map geometry, Spawns or SpawnPoints, and bounded nested containers. Lobby/character models are excluded, removed geometry stops qualifying immediately and bounds are cached rather than recomputed for each target.
+The shared game context reads the actual `GameMode`, current player data and character state. It recognizes Classic, Infection and FreezeTag instead of treating every knife holder as a murderer. Limited-time modes leave `GameMode` on Classic, so the `CustomGameMode` value inside the round map is read as well. Round maps can use Base or Map geometry, Spawns, SpawnPoints or team spawns, and bounded nested containers. Lobby/character models are excluded, removed geometry stops qualifying immediately and bounds are cached rather than recomputed for each target.
 
 | Mode | Roles and colors | Automatic weapon eligibility |
 | --- | --- | --- |
 | Classic | Murderer red, Sheriff/Hero blue, Innocent green | Owned gun targets the known murderer; murderer knife targets eligible opponents. |
 | Infection | Zombie lime, Survivor blue | Survivor gun targets zombies; zombie knife targets survivors. A replicated Zombie conversion immediately overrides an older Survivor row. |
 | FreezeTag | Freezer ice blue, Runner green | A Freezer's owned gun/knife targets runners. Known frozen runners are excluded from new attacks; frozen state alone does not hide a living character from ESP. |
+| Snowball Fight | Red Team red, Blue Team blue | Owned knife or gun targets the other team only. |
+| Toy Shop | Murderer red, Innocent green | Same as Classic. The pads also offer the same map as a normal round. |
+| New limited-time modes | By the roles the server sends | Two teams play like Snowball Fight, a Murderer plays like Classic. Other roles are not guessed. |
 | Unknown | Neutral gray | Script weapon takeover/automation is refused until a supported role is known; native handlers are retained or restored. No Classic target policy is guessed. |
 
 The same context feeds role ESP, gun ESP visibility, threat warnings, aim and triggerbots, aura/contact reporting, Kill all eligibility, HUD status, loaded-map teleport selection, fling bounds and tactical map destinations. Automatic weapon targeting rejects same-team event players and rechecks conversion before contacts/shots. This does not make an unarmed Runner able to shoot or grant another role's weapon.
@@ -53,9 +56,12 @@ The mode suppresses native script ESP in favor of projected companion boxes/labe
 | Knife throw prediction | Predicts movement when you explicitly throw. Refreshes the solution after charging. M-mode includes close targets and target-rear origins if the actual knife handle's route is blocked, while preserving ordinary front/side/overhead choices when unobstructed. When the torso is covered, the search checks a bounded set of queryable head/major-limb routes instead of rejecting exposed arms and shoulders before the solver runs. M alone gives major limbs lower aim priority than torso/head; ordinary knife targeting still rejects limbs, and tiny hands/feet remain excluded. A shared short time/solve budget bounds roster scanning. Future origins remember the torso position at forecast time instead of double-counting subsequent movement. At release, assisted throws require an exact current-body part intersection and a clear blade-width path through **both physical and queryable map geometry**. Sweeps longer than 1,023 studs are checked as consecutive engine-safe segments, not automatically considered clear or impossible. Weapon source movement, role, exclusions, and automatic action eligibility are rechecked immediately before dispatch. The **FinalBodyRejections** diagnostic counts locally held stale-aim requests, not confirmed server misses. Mouse aiming accounts for the viewport inset, and cursor-only fallback stays manual. Supports large height differences and bounded intercept lead. Outgoing paths, virtual sources and combat eligibility still require local checks; the server may reject displaced sources, full cover or targets outside the real round. A sent request does not guarantee damage. Diagnostics separately count living avatars outside the **client-detected** round area without asserting server status. |
 | All-direction knife aim | Includes clear offscreen targets, with visible targets ranked first. Enabled by default. |
 | Lock assisted throw target | When a clear assisted target is chosen, keep it through release instead of silently switching or falling back to the cursor. Normal E/right-click throws without a target still use the cursor. Enabled by default. |
-| Clicked stab assist | Attempts contact with the nearest clear opponent within 6.5 studs when the murderer clicks to stab. Enabled by default. |
+| Clicked stab assist | When you click to stab, the nearest clear opponent within reach is hit. Enabled by default. |
+| Hitbox extension | F10. Your own stabs and the knife triggerbot reach 30 studs instead of 6.5, adjustable from 7 to 300. Walls still count. Enabled by default. |
 | Stab sweep | Checks blade overlaps and movement during a stab. |
-| Kill aura | Automatically swings/reports contact for an eligible owned knife role and opponent; physical blade overlap is not required. Disabled by default. |
+| Quick juke | B. Crazy style: five fast dashes with hard turns, ending behind the target as murderer and away from it otherwise. Adaptive, Fast and Smooth are plain side steps. |
+| Trickshot | Y. Crazy style: a flip or multi-spin that shoots or throws on the way. Auto trickshot only flips when you jump. |
+| Kill aura | Stabs everyone in range from where you stand, through walls and at any distance. Disabled by default. |
 
 **Hitbox-aware prediction:** The gun hybrid solver scores how far an aim point lies from the edges of the *actual rotated and scaled* body part, independently on each local axis. Initial body evidence must hit that exact part. The gun and knife full-body samplers use proportional inner margins for legitimately smaller avatar parts rather than erasing narrow hitboxes with a fixed inset. Knife prediction also checks inward body points when a torso center just exceeds the flight limit; on a fast turn, it searches for an earlier reachable interception. Full-body knife corrections refresh the motion model for each new body part. These are local geometric safeguards; animation, network replication and server hit validation still prevent any 100% accuracy guarantee.
 
@@ -81,51 +87,19 @@ Automatic gun requests respect a **2.35-second** readiness interval, the measure
 
 ### Using kill aura
 
-Kill Aura does not require the normal **Aim assist** toggle to remain on. When the managed KnifeClient cannot be installed, Aura can use an already-enabled native KnifeClient for short-range contacts (up to 6.5 studs) only. These are contact requests, not confirmed kills. All combat selection respects built-in protected accounts, including @Chikasid (UserId `5245130667`), as well as saved custom exclusions.
+Enable **Murderer → Kill Aura → Kill aura** or press **K**. The server accepts a knife contact at any distance, through walls and without a swing before it, so the aura reports everyone in range in the same moment. You stay where you are, and it does not matter how the targets move. The swing is played along whenever the knife is ready.
 
-Enable **Murderer → Kill Aura → Kill aura**, or press **K** from gameplay or from an open menu. Pressing K in the menu closes it when Aura turns on, unless you are typing in a text field. The K notification reports whether Aura is checking for your knife/targets or waiting for a knife-capable role; enabling it is not an instant kill. **Equip knife for aura** equips your knife automatically. An equipped knife with a missing handler is re-registered through the normal weapon setup path. While you are murderer, aura selects a clear body part, swings, and sends its contact report without waiting for a physical blade touch. It checks alternative body parts when the target's center is behind cover.
+**Aura range** goes from 1 to 1,000 studs, 1,000 by default, which covers every map. **Aura targets** limits it to the player chosen under **Players → Specific player**. Protected players are always skipped. **Equip knife for aura** takes the knife out by itself.
 
-**Aura range** controls the active attempted radius from **1–1,000 studs, default 1,000**. Previous default ranges of 6 or 60 and the old 200-stud maximum upgrade once; other custom active ranges are preserved. This is a client selection radius, not a measured server damage limit. Distant aura contacts can still be rejected.
-
-The aura stays enabled while waiting through normal death, respawn, or innocent rounds, and resumes when you have a ready murderer knife. It pauses for menus, typing, lost focus, fling, and unavailable weapon states. Emergency stop, unload/reload, and actions that explicitly stop aura turn it off. Its status distinguishes a successful contact request from a swing with no contact report; neither proves a kill.
+It keeps working while the menu is open, while you type and while the window is in the background. It waits while you have no knife, are dead or fling somebody, and stays on for the next round. Somebody the server keeps alive after six contacts is tried every two seconds.
 
 ### Kill all
 
-**Murderer → Kill Aura → Kill all** supports three saved modes:
-
-- **Stationary hybrid** (new default): without moving the local character, one swing handles eligible **visible** opponents within 6.5 studs; targets farther away are attempted with **one target-locked predicted knife throw at a time**. The **Aura / stationary Kill all range** slider (1–1,000 studs) always bounds the queue in this mode, even when global Unlimited combat range is on. It uses the current weapon charge and cooldowns, retries unresolved players, and holds throws when eligibility changes. When optional M-mode is enabled, distant blocked candidates can be considered, but the M solver must still validate the release; a wall or server check can reject them. A selected radius of 1,000 studs is **not** a 1,000-stud melee hitbox or a promise that a knife projectile reaches that far.
-- **Burst** (legacy): one native swing sends contact attempts for all eligible players in the same frame, including off-screen or obstructed players. Range, protection, role and character checks remain. The server may reject distant or obstructed contacts, and sent requests are not kills.
-- **Aimed throws**: attacks one player at a time, using ordinary assisted stabs within 6.5 studs and target-locked predicted throws farther away. Requires a clear path and Knife throw prediction for ranged attacks. Native charge and cooldown times apply. This mode does not guarantee damage.
-
-Starting Kill all from its menu button closes the menu automatically. Previously saved Burst/Aimed throws choices are retained; select **Stationary hybrid** in the Kill all mode dropdown to switch an existing installation. Changing mode stops the current queue and cancels its pending automatic throw. Survivors can receive up to three attempts each. Burst and Aimed throws keep the 30-active-second cap; Stationary hybrid has a bounded **30–120-active-second** cap based on the number of initial targets so a larger round gets enough time for normal charge/recovery windows. When all remaining retry budgets are spent, Burst finishes after a 1.25-second feedback grace instead of sitting idle until the deadline. Ranged throws allow bounded charge/flight feedback time before completion. **Stop Kill all**, **Emergency stop**, stopping aura, losing the murderer role, or respawning cancels the action. Menu/focus pauses also pause the deadline. Existing ordinary aura resumes afterward; otherwise it switches off. Optional action keys are in **Settings → Combat keys**, initially unbound.
-
-**Target priority**, in the same Kill Aura section, offers **Nearest**, **Sheriff first** (including the current hero), and **Selected player**. Select that player in **Players → Player Actions → Specific player**. Missing, protected or unavailable preferred players fall back to eligible nearby players. Priority selects the next player for ordinary aura and aimed mode; in Burst it orders contact delivery without excluding other eligible targets.
+**Kill all** does the same once for every opponent, whatever the aura range is. It ends when everyone is out, or after 8 seconds, and shows how many were killed.
 
 ### Combat results
 
-Open **Home → Combat results** for session weapon totals and the last Kill all run: gun requests, matched replies, target ray hits, unanswered requests, knife swings, sent throws and contacts, bursts, throws started, observed eliminations, unresolved targets, skips and the current status. A throw that only started charging is counted separately from one actually sent. Observed deaths are not attributed kills; unmatched requests have an unknown outcome. The panel does not label contact reports as confirmed damage. Unresolved targets have reason counts such as out of range, character loading, missing knife, blocked aimed path, disabled prediction, unavailable contact report or spent retry budget. Reasons are observations of client state, not server rejection codes.
-
-**Retry unresolved**, in Kill Aura and Combat results, starts a new bounded pass only for eligible survivors of the last run. It filters fresh protection, departure, elimination and character changes; own respawn and round end clear retry eligibility. Refused retries never fall back to attacking everyone. Successful retries close the menu automatically. Its optional Combat key starts unbound.
-
-**Recent runs** retains up to five session summaries with mode, active duration, sent contacts, observed eliminations and unresolved counts. Changing a returned snapshot does not modify the live counters. History clears when the script reloads.
-
-### Performance preset
-
-For freezes that persist under **Low effects**, run `getgenv().MM2Assist.StartLagTrace(30)` from a supported console, then read `getgenv().MM2Assist.GetLagTrace()` after 30 seconds. This opt-in trace records the slowest callbacks in the hub rather than blaming every frame stall on the script. It automatically expires and does not persist a preference. Long frame gaps with no correspondingly slow callbacks can be caused by game rendering, the executor, disk paging or other applications. Reloading the hub no longer blocks on a full behavior archive; explicit manual export and save still write synchronously.
-
-Choose **Settings → General → Performance preset → Low effects** to suppress the aim marker, nearby threat notice, stable body fills and tactical/learned guidance, while using clean labels and a compact HUD. Role/body and dropped-gun ESP refresh every 0.5 seconds in Balanced mode or every 1 second in Low effects. Threat checks remain at 0.2/0.4 seconds; menu/HUD updates take 0.3/0.6 seconds; visual aim previews can be reused for 0.5/1 second. Actual assisted attacks still calculate fresh aim. Only automatic gun scans costing at least 8 ms receive a 35–120 ms adaptive rest; manual shots, knife triggerbot, cooldowns, protection and damage checks are unchanged.
-
-Contact reports for a locked target use a direct player lookup rather than fetching and scanning the full roster for each contact. When ordinary aura has no clear target, idle ray checks back off to 50 ms (100 ms under Low effects), with fresh validation on the next attempt. Triggerbot remains per heartbeat.
-
-**Balanced** restores these visual settings to their defaults. Mode, target priority and performance preset are saved between runs. Selected player identity is session-only. Performance gains depend on the client and enabled features; no frame-rate improvement is guaranteed.
-
-### Weapon equip recovery
-
-MM2 uses its own hotbar for **1**; the script keeps that key reserved and does not replace the native equip/holster action. **Settings → General → Slot 1 equip recovery**, on by default, observes the key and gives the native handler 120 ms to equip. It retries once only if one owned, tagged knife or gun stayed in the backpack without a parent-state transition. It uses `Humanoid:EquipTool` and does not grant weapons.
-
-Normal equips and holsters, rapid toggles, consumed UI input, menus, chat, focus loss, multiple weapons, missing handles, character/tool replacement and unload prevent or cancel recovery. Processed input requires an observed native slot action. Weapon firing cooldown does not incorrectly prevent equipping. The preference is saved.
-
-**Weapon equip status**, next to the setting, retains the outcome and press/recovery/skip/failure counts. **Copy support report** includes these counters, native-action/input observations and the last weapon location without raw errors or player identities. If 1 fails again, use that status to distinguish a missing owned tool, inactive hotbar, consumed input or failed local equip. The reported intermittent failure has not yet been reproduced during an active weapon round.
+Open **Home → Combat results** for the shots, stabs, throws, contacts and kills of this session. A kill of the aura counts only once the server reports that player as out.
 
 ## Auto knife dodge
 
@@ -141,19 +115,17 @@ It does not counter knife stabs or guarantee survival. Menus, typing, lost focus
 
 ## Gun pickup and invisibility
 
-Picking up, equipping and firing a gun keep invisibility active. Owning a gun also allows invisibility activation. Weapon input waits during invisibility preparation or incomplete restoration without dismantling the invisible assembly. Turning off **Knife while invisible** pauses knife input while invisible instead of revealing you. Manual **Restore character**, Emergency stop and normal character cleanup remain available. Invisibility on other clients and accepted shots while invisible still require live verification.
+Picking up, equipping and firing a gun keep invisibility active. Owning a gun also allows invisibility activation. Weapon input waits during invisibility preparation or incomplete restoration without dismantling the invisible assembly. Turning off **Knife while invisible** pauses knife input while invisible instead of revealing you. Manual **Restore character**, Emergency stop and normal character cleanup remain available.
 
-**Invisibility uses an experimental local physics-seat technique, not a server-approved hide setting.** An active local seat cannot establish whether other players see your avatar. The status now says "Local seat active; other players' visibility unverified" rather than asserting that you are invisible. If a round teleport or local rig correction disconnects that seat, the client restores its temporary parts and attempts no more than two automatic reactivations, each after a 0.75-second stabilization delay. Active retry is shown as pending rather than success. Manual Off, emergency stop, death, replacing the character and failed cleanup stop recovery. Further server-side corrections can still make you visible; another client's observation is required to verify actual concealment.
+**Invisibility** hides you from other players. If a round teleport or a correction ends it, the script puts it back up to twice, each after a 0.75-second pause.
 
-## Experimental map voting
+## Map voting
 
-Under **Movement → Map Voting**, enable **Repeat chosen map vote**, close the menu, and vote on your chosen map's pad during an active vote. The reader recognizes current `Lobby.VotePads.VotePad1–3.Pad` models and their `VoteInfoGui` boards, plus older direct boards and `RegularLobby` detector layouts. A current voting container takes precedence while its boards load or close. Board visibility, map name and displayed count take priority over obsolete `VoteIcons` values, which can remain false/nil/zero during an active vote. Standing inside the trigger also works if a fresh touch event was missed. It follows **vote → reset → wait for a new living character → return that character to the same voting pad → vote again**, with up to **three resets** per activation.
+Turn on **Movement → Map Voting → Vote again and again** and step on the pad of your map while voting is open. The server counts one vote for every new character that stands on a pad and keeps it when that character is gone. So the script stands on the pad for 0.12 seconds, respawns, goes straight back and repeats until the vote closes.
 
-This remains **unverified vote duplication**. The reset requests humanoid death and breaks that character's joints; after respawn the character physically returns to the detector. The executor touch API supplements the normal contact when available, but is optional. Map geometry is not moved. Status separates reset requests, re-vote attempts and the observed total increase, which can also come from other players. No count increase within two seconds after the repeat contact stops further resets; no new character within 12 seconds also stops the attempt.
+One voting round is 15 seconds long and a respawn takes about 0.55 seconds, so **about 20 votes** is the most one account can get. Less time on the pad loses votes: 0.06 seconds gave 10 votes in 21 respawns.
 
-Voting ending, map/pad changes, conflicting character actions, opening menus, Emergency stop, switching off and unloading cancel the run and clean up pending touches. The toggle always starts off and is never saved. Its optional key is unbound in **Settings → Movement keys**.
-
-**Map vote status** distinguishes closed voting, unavailable pads, an open vote awaiting your choice, and input/character conflicts such as an open menu or active invisibility. While enabled, the support snapshot includes detected-pad count, layout, active-pad count, metadata source and whether a touch or position detected your choice. A disabled current board is treated as closed voting even if legacy flags are stale. A read-only native probe found all three current pads; repeated server vote attribution remains unverified.
+It stays ready for the next vote until you switch it off. It never respawns you during a round, while you are invisible or while you fling. The toggle starts off after a reload. Its optional key is in **Settings → Movement keys**.
 
 ## Phone shortcuts
 
@@ -182,7 +154,7 @@ Drag the small grips to move the dock, weapon controls or fly controls; drag **M
 | Toggle speed | G (rebindable) | Speed shortcut |
 | Toggle Kill aura | K (rebindable) | Aura shortcut |
 | Toggle knife dodge | Bind in Settings → Combat keys | More → Dodge |
-| Repair camera input | F10 (rebindable) | Repair camera input button |
+| Repair camera input | Unbound (rebindable) | Repair camera input button |
 
 ### PC keybinds
 
@@ -192,7 +164,7 @@ Settings are saved automatically to `MM2Universal/settings.json` in your executo
 
 | Action | Default |
 | --- | --- |
-| Aim assist / Gun aim / Invisibility / Repair camera | F6 / F7 / F8 / F10 |
+| Aim assist / Gun aim / Invisibility / Hitbox extension | F6 / F7 / F8 / F10 |
 | Fly / Noclip / Speed boost / Infinite jump | F / N / G / J |
 | Kill aura / Player ESP / X-ray | K / V / X |
 | Universal triggerbot (gun + knife) | T |
@@ -227,7 +199,7 @@ Experimental actions can be rejected or corrected by the server. Use **Stop all 
 - **Triggerbot does nothing:** check its status card, close the menu, equip the weapon, and enable Aim assist and Gun aim. With P-mode off, the gun target and predicted aim point must be visible on screen with a clear firing path. With P-mode on, offscreen opponents are eligible, but conservative automatic shots still need validated timing rays and a clear firing path. Knife triggerbot needs a visible opponent within 6.5 studs. Neither requires a direct cursor hit. Both reset to off after reload; press T or tap the phone's Trigger shortcut to enable them. Kill aura pauses triggerbot while aura runs.
 - **Knife won't throw:** check cooldown and clear-target protection. A cancelled charge releases its local cooldown; press throw again after repositioning.
 - **Stab misses:** the opponent must be nearby and unobstructed. Server validation can still reject contact attempts.
-- **Aura does nothing:** press K while not typing (inside the MM2 menu is now supported) and read the resulting status; confirm that your current mode allows a knife and that you actually own a usable Knife. Aura may temporarily wait for a round, respawn, weapon cooldown, handler setup, unobstructed opponent or menu closure. If a destroyed Knife was rejected during recovery, the support report's `Stats.WeaponRestoreFailures` counter increases without breaking the remaining weapon update. **Aura range is a client selection radius, not guaranteed damage range**; an extended-range contact attempt may be rejected by the server. Teleports and stop controls can still switch Aura off.
+- **Aura does nothing:** read its status under **Murderer → Kill Aura**. It needs a knife role, and it waits while you fling or while you are dead.
 - **1 does not equip:** check Settings → General → Weapon equip status. The native hotbar may not have delivered the equip, the tool may be unavailable, or an input/character transition may have cancelled it. The recovery only retries unchanged backpack weapons; normal holstering remains native.
 - **Controls stop responding:** close the menu and any focused text box. Try camera repair or unload and reload.
 - **Optional feature unavailable:** check the feature's status in the menu; required executor functionality may be missing.

@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.116-7499ff" alt="Version 1.0.0-rc.116">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.117-7499ff" alt="Version 1.0.0-rc.117">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.116.** If a target dodges, up to two follow-up shots or throws go out by themselves. Magic bullet and magic throw go straight for the nearest opponent through walls; with them off, walls count. The triggerbot fires as fast as the server accepts and throws the knife too. Checked with moving dummies at a measured delay.
+**Current build: v1.0.0-rc.117.** Kill aura stabs everyone in range from where you stand, at any distance and through walls. One step on a map pad now gives about 20 votes. The Christmas modes Snowball Fight and Toy Shop are supported.
 
 ## Quick start
 
@@ -45,13 +45,13 @@ Use this single command to load MM2 Universal and the owner's separate keyboard 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/ObsidianWorkss/Murder-Mystery-2/refs/heads/main/combined.lua"))()
 ```
 
-Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up. The main hub itself supplies **F9** dynamic reach on/off and **F10** hitbox reach on/off with the same native ON/OFF toast as its other hotkeys. The controller only operates with the murderer's knife and an eligible nearby target; its dynamic radius is 5.5–8 studs. It starts OFF until F10 is pressed. **H** remains unchanged, and the main hub menu is on **Right Shift**. Repair Camera is still available from the menu but no longer occupies F10 by default.
+Once the normal access-key prompt completes, the combined loader installs **F3** fake death/stand up. The main hub itself supplies **F10** hitbox extension: your own stabs reach 30 studs instead of 6.5, adjustable from 7 to 300 under **Murderer → Kill Aura**. **H** remains unchanged, and the main hub menu is on **Right Shift**.
 
 The main hub also includes **F2** fake lag walk: it plays your character's normal R15 **run** animation in place rather than the slower walk asset, matching the normal arm motion and playback rate. You can toggle it under **Animations**, where a **0.5x–2x speed multiplier** adjusts animation playback without changing actual movement speed, physics or network conditions. It switches off on death, respawn, emergency stop or unload, and starts OFF with the usual ON/OFF toast. Whether another player sees it depends on animation replication and asset permissions.
 
 **F1** toggles **Sheriff shot dodge** in **Murderer → Sheriff Dodge**. When you are the **Murderer in Classic mode**, it anticipates danger from a living Sheriff/Hero with an **equipped gun**, within 48 studs, facing your character across a clear line of sight. It then asks the existing collision-tested **Auto Juke** controller for an evasive move. It pauses for menus, lost focus, conflicting movement, or cooldowns, and stops on Emergency Stop, unload, or settings reset. This **does not detect a bullet being fired** or guarantee evasion: character facing is an imperfect proxy for the opponent's actual camera aim.
 
-To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`. To turn the hub's reach controller off, use F10 or `getgenv().MM2Assist.ReachControl.SetEnabled(false)`.
+To remove just the combined extras without unloading the main hub, run `getgenv().MM2CombinedExtras.Stop()`.
 
 ### If the menu does not appear
 

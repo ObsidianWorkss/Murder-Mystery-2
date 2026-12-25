@@ -17763,7 +17763,7 @@ local State = {
     PickupMode = "TouchOnly",
     Invis = {Mode="LocalSeat",Active=false,Busy=false,Status="Off"},
     RepairRequired = repairRequired,
-    Config = {ESPStyleVersion = "", InvisibleKnife = true, AuraEquipKnife = true, AuraExtendedReach = true, AuraReachRange = 1000, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, StableBodyESP = false, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingDownward = false, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
+    Config = {InvisibleKnife = true, AuraEquipKnife = true, HitboxExtend = true, HitboxRange = 30, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
@@ -17772,7 +17772,7 @@ local State = {
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
         SheriffShotDodge = false, SheriffDodgeRange = 100,
         KnifeAllDirections = true, RequireClearKnifeTarget = true, StabAssist = true, ConservativeGun = true, MenuTheme = "Midnight", AntiFling = true,
-        KillAllMode = "Stationary hybrid", TargetPriority = "Nearest", PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
+        PerformancePreset = "Balanced", WeaponEquipRecovery = true, KnifeDodgeMode = "Side teleport",
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
         SheriffPScreenOnly = true, SmartNormalShot = true, NativeGunIntercept = true,
@@ -17784,7 +17784,7 @@ local State = {
         KillAuraTargetMode = "All eligible",
         AdaptiveJukeLearning = true, SelfLearningJukes = true, SelfLearningAim = true,
         BehaviorRecording = true, BehaviorSpectate = true, TacticalOverview = false,
-        StyleSpeedPreset = "Adaptive"},
+        StyleSpeedPreset = "Crazy", StyleMovesVersion = ""},
     Stats = {AimCalls = 0, Redirects = 0, KnifeRedirects = 0, GunRequests = 0, NativeGunIntercepts = 0,
         HybridGunCorrections = 0, KnifeFullBodyCorrections = 0, KnifeRequests = 0,
         StabRequests = 0, StabContactReports = 0, StabSweepErrors = 0,
@@ -17875,15 +17875,6 @@ local installSettings=function(C)
         for key,value in pairs(State.Config) do
             if not unsaved[key] and saveable(value) then data[key]=value end
         end
-        -- Reach control adjusts the live aura range temporarily. Persist the
-        -- settings from before it was armed, not a transient 5.5-8 stud radius.
-        local reach=State.ReachControl
-        if reach and reach.GetPersistedConfig then
-            local restored=reach.GetPersistedConfig()
-            if restored then
-                for key,value in pairs(restored) do data[key]=value end
-            end
-        end
         return C.Http:JSONEncode({Version=1,Config=data})
     end
     local lastSaved
@@ -17956,12 +17947,9 @@ local installSettings=function(C)
         end
     end
     -- Back to defaults now, keeping protected players. Switches go through the menu's own path so features stop cleanly.
-    local keep={ExcludedPlayers=true,Ping=true,ESPStyleVersion=true,AuraReachVersion=true,Keybinds=true,FlingDownward=true,
+    local keep={ExcludedPlayers=true,Ping=true,AuraReachVersion=true,StyleMovesVersion=true,Keybinds=true,
         FlingSpinContact=true,FlingAdaptivePursuit=true,AnimationPack=true,MageAnimations=true,PoseEnabled=true,MenuTheme=true}
     function State.ResetSettings()
-        -- Resetting must also disarm the session-only controller; otherwise it
-        -- would reapply its range and auto-arm the aura after defaults reset.
-        if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
         if State.FakeLagWalk and State.FakeLagWalk.Stop then State.FakeLagWalk.Stop() end
         if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
         local ui=State.MobileUI
@@ -18024,14 +18012,11 @@ end
 if previousMode.GunTriggerEnabled then State.Config.Triggerbot = true end
 if previousMode.KnifeTriggerEnabled then State.Config.KnifeTriggerbot = true end
 if previousMode.AimMode == "CameraAndCursorLock" then State.Config.Aim = true end
-if State.Config.AuraReachVersion~="Burst1000" then
-    if State.Config.AuraReachVersion~="Extended200" and State.Config.AuraReachVersion~="Unified200"
-        and State.Config.AuraReachRange==30 then State.Config.AuraReachRange=60 end
-    local radius=State.Config.AuraExtendedReach~=false and State.Config.AuraReachRange or State.Config.KillAuraRange
-    if radius==6 or radius==60 or radius==200 then radius=1000 end
-    State.Config.KillAuraRange,State.Config.AuraReachRange=radius,radius
-    State.Config.AuraReachVersion="Burst1000"
+-- Older builds left the aura on a radius of 5.5 to 8 studs, or on one the server was never asked about.
+if State.Config.AuraReachVersion~="Stab1000" then
+    State.Config.KillAuraRange,State.Config.AuraReachVersion=1000,"Stab1000"
 end
+State.Config.HitboxRange=math.clamp(tonumber(State.Config.HitboxRange) or 30,7,300)
 if previousConfig and previousConfig.MagicBullet == nil then State.Config.Aim = true end
 State.Config.Invisibility = false
 State.Config.ExperimentalInvisibility = false
@@ -18065,8 +18050,11 @@ State.Config.StreamerMode = false -- A local companion must authenticate on each
 if State.Config.MageAnimations then State.Config.PoseEnabled = false end
 -- Replace the earlier guessed default rather than persisting it across reloads.
 if State.Config.KnifeSpeed == 100 then State.Config.KnifeSpeed = 96 end
+if State.Config.StyleMovesVersion~="Crazy1" then
+    State.Config.StyleSpeedPreset,State.Config.StyleMovesVersion="Crazy","Crazy1"
+end
 if State.Config.StyleSpeedPreset~="Adaptive" and State.Config.StyleSpeedPreset~="Fast"
-    and State.Config.StyleSpeedPreset~="Smooth" then State.Config.StyleSpeedPreset="Adaptive" end
+    and State.Config.StyleSpeedPreset~="Smooth" then State.Config.StyleSpeedPreset="Crazy" end
 -- Old caps stopped aiming past 300 studs / 3.5 s of knife flight; maps reach ~700 studs corner to corner.
 if State.Config.MaxLead == 1.5 or State.Config.MaxLead == 3.5 then State.Config.MaxLead = 8 end
 if State.Config.MaxRange == 300 then State.Config.MaxRange = 1000 end
@@ -18094,7 +18082,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.116"
+State.Version = "1.0.0-rc.117"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18211,7 +18199,6 @@ end
 function State.GetSupportReport()
     return game:GetService("HttpService"):JSONEncode(State.GetSupportSnapshot())
 end
-if State.Config.ESPStyleVersion ~= "NativeFill1" then State.Config.StableBodyESP=false; State.Config.ESPStyleVersion="NativeFill1" end
 do
 -- Role-independent, session-persistent exclusions for script-controlled targeting.
 local installPlayerExclusions = function(C)
@@ -18569,7 +18556,7 @@ local createGameContext=function(C)
     local scanned,areas,boxes=-math.huge,{},{}
     local margin=Vector3.new(60,60,60)
     local supported={Classic=true,Infection=true,FreezeTag=true,Duels=true,
-        Assassin=true,Disguises=true,VampireHunt=true,ScaryMode=true}
+        Assassin=true,Disguises=true,VampireHunt=true,ScaryMode=true,SnowballFight=true,ToyShop=true}
     local function duelDisplay()
         local gui=C.Player:FindFirstChild("PlayerGui")
         local cross=gui and gui:FindFirstChild("CrossPlatform")
@@ -18577,6 +18564,23 @@ local createGameContext=function(C)
         local roundGui=duels and duels:FindFirstChild("DuelRound")
         local container=roundGui and roundGui:FindFirstChild("Container")
         return roundGui and roundGui.Visible and container and container:FindFirstChild("DuelDisplay") or nil
+    end
+    -- Limited-time modes leave GameMode on "Classic". Their map names the mode instead.
+    function context.MapMode()
+        for _,box in ipairs(context.Areas()) do
+            if box.Mode and box.Object:IsDescendantOf(world) then return box.Mode end
+        end
+    end
+    local function teamRole(role) return type(role)=="string" and role:match("^%a+ Team$")~=nil end
+    -- How a mode is played: "Teams", "Murder" or nil. A map mode nobody has seen yet is read from the roles the server hands out.
+    local function rules(mode)
+        if mode=="SnowballFight" then return "Teams" end
+        if mode=="Disguises" or mode=="ScaryMode" or mode=="ToyShop" then return "Murder" end
+        if supported[mode] or mode~=context.MapMode() then return nil end
+        for _,row in pairs(type(round.PlayerData)=="table" and round.PlayerData or {}) do
+            local role=type(row)=="table" and row.Role
+            if teamRole(role) then return "Teams" elseif role=="Murderer" then return "Murder" end
+        end
     end
     function context.Mode()
         local mode=world:GetAttribute("GameMode")
@@ -18588,6 +18592,7 @@ local createGameContext=function(C)
         if mode=="DuelMode" or mode=="Duel" or mode=="Duels" or duelDisplay() then
             return "Duels"
         end
+        if mode=="Classic" then return context.MapMode() or mode end
         return type(mode)=="string" and mode or "Unknown"
     end
     function context.Data(p)
@@ -18604,6 +18609,12 @@ local createGameContext=function(C)
         return v and v.X==v.X and v.Y==v.Y and v.Z==v.Z
             and math.abs(v.X)<1e7 and math.abs(v.Y)<1e7 and math.abs(v.Z)<1e7
     end
+    function context.SpawnsOf(map)
+        local own=context.Data(C.Player)
+        return map:FindFirstChild("Spawns") or map:FindFirstChild("SpawnPoints")
+            or own and teamRole(own.Role) and map:FindFirstChild(own.Role.."Spawns")
+            or map:FindFirstChild("Red TeamSpawns") or map:FindFirstChild("Blue TeamSpawns")
+    end
     function context.Areas()
         local now=clock()
         if now-scanned<1 then return areas end
@@ -18612,8 +18623,9 @@ local createGameContext=function(C)
         local function visit(node,depth)
             if not (node:IsA("Model") or node:IsA("Folder")) or node:FindFirstChildOfClass("Humanoid")
                 or node.Name:lower():find("lobby",1,true) or node:FindFirstChild("VotePads") then return end
-            local spawns=node:FindFirstChild("Spawns") or node:FindFirstChild("SpawnPoints")
+            local spawns=context.SpawnsOf(node)
             if spawns then
+                local custom=node:FindFirstChild("CustomGameMode")
                 local geometry=node:FindFirstChild("Base") or node:FindFirstChild("Map")
                 if not geometry or not geometry:IsA("Model") then geometry=node:IsA("Model") and node or nil end
                 if geometry then
@@ -18622,7 +18634,8 @@ local createGameContext=function(C)
                     if not box or box.Geometry~=geometry or now-box.At>=3 then
                         local ok,frame,size=pcall(geometry.GetBoundingBox,geometry)
                         box=ok and finite(size) and size.X>0 and size.Y>0 and size.Z>0
-                            and {Object=node,Geometry=geometry,Spawns=spawns,Frame=frame,Size=size,Half=size/2+margin,At=now} or nil
+                            and {Object=node,Geometry=geometry,Spawns=spawns,Frame=frame,Size=size,Half=size/2+margin,At=now,
+                                Mode=custom and custom:IsA("StringValue") and custom.Value~="" and custom.Value or nil} or nil
                         boxes[node]=box
                     end
                     if box then table.insert(areas,box) end
@@ -18713,6 +18726,7 @@ local createGameContext=function(C)
         local row=context.Data(p)
         local team=row and (row.DuelTeam or row.Team or row.TeamName)
             or p:GetAttribute("DuelTeam") or p:GetAttribute("Team")
+        if row and teamRole(row.Role) then return row.Role end
         if type(team)=="table" then team=team.Name end
         if not team and p.Team then team=p.Team.Name end
         if not team and row and (row.Role=="Team1" or row.Role=="Team2") then team=row.Role end
@@ -18761,14 +18775,14 @@ local createGameContext=function(C)
                 if shoot and shoot:IsA("RemoteEvent") then return "Hero" end
             end
             if role=="Murderer" or role=="Innocent" or role=="Sheriff"
-                or role=="Hero" then return role end
+                or role=="Hero" or teamRole(role) then return role end
             if C.ToolFor(p,"Knife") then return "Murderer" end
             if C.ToolFor(p,"Gun") then return "Sheriff" end
-        elseif mode=="Disguises" or mode=="ScaryMode" then
+        elseif rules(mode)=="Murder" then
             if role=="Murderer" or role=="Sheriff" or role=="Hero" or role=="Innocent" then return role end
             if C.ToolFor(p,"Knife") then return "Murderer" end
             if C.ToolFor(p,"Gun") then return "Sheriff" end
-        elseif mode=="Duels" then
+        elseif mode=="Duels" or rules(mode)=="Teams" then
             return context.DuelTeam(p) or "Unknown"
         elseif type(role)=="string" and #role<=32 then return role end
         return "Unknown"
@@ -18777,13 +18791,13 @@ local createGameContext=function(C)
         if context.Frozen(p) then return false end
         if kind~="Gun" and kind~="Knife" then return false end
         local mode,role=context.Mode(),context.Role(p)
-        if mode=="Duels" then
+        if mode=="Duels" or rules(mode)=="Teams" then
             return context.DuelTeam(p)~=nil and C.ToolFor(p,kind)~=nil
         end
         if mode=="Assassin" then
             return C.ToolFor(p,kind)~=nil
         end
-        if mode=="Disguises" or mode=="ScaryMode" then
+        if rules(mode)=="Murder" then
             return kind=="Knife" and role=="Murderer" or kind=="Gun" and (role=="Sheriff" or role=="Hero")
         end
         if mode=="VampireHunt" then
@@ -18807,12 +18821,12 @@ local createGameContext=function(C)
         if mode=="Classic" then return kind=="Gun" and role=="Murderer" or kind=="Knife" and role~="Murderer" end
         if mode=="Infection" then return kind=="Gun" and role=="Zombie" or kind=="Knife" and role=="Survivor" end
         if mode=="FreezeTag" then return role=="Runner" end
-        if mode=="Duels" then
+        if mode=="Duels" or rules(mode)=="Teams" then
             local ownTeam,targetTeam=context.DuelTeam(own),context.DuelTeam(target)
             return ownTeam~=nil and targetTeam~=nil and ownTeam~=targetTeam
         end
         if mode=="Assassin" then return target.Name==context.AssassinTarget() end
-        if mode=="Disguises" or mode=="ScaryMode" then
+        if rules(mode)=="Murder" then
             return kind=="Gun" and role=="Murderer"
                 or kind=="Knife" and context.Role(own)=="Murderer"
                     and (role=="Sheriff" or role=="Hero" or role=="Innocent")
@@ -18833,12 +18847,12 @@ local createGameContext=function(C)
         if mode=="Classic" then return role=="Murderer" and context.Role(own)~="Murderer" end
         if mode=="Infection" then return role=="Zombie" and context.Role(own)=="Survivor" end
         if mode=="FreezeTag" then return role=="Freezer" and context.Role(own)=="Runner" end
-        if mode=="Duels" then
+        if mode=="Duels" or rules(mode)=="Teams" then
             local ownTeam,targetTeam=context.DuelTeam(own),context.DuelTeam(target)
             return ownTeam~=nil and targetTeam~=nil and ownTeam~=targetTeam
         end
         if mode=="Assassin" then return target.Name==context.AssassinTarget() end
-        if mode=="Disguises" or mode=="ScaryMode" then
+        if rules(mode)=="Murder" then
             return role=="Murderer" and context.Role(own)~="Murderer"
         end
         if mode=="VampireHunt" then
@@ -18853,7 +18867,8 @@ local createGameContext=function(C)
         if mode=="FreezeTag" then return "Freezer","Runner" end
         if mode=="Classic" then return "Murderer","Sheriff" end
         if mode=="Duels" then return "Team1","Team2" end
-        if mode=="Disguises" or mode=="ScaryMode" then return "Murderer","Sheriff" end
+        if rules(mode)=="Murder" then return "Murderer","Sheriff" end
+        if rules(mode)=="Teams" then return "Red Team","Blue Team" end
         if mode=="VampireHunt" then return "Vampire","Hunter" end
     end
     function context.ResolveRole(role)
@@ -18867,11 +18882,12 @@ local createGameContext=function(C)
     function context.Snapshot()
         local count=0; for _ in pairs(type(round.PlayerData)=="table" and round.PlayerData or {}) do count+=1 end
         local mode=context.Mode()
-        return {Mode=supported[mode] and mode or "Unknown",Supported=supported[mode]==true,
+        local known=supported[mode]==true or rules(mode)~=nil
+        return {Mode=known and mode or "Unknown",Supported=known,
             PlaceId=C.PlaceId,Maps=#context.Maps(),PlayerRows=count,
             Team=mode=="Duels" and context.DuelTeam(C.Player) or nil,
             AssassinTarget=mode=="Assassin" and context.AssassinTarget() or nil,
-            InRound=context.InRound(C.Player),Role=supported[mode] and context.Role(C.Player) or "Unknown"}
+            InRound=context.InRound(C.Player),Role=known and context.Role(C.Player) or "Unknown"}
     end
     return context
 end
@@ -18949,6 +18965,8 @@ function State.GetOpponentAbilitySnapshot()
 end
 local function styleOpponentRole(ownRole,otherRole)
     if ownRole=="Murderer" then return otherRole=="Sheriff" or otherRole=="Hero" end
+    if ownRole=="Red Team" then return otherRole=="Blue Team" end
+    if ownRole=="Blue Team" then return otherRole=="Red Team" end
     return (ownRole=="Sheriff" or ownRole=="Hero" or ownRole=="Innocent") and otherRole=="Murderer"
 end
 local function stylePlanarSpeed(velocity)
@@ -18996,6 +19014,7 @@ local function styleSpinDuration(ownSpeed,opponentSpeed,preset)
     return math.clamp(base*styleSpeedFactor(preset),0.34,0.84)
 end
 local function styleAutoCooldown(kind,opponentSpeed,preset)
+    if preset=="Crazy" then return kind=="Juke" and 1.1 or 1.2 end
     if kind=="Juke" then
         return math.clamp((3.4-math.clamp(opponentSpeed,0,60)*0.018)
             *styleSpeedFactor(preset),2.1,4.2)
@@ -19236,6 +19255,37 @@ if type(isfile)=="function" and type(readfile)=="function" then
         end
     end
 end
+-- Crazy juke: short dashes with a hard turn between them. A dash needs free floor and may not go on where the last one went.
+local crazyJuke={Speed=62,Leg=0.11,Legs=5,Hop=28}
+local function styleCrazyScore(clearance,reach,turn,risk,goal,last,roll)
+    if clearance<math.min(reach,4) or turn>0.35 then return nil end
+    return math.min(clearance/reach,1)*2-risk*10+goal*(last and 4 or 0.6)+roll
+end
+-- Crazy trickshots. Turns are full rotations, Height is the free height a trick needs overhead.
+local crazyTricks={
+    {Name="Backflip",X=1,Y=0,Z=0,Turns=1,Height=4},
+    {Name="Double backflip",X=1,Y=0,Z=0,Turns=2,Height=9},
+    {Name="Front flip",X=-1,Y=0,Z=0,Turns=1,Height=4},
+    {Name="Side flip",X=0,Y=0,Z=1,Turns=1,Height=4},
+    {Name="Corkscrew",X=0.8,Y=0.6,Z=0,Turns=2,Height=8},
+    {Name="360",X=0,Y=1,Z=0,Turns=1,Height=2},
+    {Name="720",X=0,Y=1,Z=0,Turns=2,Height=2},
+    {Name="1080",X=0,Y=1,Z=0,Turns=3,Height=7},
+}
+local function styleTrickLaunch(freeHeight,gravity)
+    local height=math.clamp(freeHeight-3.5,0,13)
+    if height<2 then return nil end
+    local up=math.sqrt(2*gravity*height)
+    return up,2*up/gravity,height
+end
+local function stylePickTrick(height,duration,previous,roll)
+    local fits={}
+    for _,trick in ipairs(crazyTricks) do
+        if height>=trick.Height and trick.Turns/duration<=5.6 and trick.Name~=previous then table.insert(fits,trick) end
+    end
+    if #fits==0 and previous then return stylePickTrick(height,duration,nil,roll) end
+    return fits[math.clamp(math.floor(roll*#fits)+1,1,math.max(1,#fits))]
+end
 do
 -- One-shot style moves: manual B/Y or guarded automatic triggers.
 -- The weapon/camera controllers remain untouched, and neither action auto-fires.
@@ -19382,7 +19432,7 @@ local function styleRLTick(now,inRound)
 end
 for _,name in ipairs({"Quick cut","Fake cut","Double fake","Brake cut","Jump cut",
     "Zigzag","Reverse bait","Wide arc","Sprint cut","Corner escape","Tight cut",
-    "Retreat step","Counter cut"}) do
+    "Retreat step","Counter cut","Crazy dash"}) do
     style.PatternCounts[name]=previousStyle and previousStyle.PatternCounts
         and previousStyle.PatternCounts[name] or 0
 end
@@ -19419,8 +19469,17 @@ function State.StopStyleMove(reason)
     if active then
         if active.Kind=="Juke" and active.Humanoid.Parent then
             active.Humanoid:Move(Vector3.zero,false)
-        elseif active.Kind=="Trickshot" and active.Humanoid.Parent and active.Humanoid.AutoRotate==false then
+        end
+        if active.PreviousAutoRotate~=nil and active.Humanoid.Parent and active.Humanoid.AutoRotate==false then
             active.Humanoid.AutoRotate=active.PreviousAutoRotate
+        end
+        if active.Base and active.Root.Parent then
+            active.Root.CFrame=CFrame.new(active.Root.Position)*active.Base
+            active.Root.AssemblyAngularVelocity=Vector3.zero
+        end
+        if active.Dash and active.Root.Parent then
+            local out=active.Dash*active.Humanoid.WalkSpeed
+            active.Root.AssemblyLinearVelocity=Vector3.new(out.X,active.Root.AssemblyLinearVelocity.Y,out.Z)
         end
         local pending=learner.Pending
         if active.Kind=="Juke" and pending and pending.Move==active then
@@ -19474,7 +19533,8 @@ local function styleObserveOpponent(other,root,now)
     return row
 end
 local function scanStyleThreats(origin,ownVelocity)
-    if State.GameContext.Mode()~="Classic" then return {},0,0 end
+    local mode=State.GameContext.Mode()
+    if mode~="Classic" and mode~="ToyShop" and mode~="SnowballFight" then return {},0,0 end
     local myRole=roleFor(player)
     local threats,observed,close={},0,0
     local now=os.clock()
@@ -19665,11 +19725,71 @@ end
 local function startAllowed()
     if not State.Running then return false,"Script stopped" end
     if style.Active then return false,"Finish the current juke or spin first" end
-    if os.clock()-style.LastStart<0.8 then return false,"Style move cooling down" end
+    if os.clock()-style.LastStart<(State.Config.StyleSpeedPreset=="Crazy" and 0.7 or 0.8) then return false,"Style move cooling down" end
     local char,hum,root=ownRig()
     if not char or not State.GameContext.InRound(player) then return false,"Enter a round with normal movement enabled" end
     if GuiService.MenuIsOpen or UIS:GetFocusedTextBox() then return false,"Close chat or Roblox menu first" end
     return char,hum,root
+end
+-- Next dash: the best free direction that turns hard, keeps clear of the others and, at the end, leads away from the
+-- opponent. As murderer it ends behind them instead.
+local function crazyDash(active)
+    local root,hum=active.Root,active.Humanoid
+    local origin=root.Position
+    local reach=crazyJuke.Speed*crazyJuke.Leg+1
+    local goal=hum.MoveDirection.Magnitude>0.1 and hum.MoveDirection or root.CFrame.LookVector
+    local opponent=active.Opponent
+    if opponent and opponent.Parent then
+        goal=active.Behind and opponent.Position-opponent.CFrame.LookVector*5-origin or origin-opponent.Position
+    end
+    goal=Vector3.new(goal.X,0,goal.Z)
+    goal=goal.Magnitude>0.1 and goal.Unit or Vector3.zero
+    local others={}
+    for _,threat in ipairs(active.Threats) do
+        if threat.Root and threat.Root.Parent then
+            table.insert(others,{X=threat.Root.Position.X,Z=threat.Root.Position.Z})
+        end
+    end
+    local best,bestScore
+    local offset=math.random()*30
+    for step=0,11 do
+        local angle=math.rad(offset+step*30)
+        local direction=Vector3.new(math.cos(angle),0,math.sin(angle))
+        local turn=active.Dash and active.Dash:Dot(direction) or 0
+        if turn<=0.35 then
+            local score=styleCrazyScore(styleLaneClearance(root,hum,direction,reach,active.Params),reach,turn,
+                styleLaneRisk(origin.X,origin.Z,direction.X,direction.Z,others,reach),
+                goal:Dot(direction),active.Leg+1>=crazyJuke.Legs,math.random()*0.8)
+            if score and (not bestScore or score>bestScore) then best,bestScore=direction,score end
+        end
+    end
+    return best
+end
+local function startCrazyJuke(automatic,char,hum,root,chosen,threats)
+    local params=RaycastParams.new()
+    params.FilterType=Enum.RaycastFilterType.Exclude
+    params.FilterDescendantsInstances={char}
+    for _,other in ipairs(Players:GetPlayers()) do
+        if other~=player and other.Character then params:AddToFilter(other.Character) end
+    end
+    params.RespectCanCollide=true
+    params.IgnoreWater=true
+    local now=os.clock()
+    local look=root.CFrame.LookVector
+    local active={Kind="Juke",Crazy=true,Character=char,Humanoid=hum,Root=root,Started=now,Automatic=automatic==true,
+        Pattern="Crazy dash",Duration=crazyJuke.Leg*crazyJuke.Legs,Params=params,Threats=threats,
+        Opponent=chosen and chosen.Root,Behind=roleFor(player)=="Murderer",Leg=0,NextLeg=now,
+        Base=CFrame.Angles(0,math.atan2(-look.X,-look.Z),0),PreviousAutoRotate=hum.AutoRotate}
+    if not crazyDash(active) then return false,"No free floor to dash on" end
+    if learner.Pending then styleRLFinish(nil,"Overlapping move") end
+    style.LastStart,style.Active=now,active
+    hum.AutoRotate=false
+    style.Jukes+=1
+    style.PatternCounts["Crazy dash"]+=1
+    style.LastPattern,style.LastJukeSpeed,style.LastJukeDuration=active.Pattern,crazyJuke.Speed,active.Duration
+    if automatic then style.AutoJukes+=1 else style.ManualJukes+=1 end
+    style.Status="Crazy juke"
+    return true,style.Status
 end
 function State.StartJuke(automatic,preferredRoot,knownThreats)
     local char,hum,root=startAllowed()
@@ -19682,6 +19802,7 @@ function State.StartJuke(automatic,preferredRoot,knownThreats)
             if candidate.Root==preferredRoot and candidate.Root.Parent then chosen=candidate;break end
         end
     end
+    if State.Config.StyleSpeedPreset=="Crazy" then return startCrazyJuke(automatic,char,hum,root,chosen,threats) end
     local opponent,distance=chosen and chosen.Root,chosen and chosen.Distance
     if not opponent then return false,"No known opposing Murderer or Sheriff within 60 studs" end
     local ownSpeed=stylePlanarSpeed(root.AssemblyLinearVelocity)
@@ -19773,9 +19894,42 @@ function State.StartJuke(automatic,preferredRoot,knownThreats)
         escape.Clearance,roleFor(player)=="Murderer" and "Sheriff" or "Murderer")
     return true,style.Status
 end
-function State.StartTrickshot(automatic,preferredRoot)
+-- A flip or multi-spin in the air. Y launches you and shoots or throws half way through; a jump of your own only gets the trick.
+local function startCrazyTrick(automatic,char,hum,root,airTime)
+    local up,air,height
+    if automatic then
+        air,height=airTime,6
+    else
+        local params=RaycastParams.new()
+        params.FilterType=Enum.RaycastFilterType.Exclude
+        params.FilterDescendantsInstances={char}
+        params.RespectCanCollide=true
+        local roof=workspace:Raycast(root.Position,Vector3.new(0,20,0),params)
+        up,air,height=styleTrickLaunch(roof and roof.Distance or 20,workspace.Gravity)
+        if not up then return false,"Not enough room above you" end
+    end
+    local duration=air*0.86
+    local trick=stylePickTrick(height,duration,style.LastTrick,math.random())
+    if not trick then return false,"Not enough air time" end
+    local look=root.CFrame.LookVector
+    local now=os.clock()
+    style.LastStart,style.LastTrick=now,trick.Name
+    style.Active={Kind="Trickshot",Crazy=true,Character=char,Humanoid=hum,Root=root,Started=now,Automatic=automatic==true,
+        Duration=duration,Launch=up,Up=up,Height=height,Round=1,Trick=trick,Axis=Vector3.new(trick.X,trick.Y,trick.Z).Unit,
+        Base=CFrame.Angles(0,math.atan2(-look.X,-look.Z),0),PreviousAutoRotate=hum.AutoRotate}
+    hum.AutoRotate=false
+    if up then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    style.Trickshots+=1
+    style.LastSpinDuration=duration
+    style.Status=trick.Name
+    return true,style.Status
+end
+function State.StartTrickshot(automatic,preferredRoot,airTime)
     local char,hum,root=startAllowed()
     if char==false then return false,hum end
+    if State.Config.StyleSpeedPreset=="Crazy" and (not automatic or airTime) then
+        return startCrazyTrick(automatic,char,hum,root,airTime)
+    end
     if automatic and roleFor(player)=="Murderer" and preferredRoot then
         local selected=Players:GetPlayerFromCharacter(preferredRoot.Parent)
         local role=selected and roleFor(selected)
@@ -19830,8 +19984,8 @@ function State.GetStyleMoveSnapshot()
             Storage=State.LearningStorage and State.LearningStorage.Status or "Session-only"}}
 end
 function State.SetStyleSpeedPreset(preset)
-    if preset~="Adaptive" and preset~="Fast" and preset~="Smooth" then
-        return false,"Choose Adaptive, Fast or Smooth"
+    if preset~="Crazy" and preset~="Adaptive" and preset~="Fast" and preset~="Smooth" then
+        return false,"Choose Crazy, Adaptive, Fast or Smooth"
     end
     State.Config.StyleSpeedPreset=preset
     return true
@@ -19875,7 +20029,7 @@ connect(RunService.Heartbeat,function()
     end
     if #threats==0 or not style.Focused or style.Active
         or not (State.Config.AutoJuke or State.Config.AutoTrickshot)
-        or now-style.LastStart<1.2 or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()
+        or now-style.LastStart<(State.Config.StyleSpeedPreset=="Crazy" and 0.9 or 1.2) or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()
         or (State.MobileUI and (State.MobileUI.MenuOpen or now<(State.MobileUI.InputUntil or 0))) then return end
     local weapon="None"
     for _,kind in ipairs({"Gun","Knife"}) do
@@ -19913,7 +20067,7 @@ connect(RunService.Heartbeat,function()
     -- Do not trade a nearby emergency dodge for a cosmetic spin, even while
     -- the juke cooldown is active or another distant opponent is on screen.
     if not State.Config.AutoTrickshot or close>0
-        or weapon=="None" or hum.FloorMaterial~=Enum.Material.Air then return end
+        or (weapon=="None" and preset~="Crazy") or hum.FloorMaterial~=Enum.Material.Air then return end
     local camera=workspace.CurrentCamera
     if not camera then return end
     local params=RaycastParams.new()
@@ -19928,6 +20082,11 @@ connect(RunService.Heartbeat,function()
     local floorClearance=math.max(0,root.Position.Y-downward.Position.Y
         -(hum.HipHeight+root.Size.Y*0.5))
     local remainingAirTime=styleRemainingAirTime(verticalSpeed,gravity,floorClearance)
+    if preset=="Crazy" then
+        if verticalSpeed>0 and now-style.LastAutoTrickshot>=styleAutoCooldown("Trickshot",0,preset)
+            and State.StartTrickshot(true,nil,remainingAirTime) then style.LastAutoTrickshot=now end
+        return
+    end
     local mouse=UIS.MouseBehavior==Enum.MouseBehavior.LockCenter
         and camera.ViewportSize*0.5 or UIS:GetMouseLocation()
     for _,threat in ipairs(threats) do
@@ -19959,8 +20118,54 @@ connect(RunService.Heartbeat,function()
         end
     end
 end)
--- Apply the juke before physics, after Roblox's native input has been sampled.
-connect(RunService.Stepped,function()
+local function stepCrazyJuke(active,now)
+    if now>=active.NextLeg then
+        if active.Leg>=crazyJuke.Legs then State.StopStyleMove("Juke finished"); return end
+        local direction=crazyDash(active)
+        if not direction then State.StopStyleMove("Juke stopped: no free floor left"); return end
+        active.Dash,active.Leg,active.NextLeg=direction,active.Leg+1,now+crazyJuke.Leg
+        active.Hop=active.Leg%2==0 and active.Humanoid.FloorMaterial~=Enum.Material.Air and crazyJuke.Hop or nil
+    end
+    local root,dash=active.Root,active.Dash*crazyJuke.Speed
+    root.AssemblyLinearVelocity=Vector3.new(dash.X,active.Hop or root.AssemblyLinearVelocity.Y,dash.Z)
+    active.Hop=nil
+    root.CFrame=CFrame.new(root.Position)*active.Base*CFrame.Angles(0,(now-active.Started)/active.Duration*math.pi*4,0)
+    root.AssemblyAngularVelocity=Vector3.zero
+    active.Humanoid:Move(active.Dash,false)
+end
+local function stepCrazyTrick(active,now)
+    local root,elapsed=active.Root,now-active.Started
+    local portion=math.clamp(elapsed/active.Duration,0,1)
+    if active.Launch then
+        local velocity=root.AssemblyLinearVelocity
+        root.AssemblyLinearVelocity=Vector3.new(velocity.X,active.Launch,velocity.Z)
+        active.Launch=nil
+    end
+    root.CFrame=CFrame.new(root.Position)*active.Base*CFrame.fromAxisAngle(active.Axis,math.pi*2*active.Trick.Turns*portion)
+    root.AssemblyAngularVelocity=Vector3.zero
+    -- A knife throw charges for a second, so it starts right away. A shot waits for the middle of the trick.
+    local knife=active.Character:FindFirstChild("Knife")
+    if not active.Automatic and not active.Fired and (knife or portion>=0.4) and now>=(active.NextFire or 0) then
+        active.NextFire=now+0.05
+        active.Fired=State.FireTrickshot()
+    end
+    local record=portion>=1 and active.Fired and active.Round<3 and knife and State.WeaponHandlers[knife]
+    if record and record.Charging then
+        -- Still charging: go straight into another trick, so the knife leaves in the air.
+        local trick=stylePickTrick(active.Height,active.Duration,active.Trick.Name,math.random())
+        active.Trick,active.Axis=trick,Vector3.new(trick.X,trick.Y,trick.Z).Unit
+        active.Started,active.Launch,active.Round=now,active.Up,active.Round+1
+        style.LastTrick=trick.Name
+        style.Trickshots+=1
+        active.Humanoid:ChangeState(Enum.HumanoidStateType.Jumping)
+        return
+    end
+    if portion>=1 or (elapsed>0.15 and active.Humanoid.FloorMaterial~=Enum.Material.Air) then
+        State.StopStyleMove(active.Trick.Name..(active.Fired and ", "..active.Fired or ""))
+    end
+end
+-- After Roblox's own input and before physics. A walk command sent on Stepped comes too late: the character stays where it is.
+connect(RunService.RenderStepped,function()
     local active=style.Active
     if not active then return end
     if not State.Running or player.Character~=active.Character or active.Humanoid.Health<=0
@@ -19968,13 +20173,15 @@ connect(RunService.Stepped,function()
         or UIS:GetFocusedTextBox() or (State.Invis and State.Invis.Active)
         or (State.Fling and State.Fling.Active)
         or (State.KnifeDodge and (State.KnifeDodge.Direction or State.KnifeDodge.TeleportBusy))
-        or (active.Kind=="Trickshot" and active.Automatic
+        or (active.Kind=="Trickshot" and active.Automatic and not active.Crazy
             and active.Humanoid.FloorMaterial~=Enum.Material.Air) then
         State.StopStyleMove("Style move cancelled")
         return
     end
     local elapsed=os.clock()-active.Started
-    if active.Kind=="Juke" then
+    if active.Crazy then
+        if active.Kind=="Juke" then stepCrazyJuke(active,os.clock()) else stepCrazyTrick(active,os.clock()) end
+    elseif active.Kind=="Juke" then
         local phase=styleJukePhase(elapsed,active.Pattern,active.Duration)
         if not phase then State.StopStyleMove("Juke finished")
         else
@@ -22596,7 +22803,7 @@ function State.IsGhostMurderer(char)
     local row=State.GameContext.Data(owner)
     if not row or row.Role~="Murderer" then return false end
     local mode=State.GameContext.Mode()
-    if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode" then return false end
+    if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode" and mode~="ToyShop" then return false end
     local hidden,visible=0,0
     for _,name in ipairs({"UpperTorso","Torso","LowerTorso","Head"}) do
         local part=char:FindFirstChild(name)
@@ -26466,65 +26673,6 @@ end
 
 do
 -- Bounded, paired blade-touch requests. Sending either request is not proof of damage.
-local installAuraTouch=function(C)
-    local State,player=C.State,C.Player
-    local clock=C.Clock or os.clock
-    local pending={}
-    local report={Available=type(C.Touch)=="function",Begins=0,Ends=0,Errors=0,Pending=0,Status="Idle"}
-    State.AuraTouch=report
-    local function finish(record,pair)
-        if pending[record]~=pair then return true end
-        local ok,why=pcall(C.Touch,pair.Handle,pair.Hit,1)
-        if ok then
-            pending[record]=nil; report.Pending-=1; report.Ends+=1
-            report.Status="Touch ended; damage unconfirmed"
-        else
-            report.Errors+=1; report.Status="Touch cleanup failed: "..tostring(why)
-        end
-        return ok,why
-    end
-    function State.FlushAuraTouches(record)
-        local success=true
-        if record then
-            local pair=pending[record]
-            if pair then success=finish(record,pair) end
-        else
-            for owner,pair in pairs(pending) do
-                if not finish(owner,pair) then success=false end
-            end
-        end
-        return success,report.Status
-    end
-    function State.TryAuraTouch(record,hit)
-        if not report.Available then report.Status="Touch API unavailable; contact remote only"; return false end
-        if not State.Running or not record.AuraStab or not State.CanAuraContact or not State.CanAuraContact()
-            or clock()>record.StabbingUntil then return false end
-        local target=record.StabTarget
-        local char=target and target.Character
-        local own=player.Character
-        local handle=record.Item and record.Item:FindFirstChild("Handle")
-        if not own or record.Item.Parent~=own or not handle or not handle:IsA("BasePart")
-            or not hit or not hit:IsA("BasePart") or not char or not hit:IsDescendantOf(char)
-            or State.IsPlayerExcluded(target) then return false end
-        -- One outstanding pair per weapon; failed cleanup cannot create an unbounded backlog.
-        if pending[record] then report.Status="Waiting for previous touch cleanup"; return false end
-        if record.AuraTouchWindow==record.StabbingUntil then return false end
-        local pair={Handle=handle,Hit=hit}
-        pending[record]=pair; report.Pending+=1
-        record.AuraTouchWindow=record.StabbingUntil
-        -- Reserve the pair before begin: native Touched may re-enter the contact reporter.
-        local ok,why=pcall(C.Touch,handle,hit,0)
-        if ok then report.Begins+=1; report.Status="Touch requested; damage unconfirmed"
-        else report.Errors+=1; report.Status="Touch begin failed: "..tostring(why) end
-        -- End even after a partial begin error, cancellation, respawn or a replacement character.
-        local scheduled=pcall(C.Schedule,0.04,function() finish(record,pair) end)
-        if not scheduled then finish(record,pair) end
-        return ok
-    end
-    return report
-end
-
-installAuraTouch({State=State,Player=player,Touch=type(firetouchinterest)=="function" and firetouchinterest or nil,Schedule=task.delay})
 end
 local function reportStabContact(record, hit, source)
     -- Fling physically relocates the local blade. This must not be mistaken
@@ -26547,9 +26695,6 @@ local function reportStabContact(record, hit, source)
         end
     end
     if not ready(record) or os.clock() > record.StabbingUntil or not hit or not hit:IsA("BasePart") then return end
-    if record.AuraStab and (not State.CanAuraContact or not State.CanAuraContact()) then return end
-    local burst=source=="KillAllBurst"
-    if burst and (not record.AuraStab or not State.KillAll or not State.KillAll.Active) then return end
     record.StabContacts = record.StabContacts or {}
     if record.StabContacts[hit] then return end
     local ownRoot = player.Character:FindFirstChild("HumanoidRootPart")
@@ -26562,18 +26707,17 @@ local function reportStabContact(record, hit, source)
         local root = char and char:FindFirstChild("HumanoidRootPart")
         if other ~= player and root and not State.IsPlayerExcluded(other) and alive(other) and State.IsCombatTarget("Knife",other) and (not record.StabTarget or other == record.StabTarget) and hit:IsDescendantOf(char)
             and (hit.Transparency < 1 or (hit.Parent == char and bodyPartSet[hit.Name]))
-            and (root.Position - ownRoot.Position).Magnitude <= (record.AuraStab and State.GetKillAuraRange and State.GetKillAuraRange() or 7)
-            and (burst or clearPath(ownRoot.Position, hit.Position, char)) then
+            and (root.Position - ownRoot.Position).Magnitude <= (record.StabTarget and State.StabReach and State.StabReach()+4 or 7)
+            and clearPath(ownRoot.Position, hit.Position, char) then
             local events = record.Item:FindFirstChild("Events")
             local remote = events and events:FindFirstChild("HandleTouched")
             if remote then
                 record.StabContactFailures=record.StabContactFailures or {}
                 if (record.StabContactFailures[hit] or 0)>=2 then return end
                 record.StabContacts[hit] = true
-                local touched=record.AuraStab and State.TryAuraTouch and State.TryAuraTouch(record,hit) or false
                 local sent,why=pcall(function() remote:FireServer(hit) end)
                 State.LastStabContact = {Target=other.Name,Part=hit.Name,Source=source,
-                    TouchRequested=touched,RemoteSent=sent,DamageConfirmed=false,Error=not sent and tostring(why) or nil}
+                    RemoteSent=sent,DamageConfirmed=false,Error=not sent and tostring(why) or nil}
                 if not sent then
                     record.StabContacts[hit]=nil
                     record.StabContactFailures[hit]=(record.StabContactFailures[hit] or 0)+1
@@ -26591,7 +26735,7 @@ local function scanStabContacts(record)
         record.BladeFrame,record.BladeTime=nil,nil
         return
     end
-    if (not State.Config.StabSweep and not record.AuraStab) or record.Kind ~= "Knife" or not ready(record)
+    if not State.Config.StabSweep or record.Kind ~= "Knife" or not ready(record)
         or os.clock() > record.StabbingUntil then
         record.BladeFrame,record.BladeTime=nil,nil
         return
@@ -26645,7 +26789,7 @@ local function scanWeaponContacts()
     for _,record in pairs(State.WeaponHandlers) do
         -- Inactive guns and idle knives need no expensive per-frame pcall/sweep.
         -- A completed stab still gets one final pass to clear its saved blade frame.
-        if record.Kind=="Knife" and (record.BladeFrame or record.AuraStab
+        if record.Kind=="Knife" and (record.BladeFrame
             or now<=(record.StabbingUntil or 0))
             and (not record.NextBladeScanRetryAt or now>=record.NextBladeScanRetryAt) then
             local ok=pcall(scanStabContacts,record)
@@ -26659,6 +26803,10 @@ local function scanWeaponContacts()
     end
 end
 -- Select one nearby body point for a manual click; no automatic attack loop.
+-- How far a stab of yours reaches. The server takes a contact at any distance, so this is only what you choose.
+function State.StabReach()
+    return State.Config.HitboxExtend and State.Config.HitboxRange or 6.5
+end
 function State.SelectStabAssistTarget(onScreenOnly,automated)
     if (not automated and not State.Config.StabAssist) or not State.CanUseCombatWeapon("Knife") then return nil end
     local ownRoot = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
@@ -26670,7 +26818,7 @@ function State.SelectStabAssistTarget(onScreenOnly,automated)
         if other ~= player and root and alive(other) and not State.IsPlayerExcluded(other)
             and State.IsCombatTarget("Knife",other) then
             local distance = (root.Position - ownRoot.Position).Magnitude
-            if distance <= 6.5 and (not bestDistance or distance < bestDistance) then
+            if distance <= State.StabReach() and (not bestDistance or distance < bestDistance) then
                 for _, name in ipairs({"UpperTorso", "Torso", "Head", "LowerTorso"}) do
                     local part = char:FindFirstChild(name)
                     if part and part:IsA("BasePart") and (not onScreenOnly or State.IsAimPointOnScreen(part.Position,char))
@@ -26713,7 +26861,6 @@ local function stabKnife(record, preferred)
         return false
     end
     record.StabTarget = preferred
-    record.AuraStab = false
     record.TriggerbotStab = false
     record.TriggerbotStabCancelled = false
     record.AutoSelectedThrow=nil
@@ -27495,7 +27642,6 @@ local function startThrow(record, preferred, strict, canRelease, direct)
         State.Stats.SkippedKnifeThrows += 1
         knifeFeedback("No clear throw target"); return false
     end
-    record.KillAllThrow=nil
     record.Charging=true
     record.ThrowToken+=1
     local token=record.ThrowToken
@@ -27504,7 +27650,6 @@ local function startThrow(record, preferred, strict, canRelease, direct)
     record.ThrowTargetUserId=chargedTarget and chargedTarget.UserId
     record.LastThrow=os.clock()
     record.StabbingUntil=0
-    record.AuraStab=false
     local sent=false
     local magicScan
     State.KnifeFeedback=nil
@@ -28287,6 +28432,35 @@ connect(UIS.InputBegan, function(input, processed)
         startThrow(record)
     end
 end)
+-- Called during a trick on Y. Takes whoever you look at most among the opponents with a clear line to you, on screen or
+-- not. With magic on it takes the nearest one, walls or not.
+function State.TrickTarget(kind,magic)
+    if magic then return State.NearestOpponent and State.NearestOpponent(kind) end
+    local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    local camera=workspace.CurrentCamera
+    if not root or not camera then return nil end
+    local best,bestFacing
+    for _,other in ipairs(Players:GetPlayers()) do
+        local part=other~=player and alive(other) and other.Character:FindFirstChild("HumanoidRootPart")
+        if part and not State.IsPlayerExcluded(other) and State.IsCombatTarget(kind,other)
+            and clearPath(root.Position,part.Position,other.Character) then
+            local facing=camera.CFrame.LookVector:Dot((part.Position-camera.CFrame.Position).Unit)
+            if not best or facing>bestFacing then best,bestFacing=other,facing end
+        end
+    end
+    return best
+end
+function State.FireTrickshot()
+    local item=equippedWeapon()
+    local record=item and State.WeaponHandlers[item]
+    if not record or not item.Enabled or mobileBlocked() then return nil end
+    local gun=record.Kind=="Gun"
+    local magic=(gun and State.Config.TargetSideShot or not gun and State.Config.KnifeTargetSideShot)==true
+    local target=State.TrickTarget(record.Kind,magic)
+    if not target then return nil end
+    if gun then return sendGun(record,target,true,false,magic)==true and "shot" or nil end
+    return startThrow(record,target,true,nil,magic) and "knife thrown" or nil
+end
 connect(UIS.TouchTapInWorld, function(_, processed)
     if processed or mobileBlocked() then return end
     local item = equippedWeapon()
@@ -28585,10 +28759,6 @@ installSeatVisibility({State=State,Player=player,Workspace=workspace,RunService=
         if State.StopGunPickup then
             local ok,message=State.StopGunPickup(); if ok==false then error(message) end
         end
-        if State.CancelKillAuraContacts then
-            local ok,message=State.CancelKillAuraContacts("Paused while invisibility prepares")
-            if not ok then error(message) end
-        end
         if State.StopAutoAttack then State.StopAutoAttack("Paused for invisibility") end
         if State.StopKnifeDodge then State.StopKnifeDodge("Paused for invisibility") end
         if State.CancelFlingReturn then State.CancelFlingReturn() end
@@ -28603,7 +28773,8 @@ end
 local colors = {Sheriff = Color3.fromRGB(55, 145, 255),Hero=Color3.fromRGB(55,145,255),
     Innocent = Color3.fromRGB(65, 235, 105), Murderer = Color3.fromRGB(255, 55, 65),
     Zombie=Color3.fromRGB(125,210,45),Survivor=Color3.fromRGB(55,160,255),
-    Freezer=Color3.fromRGB(150,220,250),Runner=Color3.fromRGB(65,235,105),Unknown=Color3.fromRGB(190,195,210)}
+    Freezer=Color3.fromRGB(150,220,250),Runner=Color3.fromRGB(65,235,105),
+    ["Red Team"]=Color3.fromRGB(255,70,75),["Blue Team"]=Color3.fromRGB(55,145,255),Unknown=Color3.fromRGB(190,195,210)}
 local visualFolder = Instance.new("Folder")
 visualFolder.Name = "MM2AssistVisuals"
 visualFolder.Parent = workspace
@@ -29678,171 +29849,119 @@ installGunPickup({State=State,Player=player,Touch=type(firetouchinterest)=="func
     end})
 end
 do
--- Experimental: touches and respawns are requests; only the server controls votes.
+-- The server counts a vote for every new character that stands on a pad, and keeps it after that character is gone.
+-- So: stand on the pad just long enough to be seen there, respawn, and again until the vote closes.
 local installMapVoteRepeat=function(C)
     local State=C.State
     local clock=C.Clock or os.clock
-    local report={Status="Off",Phase="Idle",Respawns=0,Touches=0,ObservedIncrease=0,MaxRespawns=3,
-        ActivePads=0,Pads=0,Layout="Unavailable",MetadataSource="Unavailable",Detection="None"}
+    local HOLD,WINDOW,RESPAWN_LIMIT=C.Hold or .12,14.2,6
+    local report={Status="Off",Phase="Idle",Respawns=0,Votes=0,ActivePads=0,Pads=0,
+        Layout="Unavailable",MetadataSource="Unavailable",Detection="None"}
     State.MapVote=report
     State.Config.MapVoteRepeat=false
-    local selected,contact,nextTick,armed
+    local selected,openedAt,armed,nextTick
     local hooks={}
-    local function cleanup()
-        if not contact then return true end
-        local r=contact
-        local ended=not r.Began or r.Ended
-        if not ended then ended=pcall(C.Touch,r.Root,r.Pad,1); r.Ended=ended end
-        if ended then contact=nil; return true end
-        report.Status="Vote cleanup incomplete  ·  switch off again to retry"
-        return false
-    end
     function State.StopMapVoteRepeat(message)
         State.Config.MapVoteRepeat=false
-        armed=false
-        selected=nil; report.Phase="Idle"
+        armed,selected=false,nil
+        report.Phase,report.Status="Idle",message or "Off"
         for pad,hook in pairs(hooks) do hook:Disconnect(); hooks[pad]=nil end
-        local ok=cleanup()
-        if ok then report.Status=message or "Off" end
-        return ok,report.Status
+        return true,report.Status
     end
     function State.SetMapVoteRepeat(enabled)
         if not enabled then return State.StopMapVoteRepeat() end
-        if not cleanup() then return false,report.Status end
-        if not State.Running then
-            State.Config.MapVoteRepeat=false
-            report.Status="Script is unloaded"
-            return false,report.Status
-        end
-        if armed then return true,report.Status end
-        armed=true
+        if not State.Running then return State.StopMapVoteRepeat("Script is unloaded") and false,report.Status end
         State.Config.MapVoteRepeat=true
-        selected=nil
-        report.Respawns,report.Touches,report.ObservedIncrease=0,0,0
-        report.Detection="None"
-        report.Phase,report.Status="Armed","Step on a map pad during voting  ·  up to 3 respawns"
+        if not armed then
+            armed,selected=true,nil
+            report.Respawns,report.Votes,report.Detection=0,0,"None"
+            report.Phase,report.Status="Armed","Step on a map pad during voting"
+        end
         return true,report.Status
     end
     function State.GetMapVoteSnapshot()
-        return {Enabled=State.Config.MapVoteRepeat==true,Phase=report.Phase,Status=report.Status,
-            Respawns=report.Respawns,Touches=report.Touches,ObservedIncrease=report.ObservedIncrease,
-            MaxRespawns=report.MaxRespawns,ActivePads=report.ActivePads,Pads=report.Pads,Layout=report.Layout,MetadataSource=report.MetadataSource,
-            Detection=report.Detection}
+        local copy={Enabled=State.Config.MapVoteRepeat==true}
+        for key,value in pairs(report) do copy[key]=value end
+        return copy
     end
-    local function findPad(pad)
-        for _,entry in ipairs(C.ReadPads()) do if entry.Pad==pad then return entry end end
+    local function findPad(entries,pad)
+        for _,entry in ipairs(entries) do if entry.Pad==pad then return entry end end
     end
     function State.SelectMapVote(pad,source)
-        if not State.Running or not State.Config.MapVoteRepeat then return false end
-        local entry=findPad(pad)
+        if not State.Running or not State.Config.MapVoteRepeat or selected and selected.Pad==pad then return false end
+        local entry=findPad(C.ReadPads(),pad)
         if not entry or not entry.Voting or not entry.Map then return false end
         local blocked=C.Blocked()
-        if blocked then report.Status="Vote detected  ·  "..(type(blocked)=="string" and blocked or "character/input conflict"); return false end
-        if selected and selected.Pad==pad and selected.Map==entry.Map then return true end
-        if not cleanup() then State.StopMapVoteRepeat(); return false end
-        selected={Pad=pad,Map=entry.Map,InitialVotes=entry.Votes,BeforeTouch=entry.Votes,
-            ReadyAt=clock()+1,Initial=true}
-        report.Detection=source or "Manual"
-        report.Phase,report.Status="Observing","Selected "..entry.Name.."  ·  waiting before respawn"
+        if blocked then report.Status="Waiting: "..tostring(blocked); return false end
+        local char=C.Character()
+        selected={Pad=pad,Map=entry.Map,Name=entry.Name,Since=clock(),Character=char,Votes=math.max(0,entry.Votes-1)}
+        report.Respawns,report.Votes,report.Detection=0,0,source or "Manual"
+        report.Phase,report.Status="OnPad","Voting for "..tostring(entry.Name)
         return true
     end
-    local function step()
-        if not State.Running then State.StopMapVoteRepeat("Unloaded"); return end
-        if not State.Config.MapVoteRepeat then
-            if armed or selected or contact then State.StopMapVoteRepeat() end
-            return
-        end
-        local now=clock()
+    local function step(now)
         local entries,seen=C.ReadPads(),{}
+        report.ActivePads,report.Pads=0,#entries
+        report.Layout=entries[1] and entries[1].Layout or "Unavailable"
+        report.MetadataSource=entries[1] and entries[1].Source or "Unavailable"
         for _,entry in ipairs(entries) do
-            seen[entry.Pad]=true
-            if not hooks[entry.Pad] then
-                local pad=entry.Pad
-                hooks[pad]=C.Watch(pad.Touched,function(hit)
-                    if C.OwnTouch(hit) then State.SelectMapVote(pad,"Touch") end
-                end)
+            local pad=entry.Pad
+            seen[pad]=true
+            if entry.Voting and entry.Map then report.ActivePads+=1 end
+            if not hooks[pad] then
+                hooks[pad]=C.Watch(pad.Touched,function(hit) if C.OwnTouch(hit) and not selected then State.SelectMapVote(pad,"Touch") end end)
             end
         end
         for pad,hook in pairs(hooks) do if not seen[pad] then hook:Disconnect(); hooks[pad]=nil end end
-        report.ActivePads=0
-        report.Pads=#entries
-        report.Layout=entries[1] and entries[1].Layout or "Unavailable"
-        report.MetadataSource=entries[1] and entries[1].Source or "Unavailable"
-        for _,entry in ipairs(entries) do if entry.Voting and entry.Map then report.ActivePads+=1 end end
+        if report.ActivePads==0 then openedAt=nil else openedAt=openedAt or now end
+        local entry=selected and findPad(entries,selected.Pad)
+        if selected and (not entry or not entry.Voting or entry.Map~=selected.Map) then
+            report.Phase,report.Status="Armed",("%d votes for %s"):format(report.Votes,tostring(selected.Name))
+            selected=nil
+            return
+        end
         if not selected then
             local blocked=C.Blocked()
-            if #entries==0 then report.Status="Voting pads unavailable  ·  waiting for lobby"
-            elseif report.ActivePads==0 then report.Status="Waiting for map voting to open"
-            elseif blocked then report.Status="Waiting  ·  "..(type(blocked)=="string" and blocked or "character/input conflict")
-            else report.Status="Voting is open  ·  step on your chosen map pad" end
-            if C.OnPad and not blocked then
-                for _,entry in ipairs(entries) do
-                    if entry.Voting and entry.Map and C.OnPad(entry.Pad) then
-                        State.SelectMapVote(entry.Pad,"Position"); break
-                    end
+            if report.ActivePads==0 then
+                if report.Votes==0 then report.Status=#entries==0 and "Waiting for the lobby" or "Waiting for map voting to open" end
+            elseif blocked then report.Status="Waiting: "..tostring(blocked)
+            else
+                report.Status="Voting is open, step on your map"
+                for _,open in ipairs(entries) do
+                    if open.Voting and open.Map and C.OnPad(open.Pad) then State.SelectMapVote(open.Pad,"Position"); break end
                 end
             end
             return
         end
-        local r,entry=selected,findPad(selected.Pad)
-        if not entry or not entry.Voting or entry.Map~=r.Map then
-            State.StopMapVoteRepeat("Voting ended or maps changed  ·  stopped"); return
-        end
-        report.ObservedIncrease=math.max(0,entry.Votes-r.InitialVotes)
-        local blocked=C.Blocked()
-        if blocked then State.StopMapVoteRepeat("Stopped  ·  "..(type(blocked)=="string" and blocked or "character/input conflict")); return end
+        report.Votes=math.max(report.Votes,entry.Votes-selected.Votes)
+        report.Status=("%d votes for %s"):format(report.Votes,tostring(entry.Name))
         local char,hum,root=C.Character()
-        if report.Phase=="Touching" then
-            if char~=r.Character or not hum or hum.Health<=0 then State.StopMapVoteRepeat("Character changed during vote touch"); return end
-            if now<r.ReadyAt then return end
-            if not cleanup() then State.StopMapVoteRepeat(); return end
-            report.Phase="Observing"; r.ReadyAt=now+2
-            report.Status="Returned to selected voting pad  ·  waiting for server count"
-        elseif report.Phase=="AwaitRespawn" then
-            if now>r.Deadline then State.StopMapVoteRepeat("Respawn not observed within 12 seconds  ·  stopped"); return end
-            if char==r.OldCharacter or not hum or hum.Health<=0 or not root then return end
-            r.Character,r.ReadyAt=char,now+.35; report.Phase="SpawnReady"
-        elseif report.Phase=="SpawnReady" then
-            if char~=r.Character or not hum or hum.Health<=0 or not root then State.StopMapVoteRepeat("New character unavailable  ·  stopped"); return end
-            if now<r.ReadyAt then return end
-            r.BeforeTouch=entry.Votes
-            local touch={Pad=r.Pad,Root=root}
-            contact=touch
-            local ok=pcall(function()
-                C.ApproachPad(root,r.Pad)
-                if type(C.Touch)=="function" then
-                    touch.Began=true -- An API can throw after beginning contact; always pair it.
-                    C.Touch(root,r.Pad,0)
-                end
-            end)
-            if not ok then State.StopMapVoteRepeat("Vote touch failed  ·  stopped"); return end
-            report.Touches+=1; report.Phase="Touching"; r.ReadyAt=now+.25
-        elseif report.Phase=="Observing" then
-            if now<r.ReadyAt then return end
-            if not r.Initial and entry.Votes<=r.BeforeTouch then
-                State.StopMapVoteRepeat("No additional server vote count observed  ·  stopped"); return
+        if report.Phase=="Respawning" then
+            if char==selected.Character or not root or not hum or hum.Health<=0 then
+                if now-selected.Since>RESPAWN_LIMIT then State.StopMapVoteRepeat("Stopped: no new character after the respawn") end
+                return
             end
-            if report.Respawns>=report.MaxRespawns then State.StopMapVoteRepeat("3 respawn attempts complete  ·  stopped"); return end
-            if not char or not hum or hum.Health<=0 or not root then State.StopMapVoteRepeat("Living lobby character required  ·  stopped"); return end
-            r.Initial=false; r.OldCharacter=char; r.Deadline=now+12
-            report.Respawns+=1; report.Phase="AwaitRespawn"
-            report.Status="Respawn requested ("..report.Respawns.."/3)  ·  waiting for a new character"
-            local ok=pcall(C.Reset,hum,char)
-            if not ok then State.StopMapVoteRepeat("Respawn request failed  ·  stopped") end
+            selected.Character,selected.Since=char,now
+            report.Phase="OnPad"
         end
+        if not root or not hum or hum.Health<=0 then return end
+        if char~=selected.Character then selected.Character,selected.Since=char,now end
+        C.ApproachPad(root,selected.Pad)
+        if now-selected.Since<HOLD or now-openedAt>=WINDOW then return end
+        report.Respawns+=1
+        report.Phase,selected.Since="Respawning",now
+        C.Reset(hum,char)
     end
     C.Connect(C.Heartbeat,function()
+        if not State.Running then if armed then State.StopMapVoteRepeat("Unloaded") end return end
+        if not State.Config.MapVoteRepeat then if armed then State.StopMapVoteRepeat() end return end
         local now=clock()
-        if now<(nextTick or 0) then return end
-        local ok=pcall(step)
-        if not ok then State.StopMapVoteRepeat("Map vote error  ·  stopped") end
-        nextTick=now+(report.Phase=="Touching" and .05 or .25)
+        if not selected and now<(nextTick or 0) then return end
+        nextTick=now+.1
+        local ok,why=pcall(step,now)
+        if not ok then State.StopMapVoteRepeat("Stopped: "..tostring(why)) end
     end)
-    function State.DestroyMapVoteRepeat()
-        local ok,message=State.StopMapVoteRepeat("Unloaded")
-        if ok then for pad,hook in pairs(hooks) do hook:Disconnect(); hooks[pad]=nil end end
-        return ok,message
-    end
+    State.DestroyMapVoteRepeat=function() return State.StopMapVoteRepeat("Unloaded") end
 end
 
 local function resetMapVoteCharacter(hum,char)
@@ -29895,7 +30014,6 @@ end
 
 installMapVoteRepeat({State=State,Heartbeat=RunService.Heartbeat,Connect=connect,
     Watch=function(signal,callback) return signal:Connect(callback) end,
-    Touch=type(firetouchinterest)=="function" and firetouchinterest or nil,
     ReadPads=function() return readMapVotePads(workspace) end,
     Character=function()
         local char=player.Character
@@ -29914,15 +30032,9 @@ installMapVoteRepeat({State=State,Heartbeat=RunService.Heartbeat,Connect=connect
     Blocked=function()
         local char=player.Character
         local root=char and char:FindFirstChild("HumanoidRootPart")
-        if GuiService.MenuIsOpen then return "Close the Roblox menu" end
-        if UIS:GetFocusedTextBox() then return "Finish typing" end
-        if State.MobileUI.MenuOpen then return "Close the script menu" end
-        if State.Fling and State.Fling.Active or State.FlingQueue and State.FlingQueue.Active then return "Stop fling" end
-        if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Invisibility is active" end
-        if State.Config.KillAura then return "Stop kill aura" end
-        if State.PlayerActions and State.PlayerActions.Enabled then return "Stop automatic attacks" end
-        if root and espInRoundArea(root.Position) then return "Waiting until you are in the lobby" end
-        if mobileBlocked() then return "Waiting for menu input to settle" end
+        if State.Fling and State.Fling.Active or State.FlingQueue and State.FlingQueue.Active then return "fling is running" end
+        if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "you are invisible" end
+        if root and espInRoundArea(root.Position) then return "you are in the round" end
     end,
     ApproachPad=function(root,pad)
         if State.ReleaseFly then State.ReleaseFly() end
@@ -29980,12 +30092,7 @@ function State.Destroy(hotReload)
     if State.StopGunPickup then local ok,message=State.StopGunPickup(); if ok==false then return false,message end end
     if State.DestroyMapVoteRepeat then local ok,message=State.DestroyMapVoteRepeat(); if ok==false then return false,message end end
     if State.StopGhostAppearance then local ok,message=State.StopGhostAppearance(); if ok==false then return false,message end end
-    if State.FlushAuraTouches and not State.FlushAuraTouches() then
-        warn("Unload stopped: blade touch cleanup incomplete; retry unload")
-        return false
-    end
     if State.StopKillAura then State.StopKillAura("Unloaded") end
-    if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
     if State.FakeLagWalk and State.FakeLagWalk.Stop then
         State.FakeLagWalk.Stop(true) -- Unloading must not erase the saved feature preference.
     end
@@ -30013,7 +30120,6 @@ function State.Destroy(hotReload)
     drainPendingGun("InterruptedByUnload")
     State.Running = false
     disableNativeGunHook()
-    if State.StopScreenESP then State.StopScreenESP() end
     if State.DestroyTacticalGuide then State.DestroyTacticalGuide() end
     if State.StopAutoAttack then State.StopAutoAttack("Unloaded") end
     if State.StopFling then State.StopFling("Unloaded; position restored") end
@@ -30124,8 +30230,8 @@ end
 do
 local installPerformancePreset=function(C)
     local State=C.State
-    local keys={"CleanVisuals","CompactHUD","StableBodyESP","AimMarker","ThreatWarning","TacticalGuide","LearnedSheriffGuide"}
-    local low={CleanVisuals=true,CompactHUD=true,StableBodyESP=false,AimMarker=false,ThreatWarning=false,TacticalGuide=false,LearnedSheriffGuide=false}
+    local keys={"CleanVisuals","CompactHUD","AimMarker","ThreatWarning","TacticalGuide","LearnedSheriffGuide"}
+    local low={CleanVisuals=true,CompactHUD=true,AimMarker=false,ThreatWarning=false,TacticalGuide=false,LearnedSheriffGuide=false}
     if State.Config.PerformancePreset~="Low effects" then State.Config.PerformancePreset="Balanced" end
     function State.GetBackgroundInterval(base)
         return base*(State.Config.PerformancePreset=="Low effects" and 2 or 1)
@@ -30707,10 +30813,9 @@ local installPlayerFling = function(C)
         BurstDuration = 0.55, SpinBurstDuration = 2.0, SpinSpeed = 50000, RecoveryDuration = 0.18,
         Attempts = 0, Requests = 0, Bursts = 0, Phase = "Idle", LaunchSpeed = 1100, LiftSpeed = 450,
         AdaptivePursuit = not State.Config or State.Config.FlingAdaptivePursuit ~= false,
-        Mode = State.Config and State.Config.FlingSpinContact and "Spin"
-            or (State.Config and State.Config.FlingDownward and "Downward" or "Outward")}
+        Mode = State.Config and State.Config.FlingSpinContact and "Spin" or "Outward"}
     if State.Config then
-        State.Config.FlingSpinContact, State.Config.FlingDownward = fling.Mode == "Spin", fling.Mode == "Downward"
+        State.Config.FlingSpinContact = fling.Mode == "Spin"
         State.Config.FlingAdaptivePursuit = fling.AdaptivePursuit
     end
     State.Fling = fling
@@ -30972,17 +31077,14 @@ local installPlayerFling = function(C)
         else describe(message or (record and "Fling stopped; returned to starting spot" or "Idle")) end
     end
     function State.SetFlingMode(mode)
-        if mode ~= "Spin" and mode ~= "Downward" and mode ~= "Outward" then return false, "Unknown fling mode" end
+        if mode ~= "Spin" and mode ~= "Outward" then return false, "Unknown fling mode" end
         if fling.Mode == mode then return true, fling.Status end
         if fling.Active then State.StopFling("Mode changed; previous position restored") end
         State.Config = State.Config or {}
-        State.Config.FlingDownward, State.Config.FlingSpinContact = mode == "Downward", mode == "Spin"
+        State.Config.FlingSpinContact = mode == "Spin"
         fling.Mode = mode
         describe(mode .. " contact selected; choose a target to start")
         return true, fling.Status
-    end
-    function State.SetFlingDownward(enabled)
-        return State.SetFlingMode(enabled and "Downward" or (fling.Mode == "Downward" and "Outward" or fling.Mode))
     end
     function State.SetFlingSpinContact(enabled)
         return State.SetFlingMode(enabled and "Spin" or (fling.Mode == "Spin" and "Outward" or fling.Mode))
@@ -31094,32 +31196,6 @@ local installPlayerFling = function(C)
         end
         if now < (record.NextPathCheck or 0) then return record.PathAvailable end
         record.NextPathCheck = now + 0.15
-        if record.Mode == "Downward" then
-            local offsets = {Vector3.new(0,1.55,0), Vector3.new(0.65,1.35,0), Vector3.new(-0.65,1.35,0),
-                Vector3.new(0,1.35,0.65), Vector3.new(0,1.35,-0.65)}
-            local overlap
-            if C.Workspace.GetPartBoundsInBox then
-                local excluded = {}
-                for _, p in ipairs(Players:GetPlayers()) do if p.Character then table.insert(excluded,p.Character) end end
-                overlap = OverlapParams.new()
-                overlap.FilterType, overlap.FilterDescendantsInstances = Enum.RaycastFilterType.Exclude, excluded
-                overlap.RespectCanCollide, overlap.CollisionGroup = true, "Default"
-            end
-            local first = math.floor((now - record.Started) / 0.15) % #offsets
-            for i = 0, #offsets - 1 do
-                local offset = offsets[(first + i) % #offsets + 1]
-                local blocked = overlap and #C.Workspace:GetPartBoundsInBox(
-                    CFrame.new(targetRoot.Position + offset), Vector3.new(3,4,3), overlap) > 0
-                if not blocked then
-                    record.ContactOffset, record.PathAvailable = offset, true
-                    fling.ContactPath = overlap and "overhead contact / floor penetration unconfirmed" or "overhead contact / geometry queries unavailable"
-                    return true
-                end
-            end
-            record.PathAvailable = false
-            fling.ContactPath = "overhead contact blocked by nearby geometry"
-            return false
-        end
         if not C.Workspace.Blockcast or not C.Workspace.GetPartBoundsInBox then
             record.PathAvailable = true
             fling.ContactPath = "geometry queries unavailable"
@@ -31192,7 +31268,7 @@ local installPlayerFling = function(C)
         spinner.RelativeTo = Enum.ActuatorRelativeTo.World
         spinner.MaxTorque = record.Mode == "Spin" and 1000000000 or 8000000
         spinner.AngularVelocity = record.Mode == "Spin" and Vector3.new(0,240,0)
-            or (record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160))
+            or Vector3.new(180,520,160)
         spinner.Parent = record.Root
         if record.Mode == "Spin" then
             -- Prevent the Humanoid controller from cancelling contact spin forces.
@@ -31204,7 +31280,7 @@ local installPlayerFling = function(C)
         record.Bursts = (record.Bursts or 0) + 1
         fling.Phase = "Launch"
         fling.Bursts += 1
-        describe((record.Mode == "Spin" and "Spin contact @" or (record.Mode == "Downward" and "Downward contact @" or "Launching @"))
+        describe((record.Mode == "Spin" and "Spin contact @" or "Launching @")
             .. record.Target.Name .. " / burst " .. record.Bursts .. " / until eliminated or stopped")
     end
     -- Re-orient the contact approach when a networked target changes its
@@ -31267,7 +31343,6 @@ local installPlayerFling = function(C)
         local side = Vector3.new(-direction.Z, 0, direction.X)
         local wiggle = math.sin(elapsed * 34) * 0.22
         local position = targetRoot.Position - direction * 1.15 + side * wiggle + Vector3.new(0, 0.1, 0)
-        if record.Mode == "Downward" then position = targetRoot.Position + record.ContactOffset end
         local inherited = finite(targetRoot.AssemblyLinearVelocity) and targetRoot.AssemblyLinearVelocity or Vector3.zero
         if inherited.Magnitude > 360 then inherited = inherited.Unit * 360 end
         if record.Mode == "Spin" then
@@ -31373,9 +31448,8 @@ local installPlayerFling = function(C)
             fling.SpinPulses = record.SpinPulses
         else
             record.Root.CFrame = CFrame.new(position) * CFrame.Angles(elapsed * 24, elapsed * 31, elapsed * 15)
-            record.Root.AssemblyAngularVelocity = record.Mode == "Downward" and Vector3.new(260,80,260) or Vector3.new(180,520,160)
-            record.Root.AssemblyLinearVelocity = (record.Mode == "Downward" and Vector3.new(0,-fling.LaunchSpeed,0)
-                or direction * fling.LaunchSpeed + Vector3.new(0,fling.LiftSpeed,0)) + inherited
+            record.Root.AssemblyAngularVelocity = Vector3.new(180,520,160)
+            record.Root.AssemblyLinearVelocity = direction * fling.LaunchSpeed + Vector3.new(0,fling.LiftSpeed,0) + inherited
         end
         record.ContactSteps = (record.ContactSteps or 0) + 1
         fling.ContactSteps = record.ContactSteps
@@ -31495,7 +31569,7 @@ local installPlayerFling = function(C)
             if C.StopWeaponActions then C.StopWeaponActions() end
             local now = clock()
             if not chooseContact(saved, targetRoot, now) then
-                recover(saved, now, (saved.Mode == "Downward" and "Waiting: overhead contact blocked" or "Waiting: no clear contact side near target") .. " | Stop remains available", 0.18, "Wall")
+                recover(saved, now, "Waiting: no clear contact side near target" .. " | Stop remains available", 0.18, "Wall")
                 return
             end
             beginBurst(saved, now)
@@ -31640,7 +31714,7 @@ local installPlayerFling = function(C)
                 recover(record, now, "Physics recovery: returned before retrying", 0.8, "Physics"); return
             end
             if not chooseContact(record, targetRoot, now) then
-                recover(record, now, (record.Mode == "Downward" and "Waiting: overhead contact blocked" or "Waiting: no clear contact side near target") .. " | Stop remains available", 0.18, "Wall"); return
+                recover(record, now, "Waiting: no clear contact side near target" .. " | Stop remains available", 0.18, "Wall"); return
             end
             if record.Phase == "Recover" then
                 -- Stabilize at the saved position between bursts; never chase a target into the void.
@@ -31882,10 +31956,6 @@ local installPlayerActions = function(C)
     function State.SetSelectedPlayer(id)
         id = tonumber(id)
         if id ~= actions.SelectedId and actions.Enabled then State.StopAutoAttack("Selection changed; enable auto attack for the new player") end
-        if id ~= actions.SelectedId and State.Config.KillAuraTargetMode=="Selected player only"
-            and State.KillAura and State.KillAura.Enabled and State.CancelKillAuraContacts then
-            State.CancelKillAuraContacts("Aura selected player changed")
-        end
         actions.SelectedId = id
     end
     function State.SetAutoAttack(enabled, id)
@@ -32058,750 +32128,206 @@ end
 
 do
 -- Murderer-only nearby stab automation; requests are not confirmed kills.
+-- The server takes a knife contact at any distance, through walls and without waiting for a swing. So the aura reports
+-- everyone in range in the same moment and never moves you.
 local installKillAura=function(C)
     local State,player=C.State,C.Player
     local clock=C.Clock or os.clock
-    local function knifeUser()
-        if C.CanUseWeapon then return C.CanUseWeapon("Knife") end
-        return C.RoleFor(player)=="Murderer"
-    end
-    local function eligible(target)
-        if C.IsTarget then return C.IsTarget("Knife",target) end
-        return C.RoleFor(target)~="Murderer"
-    end
-    local focused=true
-    local aura={Enabled=false,Status="Off",Attempts=0,Contacts=0,TargetId=nil,LastAttempt=-math.huge}
-    State.KillAura=aura
-    local batch={Active=false,Status="Kill all off",Attempts=0,Contacts=0,Bursts=0,Throws=0,Observed=0,Skipped=0,Index=1,Targets={}}
-    State.KillAll=batch
-    batch.History,batch.Reasons,batch.RetryTargets={},{},{}
+    local aura={Enabled=false,Status="Off",Contacts=0,Kills=0}
+    local batch={Active=false,Status="Kill all off",Total=0,Observed=0}
+    State.KillAura,State.KillAll=aura,batch
     State.Config.KillAura=false
-    if State.Config.AuraEquipKnife==nil then State.Config.AuraEquipKnife=true end
-    if State.Config.AuraRangedThrows==nil then State.Config.AuraRangedThrows=true end
-    -- Adaptive by default: ordinary stabs at close range, charged knife throws
-    -- at distance. Forced invisible reach reports are an optional experiment.
-    if State.Config.AuraInvisibleStabFirst==nil then State.Config.AuraInvisibleStabFirst=false end
+    local sent={} -- [player] = {Character, At, Tries}: contacts whose outcome is still open
+    local nextAt,lastEquip=0,-math.huge
     local function range(value)
         local n=tonumber(value)
-        return n and n==n and n>=1 and n<=1000 and n or nil
+        return n and n>=1 and n<=1000 and n or nil
     end
     State.Config.KillAuraRange=range(State.Config.KillAuraRange) or 1000
-    local function reach(value)
-        local n=tonumber(value)
-        return n and n==n and n>=1 and n<=1000 and n or nil
-    end
-    State.Config.AuraExtendedReach=State.Config.AuraExtendedReach~=false
-    State.Config.AuraReachRange=reach(State.Config.AuraReachRange) or 1000
-    function State.GetKillAuraRange()
-        -- Stationary hybrid's radius always means the actual user-selected
-        -- queue radius. Global unlimited target search must not silently
-        -- turn a 40-stud stationary aura into a 14,000-stud selection scan.
-        if batch.Active and batch.Mode=="Stationary hybrid" then
-            return reach(State.Config.AuraReachRange) or 1000
-        end
-        if State.Config.UnlimitedCombatRange then return COMBAT_QUERY_LIMIT end
-        return State.Config.AuraExtendedReach and (reach(State.Config.AuraReachRange) or 1000)
-            or (range(State.Config.KillAuraRange) or 1000)
-    end
-    function State.GetAuraContactPart(target,origin,forKillAll)
-        local char=target and target.Character
-        if not char then return nil end
-        for _,name in ipairs(C.BodyPartNames or {"UpperTorso","Torso","LowerTorso","Head"}) do
-            local part=char:FindFirstChild(name)
-            if part and part:IsA("BasePart") and (forKillAll and batch.Active or C.ClearPath(origin,part.Position,char)) then return part end
-        end
-    end
+    if State.Config.KillAuraTargetMode~="Selected player only" then State.Config.KillAuraTargetMode="All eligible" end
     local function refresh()
         if State.MobileUI and State.MobileUI.Refresh then pcall(State.MobileUI.Refresh) end
     end
-    if State.Config.KillAllMode~="Aimed throws" and State.Config.KillAllMode~="Stationary hybrid" then
-        State.Config.KillAllMode="Burst"
+    local function say(message)
+        aura.Status=message
+        if batch.Active then batch.Status=message end
     end
-    if State.Config.TargetPriority~="Sheriff first" and State.Config.TargetPriority~="Selected player" then State.Config.TargetPriority="Nearest" end
-    if State.Config.KillAuraTargetMode~="Selected player only" then State.Config.KillAuraTargetMode="All eligible" end
+    function State.SetKillAuraRange(value)
+        local n=range(value)
+        if not n then return false,"Aura range must be between 1 and 1000 studs" end
+        State.Config.KillAuraRange=n
+        return true,n
+    end
     function State.SetKillAuraTargetMode(value)
-        if value~="All eligible" and value~="Selected player only" then
-            return false,"Unknown Kill Aura target mode"
-        end
-        if State.Config.KillAuraTargetMode~=value then
-            State.Config.KillAuraTargetMode=value
-            State.CancelKillAuraContacts("Aura target mode updated")
-        end
-        aura.NextScanAt=nil
+        if value~="All eligible" and value~="Selected player only" then return false,"Unknown Kill Aura target mode" end
+        State.Config.KillAuraTargetMode=value
         refresh()
         return true,value
     end
-    function State.SetKillAllMode(value)
-        if value~="Burst" and value~="Aimed throws" and value~="Stationary hybrid" then
-            return false,"Unknown Kill all mode"
-        end
-        if value~=State.Config.KillAllMode and batch.Active then State.StopKillAll("Kill all stopped: mode changed") end
-        State.Config.KillAllMode=value
-        refresh(); return true,value
-    end
-    function State.SetTargetPriority(value)
-        if value~="Nearest" and value~="Sheriff first" and value~="Selected player" then return false,"Unknown target priority" end
-        State.Config.TargetPriority=value
-        aura.NextScanAt=nil
-        refresh(); return true,value
-    end
-    local function priority(target)
-        if State.Config.TargetPriority=="Sheriff first" then
-            local role=C.RoleFor(target)
-            return (role=="Sheriff" or role=="Hero") and 0 or 1
-        elseif State.Config.TargetPriority=="Selected player" then
-            return State.PlayerActions and State.PlayerActions.SelectedId==target.UserId and 0 or 1
-        end
-        return 0
-    end
-    local function better(target,distance,other,otherDistance)
-        if not other then return true end
-        local rank,otherRank=priority(target),priority(other)
-        return rank<otherRank or rank==otherRank and (distance<otherDistance
-            or distance==otherDistance and target.UserId<other.UserId)
-    end
-    local function reasons(entries)
-        local counts={}
-        for _,entry in ipairs(entries) do
-            if not entry.Done then
-                local reason=entry.Reason or "Waiting for first attempt"
-                counts[reason]=(counts[reason] or 0)+1
-            end
-        end
-        return counts
-    end
-    function State.GetRecentCombatRuns()
-        local copies,lines={},{}
-        for index,run in ipairs(batch.History) do
-            local copy={}
-            for key,value in pairs(run) do copy[key]=value end
-            copies[index]=copy
-            lines[index]=("%d. %s · %.1fs · %d contacts · %d observed · %d unresolved")
-                :format(index,copy.Mode,copy.Elapsed,copy.Contacts,copy.Observed,copy.Unresolved)
-        end
-        return copies,#lines>0 and table.concat(lines,"\n") or "No completed Kill all runs."
-    end
-    function State.GetCombatResults()
-        local stats=State.Stats or {}
-        local result={Active=batch.Active,Mode=batch.Mode or State.Config.KillAllMode,Priority=State.Config.TargetPriority,
-            Attempts=batch.Attempts,Contacts=batch.Contacts,Bursts=batch.Bursts,Throws=batch.Throws,Observed=batch.Observed,Skipped=batch.Skipped,
-            Unresolved=math.max(0,(batch.Total or 0)-batch.Observed-batch.Skipped),Elapsed=batch.Elapsed or 0,
-            GunRequests=stats.GunRequests or 0,GunReplies=stats.GunReplies or 0,GunRayHits=stats.GunTargetHits or 0,
-            GunUnconfirmed=stats.GunUnconfirmed or 0,Stabs=stats.StabRequests or 0,KnifeThrows=stats.KnifeRequests or 0,
-            KnifeContacts=stats.StabContactReports or 0,Reason=batch.Status,Reasons={}}
-        for reason,count in pairs(batch.Active and reasons(batch.Targets) or batch.Reasons) do result.Reasons[reason]=count end
-        local explanations={}
-        for reason,count in pairs(result.Reasons) do explanations[#explanations+1]=reason..": "..count end
-        table.sort(explanations)
-        result.Text=("Gun: %d requests · %d matched replies · %d ray hits · %d unanswered\nKnife: %d swings · %d throws · %d contacts\nKill all (%s): %d contact reports · %d bursts · %d throws started\nObserved eliminations: %d · Unresolved: %d · Skipped: %d\n%s\nObserved eliminations are not attributed kills. Requests do not prove damage.")
-            :format(result.GunRequests,result.GunReplies,result.GunRayHits,result.GunUnconfirmed,result.Stabs,result.KnifeThrows,
-                result.KnifeContacts,result.Mode,result.Contacts,result.Bursts,result.Throws,result.Observed,result.Unresolved,result.Skipped,result.Reason)
-        if #explanations>0 then result.Text..="\nUnresolved reasons · "..table.concat(explanations," · ") end
-        return result
-    end
-    local function cancel()
-        if C.CancelStab then
-            local ok,result,message=pcall(C.CancelStab)
-            if not ok then return false,tostring(result) end
-            if result==false then return false,tostring(message or "Blade touch cleanup incomplete") end
-        end
-        return true
-    end
-    function State.CancelKillAuraContacts(message)
-        aura.TargetId=nil
-        aura.NextScanAt=nil
-        local ok,why=cancel()
-        if message and aura.Enabled then aura.Status=message end
-        return ok,why
-    end
-    function State.SetAuraExtendedReach(enabled)
-        State.Config.AuraExtendedReach=enabled==true
-        local ok,message=State.CancelKillAuraContacts("Reach updated")
-        refresh(); return ok,message
-    end
-    function State.SetAuraReachRange(value)
-        local n=reach(value)
-        if not n then return false,"Extended reach must be between 1 and 1000 studs" end
-        State.Config.AuraReachRange=n
-        local ok,message=State.CancelKillAuraContacts("Range updated")
-        return ok,ok and n or message
-    end
-    function State.CanAuraContact()
-        local char=player.Character
-        local hum=char and char:FindFirstChildOfClass("Humanoid")
-        return aura.Enabled and State.Running and focused and char==aura.Character
-            and hum and hum.Health>0 and C.IsAlive(player) and knifeUser()
-            and not (State.Invis and (State.Invis.Busy or State.Invis.Active and not State.Config.InvisibleKnife))
-            and not (State.Fling and State.Fling.Active) and not C.InputBlocked()
+    function State.StopKillAll(message)
+        if batch.Active then batch.Active,batch.Status=false,message or "Kill all stopped"; refresh() end
+        return true,batch.Status
     end
     function State.StopKillAura(message)
-        if batch.Active then State.StopKillAll(message or "Kill all stopped") end
+        State.StopKillAll(message)
         aura.Enabled,State.Config.KillAura=false,false
-        aura.TargetId=nil
-        local ok,why=cancel()
-        aura.Status=ok and (message or "Off") or "Stopped  ·  cleanup error: "..why
-        refresh(); return ok,aura.Status
+        aura.Status=message or "Off"
+        refresh()
+        return true,aura.Status
     end
     function State.SetKillAura(enabled)
         if not enabled then return State.StopKillAura() end
         if not State.Running then State.StopKillAura("Script is unloaded"); return false,aura.Status end
-        if aura.Enabled then State.Config.KillAura=true; return true,aura.Status end
-        local ok,message=pcall(function()
+        if not aura.Enabled then
             if State.StopAutoAttack then State.StopAutoAttack("Stopped for kill aura") end
-            if C.Prepare then C.Prepare() end
-        end)
-        if not ok then State.StopKillAura("Unavailable: "..tostring(message)); return false,aura.Status end
-        aura.Enabled,State.Config.KillAura=true,true
-        aura.NextScanAt=nil
-        aura.Character=player.Character
-        aura.Status=knifeUser() and "On  ·  checking knife and nearby targets"
-            or "On  ·  waiting for an eligible knife role"
-        refresh(); return true,aura.Status
-    end
-    function State.StopKillAll(message)
-        if not batch.Active then return true,batch.Status end
-        batch.Reasons=reasons(batch.Targets)
-        batch.RetryTargets={}
-        for _,entry in ipairs(batch.Targets) do
-            if not entry.Done then table.insert(batch.RetryTargets,{Player=entry.Player,Character=entry.Character}) end
+            aura.Enabled,nextAt=true,0
+            aura.Status=C.CanUseWeapon("Knife") and "Kill aura on" or "Kill aura on, waiting until you have the knife"
         end
-        batch.RetryCharacter=batch.Character
-        table.insert(batch.History,1,{Mode=batch.Mode,Elapsed=batch.Elapsed,Contacts=batch.Contacts,Throws=batch.Throws,
-            Observed=batch.Observed,Unresolved=math.max(0,batch.Total-batch.Observed-batch.Skipped),Skipped=batch.Skipped})
-        if #batch.History>5 then table.remove(batch.History) end
-        batch.Active=false
-        batch.Targets,batch.Character={},nil
-        aura.TargetId=nil
-        if not batch.RestoreAura then aura.Enabled,State.Config.KillAura=false,false end
-        batch.RestoreAura=nil
-        local ok,why=cancel()
-        batch.Status=ok and (message or "Kill all stopped") or "Kill all cleanup failed: "..tostring(why)
-        aura.Status=batch.Status
+        State.Config.KillAura=true
         refresh()
-        return ok,batch.Status
+        return true,aura.Status
     end
-    local function startKillAll(retryOnly)
-        if batch.Active then return false,"Kill all is already running" end
-        if not State.Running or not C.IsAlive(player) or not knifeUser() then
-            return false,"Kill all requires a living knife role"
-        end
-        local allowed={}
-        if retryOnly then
-            if batch.RetryCharacter~=player.Character then return false,"No unresolved players from this character / round" end
-            for _,entry in ipairs(batch.RetryTargets) do
-                if entry.Player.Character==entry.Character then allowed[entry.Player]=true end
-            end
-        end
-        local targets={}
+    local function targets(own)
+        local found={}
+        local selected=not batch.Active and State.Config.KillAuraTargetMode=="Selected player only"
         for _,p in ipairs(C.Players:GetPlayers()) do
-            if p~=player and (not retryOnly or allowed[p]) and not State.IsPlayerExcluded(p) and C.IsAlive(p)
-                and not (C.IsEliminated and C.IsEliminated(p)) and eligible(p) then
-                table.insert(targets,{Player=p,Character=p.Character,Attempts=0,NextAttempt=-math.huge})
+            if p~=player and (not selected or State.PlayerActions and p.UserId==State.PlayerActions.SelectedId)
+                and not State.IsPlayerExcluded(p) and C.IsAlive(p) and not C.IsEliminated(p) and C.IsTarget("Knife",p) then
+                local char=p.Character
+                local root=char and char:FindFirstChild("HumanoidRootPart")
+                local part=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root)
+                local distance=root and part and (root.Position-own.Position).Magnitude
+                if distance and (batch.Active or distance<=State.Config.KillAuraRange) then
+                    table.insert(found,{Player=p,Character=char,Part=part,Distance=distance})
+                end
             end
         end
-        if #targets==0 then return false,retryOnly and "No eligible unresolved players to retry" or "No eligible players for Kill all" end
-        table.sort(targets,function(a,b) return a.Player.UserId<b.Player.UserId end)
-        local restore=aura.Enabled
-        local ok,message=State.SetKillAura(true)
-        if not ok then return false,message end
-        batch.Active,batch.RestoreAura,batch.Character=true,restore,player.Character
-        batch.Targets,batch.Index,batch.Total,batch.Remaining=targets,1,#targets,#targets
-        batch.Attempts,batch.Contacts,batch.Skipped,batch.Bursts,batch.Throws,batch.Observed,batch.Elapsed=0,0,0,0,0,0,0
-        batch.Mode=State.Config.KillAllMode
-        -- A stationary hybrid may need successive full knife charge/recovery
-        -- windows for many opponents. Bound the run by target count rather
-        -- than aborting a large round after the legacy 30-second burst cap.
-        batch.DurationLimit=batch.Mode=="Stationary hybrid"
-            and math.clamp(20+#targets*8,30,120) or 30
-        batch.FeedbackUntil=-math.huge
-        batch.NextBurstAt=-math.huge
-        batch.Status="Kill all started ("..batch.Mode..")."
+        table.sort(found,function(a,b) return a.Distance<b.Distance end)
+        return found
+    end
+    function State.StartKillAll()
+        local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+        if not State.Running or not own or not C.IsAlive(player) or not C.CanUseWeapon("Knife") then
+            return false,"Kill all needs the knife"
+        end
+        batch.Active=true
+        batch.Total=#targets(own)
+        if batch.Total==0 then batch.Active=false; return false,"Nobody left for Kill all" end
+        batch.Observed,batch.Until,nextAt=0,clock()+8,0
+        batch.Status=("Kill all: %d opponents"):format(batch.Total)
+        refresh()
         return true,batch.Status
     end
-    function State.StartKillAll() return startKillAll(false) end
-    function State.RetryKillAll() return startKillAll(true) end
-    function State.ClearKillAllRetry()
-        batch.RetryTargets,batch.RetryCharacter={},nil
+    function State.GetCombatResults()
+        local stats=State.Stats or {}
+        local result={GunRequests=stats.GunRequests or 0,GunRayHits=stats.GunTargetHits or 0,Stabs=stats.StabRequests or 0,
+            KnifeThrows=stats.KnifeRequests or 0,KnifeContacts=stats.StabContactReports or 0,AuraContacts=aura.Contacts,AuraKills=aura.Kills}
+        result.Text=("Gun: %d shots, %d hits seen\nKnife: %d stabs, %d throws, %d contacts\nKill aura: %d contacts, %d kills")
+            :format(result.GunRequests,result.GunRayHits,result.Stabs,result.KnifeThrows,result.KnifeContacts,aura.Contacts,aura.Kills)
+        return result
     end
-    function State.SetKillAuraRange(value)
-        local n=reach(value)
-        if not n then return false,"Aura range must be between 1 and 1000 studs" end
-        -- The main slider always controls the active range, including extended mode.
-        State.Config.KillAuraRange=n
-        State.Config.AuraReachRange=n
-        State.Config.AuraExtendedReach=true
-        local ok,message=State.CancelKillAuraContacts("Range updated")
-        return ok,ok and n or message
+    -- A kill counts only once the server says that player is out.
+    local function settle(now)
+        for p,contact in pairs(sent) do
+            local hum=contact.Character:FindFirstChildOfClass("Humanoid")
+            if C.IsEliminated(p) or p.Character==contact.Character and hum and hum.Health<=0 then
+                sent[p]=nil
+                aura.Kills+=1
+                if batch.Active then batch.Observed+=1 end
+            elseif p.Character~=contact.Character or now-contact.At>5 then sent[p]=nil end
+        end
     end
-    local function pause(message)
-        -- Waiting for a role, respawn or menu close can last thousands of
-        -- heartbeats. The first pause cancels outstanding touches; repeated
-        -- identical pauses must not flush all weapon contacts at render rate.
-        if aura.Status==message and aura.TargetId==nil then return end
-        aura.TargetId=nil
-        local ok,why=cancel()
-        if not ok then State.StopKillAura("Cleanup failed: "..why); return end
-        aura.Status=message
-        if batch.Active then batch.Status=message end
+    local function step()
+        local now=clock()
+        if not State.Running then State.StopKillAura("Unloaded"); return end
+        settle(now)
+        if now<nextAt then return end
+        nextAt=now+.1
+        local char=player.Character
+        local own=char and char:FindFirstChild("HumanoidRootPart")
+        if not own or not C.IsAlive(player) then say("Waiting for your character"); return end
+        if not C.CanUseWeapon("Knife") then
+            if batch.Active then State.StopKillAll("Kill all stopped: you have no knife role") end
+            say("Waiting until you have the knife"); return
+        end
+        if State.Fling and State.Fling.Active then say("Paused while flinging"); return end
+        if State.Invis and (State.Invis.Busy or State.Invis.Active and not State.Config.InvisibleKnife) then
+            say("Paused while invisible"); return
+        end
+        local found=targets(own)
+        if batch.Active and (#found==0 or now>=batch.Until) then
+            State.StopKillAll(("Kill all: %d of %d killed"):format(math.min(batch.Observed,batch.Total),batch.Total))
+            if not aura.Enabled then return end
+        end
+        if #found==0 then say("Nobody in range"); return end
+        local item=C.EquippedWeapon()
+        if (not item or item.Name~="Knife" or item.Parent~=char) and (batch.Active or State.Config.AuraEquipKnife)
+            and now-lastEquip>.5 then
+            lastEquip=now; C.EquipKnife(); item=C.EquippedWeapon()
+        end
+        if not item or item.Name~="Knife" or item.Parent~=char then say("Waiting for your knife"); return end
+        local due={}
+        for _,target in ipairs(found) do
+            local last=sent[target.Player]
+            if last and last.Character~=target.Character then last=nil end
+            -- Somebody the server keeps alive is asked about less often.
+            if not last or now-last.At>=(last.Tries>=6 and 2 or .4) then
+                target.Tries=(last and last.Tries or 0)+1
+                table.insert(due,target)
+            end
+        end
+        if #due==0 then return end
+        local reached,why=C.Contact(item,due)
+        for i=1,reached do
+            sent[due[i].Player]={Character=due[i].Character,At=now,Tries=due[i].Tries}
+        end
+        aura.Contacts+=reached
+        aura.TargetId=reached>0 and due[1].Player.UserId or nil
+        say(why or ("Stabbed %d, %d killed so far"):format(reached,aura.Kills))
     end
-    C.Connect(C.RunService.Heartbeat,function(dt)
-        if not aura.Enabled then return end
-        local ok,message=pcall(function()
-            if not State.Running then State.StopKillAura("Unloaded"); return end
-            local char=player.Character
-            if char~=aura.Character then
-                if batch.Active then
-                    State.StopKillAll("Kill all cancelled: character changed")
-                    if not aura.Enabled then return end
-                end
-                pause("Waiting for your new character")
-                aura.Character=char
-                aura.LastEquip=nil
-                return
-            end
-            local hum=char and char:FindFirstChildOfClass("Humanoid")
-            local root=char and char:FindFirstChild("HumanoidRootPart")
-            if not hum or hum.Health<=0 then
-                if batch.Active then
-                    State.StopKillAll("Kill all cancelled: your character is unavailable")
-                    if not aura.Enabled then return end
-                end
-                pause("Waiting for respawn"); return
-            end
-            if not knifeUser() or not C.IsAlive(player) then
-                if batch.Active then
-                    State.StopKillAll("Kill all cancelled: knife role ended")
-                    State.ClearKillAllRetry()
-                    if not aura.Enabled then return end
-                end
-                pause("Waiting for an eligible knife role"); return
-            end
-            if not root then pause("Waiting for your character"); return end
-            if State.Invis and (State.Invis.Busy or State.Invis.Active and not State.Config.InvisibleKnife) then pause("Paused while invisible"); return end
-            if State.Fling and State.Fling.Active then pause("Paused while flinging"); return end
-            if not focused or C.InputBlocked() then pause("Paused  ·  close the menu or finish typing"); return end
-            if batch.Active then
-                batch.Elapsed+=math.max(dt,0)
-                if batch.Elapsed>=(batch.DurationLimit or 30) then
-                    State.StopKillAll(("Kill all finished: %d eliminations observed, %d unresolved, %d skipped; %d attacks started")
-                        :format(batch.Observed,batch.Remaining or batch.Total,batch.Skipped,batch.Attempts))
-                    return
-                end
-            end
-            local item=C.EquippedWeapon()
-            if (not item or item.Name~="Knife" or item.Parent~=char) and State.Config.AuraEquipKnife and C.EquipKnife
-                and (not aura.LastEquip or clock()-aura.LastEquip>.5) then
-                aura.LastEquip=clock(); C.EquipKnife(); item=C.EquippedWeapon()
-            end
-            if not item or item.Name~="Knife" or item.Parent~=char or item.Enabled==false then
-                if batch.Active then
-                    for _,entry in ipairs(batch.Targets) do
-                        if not entry.Done and entry.Attempts<3 then entry.Reason="Knife unavailable" end
-                    end
-                end
-                pause("Waiting for your knife"); return
-            end
-            local attackReady,readinessReason=C.CanStab(item)
-            -- A destroyed knife can leave its old handler behind during a round
-            -- transition. Retry normal weapon registration at most twice a second
-            -- when an equipped, valid knife has no active handler.
-            local weaponRecord=State.WeaponHandlers and State.WeaponHandlers[item]
-            if not attackReady and (not weaponRecord or not weaponRecord.Active)
-                and C.Prepare and (not aura.LastPrepare or clock()-aura.LastPrepare>=.5) then
-                aura.LastPrepare=clock()
-                C.Prepare()
-                attackReady,readinessReason=C.CanStab(item)
-            end
-            local canAttack=attackReady and clock()-aura.LastAttempt>=.85
-            if not batch.Active and not canAttack then aura.Status=readinessReason or "Knife cooling down"; return end
-            local best,bestChar,bestPart,bestDistance
-            local radius=State.GetKillAuraRange()
-            local nativeOnly=not (State.WeaponHandlers and State.WeaponHandlers[item])
-            local onlySelected=not batch.Active and State.Config.KillAuraTargetMode=="Selected player only"
-            local selectedId=onlySelected and State.PlayerActions and State.PlayerActions.SelectedId
-            if batch.Active then
-                local present={}
-                for _,p in ipairs(C.Players:GetPlayers()) do present[p]=true end
-                local remaining=0
-                local hasBudget=false
-                local candidates={}
-                -- Scan the whole queue so unavailable players cannot stall ready targets.
-                for offset=0,#batch.Targets-1 do
-                    local index=(batch.Index+offset-1)%#batch.Targets+1
-                    local entry=batch.Targets[index]
-                    local p=entry.Player
-                    local targetChar=p.Character
-                    if not entry.Done then
-                        local hum=targetChar and targetChar:FindFirstChildOfClass("Humanoid")
-                        if present[p] and targetChar==entry.Character and ((C.IsEliminated and C.IsEliminated(p)) or hum and hum.Health<=0) then
-                            entry.Done=true; batch.Observed+=1
-                        elseif not present[p] or targetChar~=entry.Character or State.IsPlayerExcluded(p) or not eligible(p) then
-                            entry.Done=true; batch.Skipped+=1
-                        end
-                    end
-                    if not entry.Done then
-                        remaining+=1
-                        local targetRoot=targetChar and targetChar:FindFirstChild("HumanoidRootPart")
-                        if entry.Attempts>=3 then entry.Reason="Retry budget used"
-                        else
-                            hasBudget=true
-                            if not targetRoot or not C.IsAlive(p) then entry.Reason="Character loading"
-                            elseif (targetRoot.Position-root.Position).Magnitude>radius then entry.Reason="Out of range"
-                            elseif (batch.Mode=="Aimed throws" or batch.Mode=="Stationary hybrid")
-                                and (targetRoot.Position-root.Position).Magnitude>6.5
-                                and State.Config.KnifeAim==false then entry.Reason="Knife prediction disabled"
-                            elseif not canAttack then entry.Reason="Weapon cooling down"
-                            else entry.Reason="Waiting for next attempt" end
-                        end
-                        if canAttack and clock()>=batch.NextBurstAt and entry.Attempts<3 and clock()>=entry.NextAttempt and targetRoot and C.IsAlive(p) then
-                            local distance=(targetRoot.Position-root.Position).Magnitude
-                            if distance<=radius then
-                                local part=State.GetAuraContactPart(p,root.Position,batch.Mode=="Burst")
-                                -- Optional displaced-origin M throws still do
-                                -- their own final swept-trajectory validation.
-                                -- Only a distant locked throw may defer that
-                                -- geometry check, never a nearby stab.
-                                if not part and batch.Mode=="Stationary hybrid"
-                                    and distance>6.5 and State.Config.KnifeTargetSideShot
-                                    and State.Config.KnifeAim then
-                                    part=targetChar:FindFirstChild("UpperTorso")
-                                        or targetChar:FindFirstChild("Torso")
-                                        or targetChar:FindFirstChild("LowerTorso")
-                                    if part and (not part:IsA("BasePart") or not part.CanQuery) then part=nil end
-                                end
-                                if part then table.insert(candidates,{Entry=entry,Player=p,Character=targetChar,Part=part,Distance=distance})
-                                else entry.Reason="Clear path blocked" end
-                            end
-                        end
-                    end
-                end
-                batch.Remaining=remaining
-                if remaining==0 or not hasBudget and clock()>=batch.FeedbackUntil then
-                    State.StopKillAll(("Kill all finished: %d eliminations observed, %d unresolved, %d skipped; %d attacks started")
-                        :format(batch.Observed,remaining,batch.Skipped,batch.Attempts))
-                    return
-                end
-                if #candidates==0 then
-                    batch.Status=not canAttack and (readinessReason or "Knife cooling down")
-                        or ("Kill all: %d remaining; waiting for range, loading, clear path or feedback (%.0fs left)"):format(remaining,(batch.DurationLimit or 30)-batch.Elapsed)
-                    aura.Status=batch.Status
-                    return
-                end
-                table.sort(candidates,function(a,b) return better(a.Player,a.Distance,b.Player,b.Distance) end)
-                local generation=batch.Targets
-                local accepted,why,results
-                local feedbackDelay=1.25
-                local stationary=batch.Mode=="Stationary hybrid"
-                local chosen=candidates[1]
-                local rangedChoice=chosen and chosen.Distance>6.5
-                local useBurst=batch.Mode=="Burst" or stationary and not rangedChoice
-                if not useBurst then
-                    local candidate=candidates[1]
-                    local contact
-                    if candidate.Distance<=6.5 then accepted,why,contact=C.Stab(item,candidate.Player,candidate.Part)
-                    else
-                        accepted,why=C.Throw(item,candidate.Player)
-                        local speed=tonumber(State.ObservedKnifeSpeed or State.Config.KnifeSpeed)
-                        speed=speed and speed==speed and speed>0 and speed<math.huge and speed or 96
-                        local charge=item:GetAttribute("ThrowSpeed")
-                        charge=type(charge)=="number" and charge==charge and charge>0 and charge<math.huge and charge or 1
-                        feedbackDelay=math.min(15,math.max(1.25,charge+candidate.Distance/speed+.5))
-                    end
-                    if accepted then
-                        results={{Entry=candidate.Entry,Contact=contact==true}}
-                        if candidate.Distance>6.5 then batch.Throws+=1 end
-                    else
-                        candidate.Entry.Reason=State.Config.KnifeAim==false and candidate.Distance>6.5
-                            and "Knife prediction disabled" or "Local attack unavailable"
-                    end
-                else
-                    local burstCandidates=candidates
-                    if stationary then
-                        -- A single local swing may contact several *nearby*
-                        -- visible bodies, but cannot physically extend to
-                        -- distant players merely because the radius is large.
-                        burstCandidates={}
-                        for _,candidate in ipairs(candidates) do
-                            if candidate.Distance<=6.5 then burstCandidates[#burstCandidates+1]=candidate end
-                        end
-                    end
-                    accepted,why,results=C.Burst(item,burstCandidates)
-                end
-                if not batch.Active or batch.Targets~=generation then return end
-                batch.NextBurstAt=clock()+(accepted and .85 or .15)
-                if accepted then
-                    batch.FeedbackUntil=math.max(batch.FeedbackUntil,clock()+feedbackDelay)
-                    aura.Attempts+=1; aura.LastAttempt=clock(); aura.TargetId=nil
-                    if useBurst then batch.Bursts+=1 end
-                    for _,result in ipairs(results or {}) do
-                        result.Entry.Attempts+=1
-                        result.Entry.NextAttempt=clock()+.85
-                        result.Entry.Reason=result.Contact and "Waiting for server outcome"
-                            or not useBurst and "Throw charging / outcome pending" or "Contact report unavailable"
-                        batch.Attempts+=1
-                        if result.Contact then batch.Contacts+=1; aura.Contacts+=1 end
-                    end
-                end
-                aura.Status=why or "Waiting for a ready knife"
-                batch.Status=("Kill all (%s): %d contacts, %d throws started, %d observed eliminated · %s")
-                    :format(batch.Mode,batch.Contacts,batch.Throws,batch.Observed,aura.Status)
-                return
-            else
-            if clock()<(aura.NextScanAt or 0) then return end
-            if onlySelected and not selectedId then
-                aura.TargetId=nil
-                aura.Status="Select a player in Players > Specific player"
-                aura.NextScanAt=clock()+.1
-                return
-            end
-            for _,p in ipairs(C.Players:GetPlayers()) do
-                if p~=player and (not onlySelected or p.UserId==selectedId)
-                    and not State.IsPlayerExcluded(p) and C.IsAlive(p) and eligible(p) then
-                    local targetChar=p.Character
-                    local targetHum=targetChar and targetChar:FindFirstChildOfClass("Humanoid")
-                    local targetRoot=targetChar and targetChar:FindFirstChild("HumanoidRootPart")
-                    if targetHum and targetHum.Health>0 and targetRoot then
-                        local distance=(targetRoot.Position-root.Position).Magnitude
-                        if distance==distance and distance<=radius and (not nativeOnly or distance<=6.5)
-                            and better(p,distance,best,bestDistance) then
-                            local part=State.GetAuraContactPart(p,root.Position)
-                            if not part and State.Config.AuraRangedThrows
-                                and State.Config.KnifeTargetSideShot then
-                                -- The native handle may be parked far from the
-                                -- locally visible body during invisibility.
-                                -- Selection may defer to the swept trajectory
-                                -- checks in the experimental knife throw.
-                                part=targetChar:FindFirstChild("UpperTorso")
-                                    or targetChar:FindFirstChild("Torso")
-                                    or targetChar:FindFirstChild("LowerTorso")
-                            end
-                            if part then best,bestChar,bestPart,bestDistance=p,targetChar,part,distance end
-                        end
-                    end
-                end
-            end
-            end
-            if not best then
-                aura.TargetId=nil
-                aura.Status=onlySelected and "Selected player unavailable, protected or out of range"
-                    or nativeOnly and "No clear target within native knife reach (6.5 studs)"
-                    or "No clear target in range"
-                aura.NextScanAt=clock()+(State.Config.PerformancePreset=="Low effects" and .1 or .05)
-                return
-            end
-            aura.NextScanAt=nil
-            if best.Character~=bestChar or State.IsPlayerExcluded(best) or not C.IsAlive(best) then return end
-            -- Invisible-seat attacks are only local attempts until the server
-            -- acknowledges damage. Let the user test the native stab path
-            -- before throwing, but require explicit extended reach beyond
-            -- native melee distance and retain every path/contact guard.
-            local invisible=State.Invis and State.Invis.Active==true
-            local directPath=C.ClearPath(root.Position,bestPart.Position,bestChar)
-            local invisibleStab=invisible and directPath and State.Config.InvisibleKnife
-                and State.Config.AuraInvisibleStabFirst
-                and (bestDistance<=6.5 or State.Config.AuraExtendedReach)
-            -- A locally invisible knife can have a displaced native handle.
-            -- Prefer the already available magic-throw path when it is opted
-            -- in, even for a target that appears within melee distance.
-            local ranged=State.Config.AuraRangedThrows and not invisibleStab
-                and (bestDistance>6.5 or not directPath
-                    or (invisible and State.Config.KnifeTargetSideShot))
-            local accepted,why,contact
-            if ranged then
-                if not State.Config.KnifeAim then
-                    aura.Status="Ranged target found; enable Knife throw prediction"
-                    return
-                end
-                accepted,why=C.Throw(item,best)
-            else
-                accepted,why,contact=C.Stab(item,best,bestPart)
-            end
-            aura.TargetId=accepted and best.UserId or nil
-            if accepted then
-                aura.Attempts+=1; aura.LastAttempt=clock()
-                if contact==true then aura.Contacts+=1 end
-                aura.LastDistance=bestDistance
-                aura.Status=(why or "Swing sent; damage unconfirmed")..("  ·  @%s  ·  %.1f studs"):format(best.Name,bestDistance)
-                    ..(bestDistance>6.5 and "  ·  extended range; server may reject" or "")
-            else
-                aura.Status=why or "Waiting for a ready knife"
-                -- A rejected throw can be costly to predict. With no real
-                -- weapon cooldown it previously retried every heartbeat,
-                -- repeatedly scanning all candidates at 144-240 FPS.
-                aura.NextScanAt=clock()+(State.Config.PerformancePreset=="Low effects" and .1 or .05)
-            end
-            if ranged and accepted then
-                aura.Status=("Aimed knife throw charging at %s (%.1f studs); server hit unconfirmed")
-                    :format(best.Name,bestDistance)
-                    ..(State.Invis and State.Invis.Active and " | invisible: server validation unknown" or "")
-            elseif invisibleStab and accepted then
-                aura.Status=("Invisible stab request toward %s (%.1f studs); server damage unconfirmed")
-                    :format(best.Name,bestDistance)
-            end
-
-        end)
+    C.Connect(C.RunService.Heartbeat,function()
+        if not aura.Enabled and not batch.Active then return end
+        local ok,message=pcall(step)
         if not ok then State.StopKillAura("Stopped: "..tostring(message)) end
     end)
-    C.Connect(player.CharacterRemoving,function()
-        if batch.Active then State.StopKillAll("Kill all cancelled: respawning") end
-        State.ClearKillAllRetry()
-        if aura.Enabled then pause("Waiting for respawn"); aura.Character=nil end
-    end)
-    if C.RoundEnd then
-        C.Connect(C.RoundEnd,function()
-            if batch.Active then State.StopKillAll("Kill all stopped: round ended") end
-            State.ClearKillAllRetry()
-        end)
-    end
-    if C.UIS then
-        C.Connect(C.UIS.WindowFocusReleased,function() focused=false; if aura.Enabled then pause("Paused  ·  Roblox is in the background") end end)
-        local function restoreFocus()
-            focused=true
-            aura.NextScanAt=nil
-        end
-        C.Connect(C.UIS.WindowFocused,restoreFocus)
-        -- Roblox can miss WindowFocused during executor/window transitions.
-        -- Fresh native input only arrives in a foreground game; heartbeat
-        -- still enforces the menu/chat/role and weapon-ready guards.
-        C.Connect(C.UIS.InputBegan,function()
-            if not focused and State.Running then restoreFocus() end
-        end)
-    end
+    if C.RoundEnd then C.Connect(C.RoundEnd,function() State.StopKillAll("Kill all stopped: round ended") end) end
     return aura
 end
 
-local function auraKnifeReady(item)
-    local record=State.WeaponHandlers[item]
-    if not record then
-        local native=item:FindFirstChild("KnifeClient")
-        if not native or not native:IsA("LocalScript") or native.Enabled==false then
-            return false,"Waiting for a usable knife controller"
-        end
-        if not State.CanAuraContact() then return false,"Aura paused" end
-        if os.clock()-(State.NativeAuraLastStab or -math.huge)<.85 then return false,"Stab cooling down" end
-        return true
-    end
-    if not ready(record) then return false,"Waiting for your knife" end
-    if record.Charging then return false,"Paused for your throw" end
-    local throwSpeed=item:GetAttribute("ThrowSpeed")
+local function auraKnifeReady(record)
+    if not ready(record) or record.Charging then return false end
+    local throwSpeed=record.Item:GetAttribute("ThrowSpeed")
     throwSpeed=type(throwSpeed)=="number" and throwSpeed==throwSpeed and throwSpeed>0 and throwSpeed<math.huge and throwSpeed or 1
-    if os.clock()-record.LastThrow<2*throwSpeed then return false,"Throw cooling down" end
-    if os.clock()-record.LastStab<0.85 then return false,"Stab cooling down" end
-    return true
+    return os.clock()-record.LastThrow>=2*throwSpeed and os.clock()-record.LastStab>=.85
 end
-local function auraStab(item,target,part)
-    if not State.CanAuraContact() then return false,"Aura paused" end
-    if not State.CanUseCombatWeapon("Knife") or not alive(player) or not alive(target) or State.IsPlayerExcluded(target) or not State.IsCombatTarget("Knife",target) then return false,"Target unavailable" end
-    if not auraKnifeReady(item) then return false,"Knife cooling down" end
-    local ownRoot=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-    local char=target.Character
-    local targetRoot=char and char:FindFirstChild("HumanoidRootPart")
-    if not ownRoot or not targetRoot or (targetRoot.Position-ownRoot.Position).Magnitude>State.GetKillAuraRange() then return false,"Target out of range" end
-    part=part or State.GetAuraContactPart(target,ownRoot.Position)
-    if not part or not part:IsA("BasePart") or not part:IsDescendantOf(char)
-        or not clearPath(ownRoot.Position,part.Position,char) then return false,"No clear body contact" end
+-- Returns how many of `targets` were reported, nearest first.
+local function auraContact(item,targets)
+    local events=item:FindFirstChild("Events")
+    local touched=events and events:FindFirstChild("HandleTouched")
+    if not touched or not touched:IsA("RemoteEvent") then return 0,"Knife events missing" end
+    -- The swing goes along whenever the knife is ready. Contacts count without it, so nobody waits for the cooldown.
     local record=State.WeaponHandlers[item]
-    if not record then
-        if (targetRoot.Position-ownRoot.Position).Magnitude>6.5 then
-            return false,"Native knife reach is limited to 6.5 studs"
-        end
-        local native=item:FindFirstChild("KnifeClient")
-        local events=item:FindFirstChild("Events")
-        local stab=events and events:FindFirstChild("KnifeStabbed")
-        local contact=events and events:FindFirstChild("HandleTouched")
-        if not native or not native:IsA("LocalScript") or native.Enabled==false
-            or not stab or not stab:IsA("RemoteEvent") or not contact or not contact:IsA("RemoteEvent") then
-            return false,"Native knife events unavailable"
-        end
-        local sent,why=pcall(function() stab:FireServer() end)
-        if not sent then return false,"Native stab failed: "..tostring(why) end
-        State.NativeAuraLastStab=os.clock()
-        State.Stats.StabRequests+=1
-        local reported,contactError=pcall(function() contact:FireServer(part) end)
-        State.LastStabContact={Target=target.Name,Part=part.Name,Source="AuraNativeFallback",
-            TouchRequested=false,RemoteSent=reported,DamageConfirmed=false,
-            Error=not reported and tostring(contactError) or nil}
-        if reported then State.Stats.StabContactReports+=1 end
-        return true,reported and "Native knife contact sent; damage unconfirmed"
-            or "Native swing sent; contact report failed",reported
-    end
-    if not stabKnife(record,target) then return false,"Knife did not start a swing" end
-    record.AuraStab=true
-    local before=State.Stats.StabContactReports
-    -- Normal and extended aura both report the selected body part immediately;
-    -- a physical overlap or a native Handle.Touched event is not required.
-    reportStabContact(record,part,State.Config.AuraExtendedReach and "AuraReachAttempt" or "AuraStabAssist")
-    local contact=State.Stats.StabContactReports>before
-    return true,contact and "Contact sent; damage unconfirmed" or "Swing sent; contact report unavailable",contact
-end
-local function auraBurst(item,candidates)
-    local batch=State.KillAll
-    if not batch or not batch.Active or not State.CanAuraContact() or not auraKnifeReady(item) then return false,"Knife unavailable" end
-    local generation=batch.Targets
-    local record=State.WeaponHandlers[item]
-    if not record then return false,"Kill all burst requires the managed knife controller" end
-    -- A single native swing window can report several distinct body contacts.
-    -- Do not sleep or start another swing between players in this burst.
-    if not stabKnife(record,nil) then return false,"Knife did not start a swing" end
-    record.AuraStab=true
-    local results={}
-    local contacts=0
-    for _,candidate in ipairs(candidates) do
-        local target,part=candidate.Player,candidate.Part
-        local char=target.Character
-        local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-        local root=char and char:FindFirstChild("HumanoidRootPart")
-        if batch.Active and batch.Targets==generation and State.CanAuraContact() and target~=player and char==candidate.Character and alive(target)
-            and State.IsCombatTarget("Knife",target) and not State.IsPlayerExcluded(target) and own and root
-            and (root.Position-own.Position).Magnitude<=State.GetKillAuraRange()
-            and part and part:IsA("BasePart") and part:IsDescendantOf(char)
-            and (batch.Mode~="Stationary hybrid" or (root.Position-own.Position).Magnitude<=6.5
-                and clearPath(own.Position,part.Position,char)) then
-            record.StabTarget=target
-            local before=State.Stats.StabContactReports
-            reportStabContact(record,part,"KillAllBurst")
-            local contact=State.Stats.StabContactReports>before
-            table.insert(results,{Entry=candidate.Entry,Contact=contact})
-            if contact then contacts+=1 end
+    if record then
+        if auraKnifeReady(record) then stabKnife(record,nil) end
+    elseif os.clock()-(State.NativeAuraLastStab or -math.huge)>=.85 then
+        local swing=events:FindFirstChild("KnifeStabbed")
+        if swing and swing:IsA("RemoteEvent") then
+            State.NativeAuraLastStab=os.clock()
+            swing:FireServer()
+            State.Stats.StabRequests+=1
         end
     end
-    record.StabTarget=nil
-    return true,("%d/%d contact requests sent in one swing; damage unconfirmed"):format(contacts,#candidates),results
-end
-local function auraThrow(item,target)
-    local batch=State.KillAll
-    local queued=batch and batch.Active
-    if queued and batch.Mode~="Aimed throws" and batch.Mode~="Stationary hybrid" then
-        return false,"Kill all is not in aimed-throw mode"
+    for index,target in ipairs(targets) do
+        local ok,why=pcall(touched.FireServer,touched,target.Part)
+        if not ok then return index-1,"Knife contact failed: "..tostring(why) end
+        State.Stats.StabContactReports+=1
+        State.LastStabContact={Target=target.Player.Name,Part=target.Part.Name,Source="KillAura",RemoteSent=true,DamageConfirmed=false}
     end
-    if not queued and not State.Config.AuraRangedThrows then return false,"Ranged aura throws disabled" end
-    if not State.CanAuraContact() then return false,"Aura paused" end
-    if not State.Config.KnifeAim then return false,"Turn on Knife throw prediction for aimed throws" end
-    local record=State.WeaponHandlers[item]
-    if not record then return false,"Ranged throws require the managed knife controller" end
-    if not auraKnifeReady(item) then return false,"Knife cooling down" end
-    local generation=queued and batch.Targets
-    local accepted=startThrow(record,target,true,function()
-        local own=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
-        local root=target.Character and target.Character:FindFirstChild("HumanoidRootPart")
-        return (not queued or batch.Active
-            and (batch.Mode=="Aimed throws" or batch.Mode=="Stationary hybrid")
-            and batch.Targets==generation)
-            and State.CanAuraContact() and alive(target)
-            and not State.IsPlayerExcluded(target) and State.IsCombatTarget("Knife",target)
-            and own and root and (root.Position-own.Position).Magnitude<=State.GetKillAuraRange()
-    end)
-    if queued then record.KillAllThrow=accepted and record.Charging or nil
-    else record.AuraThrow=accepted and record.Charging or nil end
-    return accepted,accepted and "Aimed knife throw charging; server hit unconfirmed"
-        or State.KnifeFeedback and State.KnifeFeedback.Message or "Waiting for a clear throw"
+    return #targets
 end
-installKillAura({State=State,Player=player,Players=Players,RunService=RunService,UIS=UIS,Connect=connect,
+installKillAura({State=State,Player=player,Players=Players,RunService=RunService,Connect=connect,
     RoundEnd=RS.Remotes.Gameplay.RoundEndFade.OnClientEvent,
-    RoleFor=roleFor,IsAlive=alive,EquippedWeapon=equippedWeapon,ClearPath=clearPath,Prepare=syncWeapons,BodyPartNames=hitPartNames.Knife,
-    CanUseWeapon=State.CanUseCombatWeapon,IsTarget=State.IsCombatTarget,
-    InputBlocked=function() return mobileBlocked() or GuiService.MenuIsOpen or UIS:GetFocusedTextBox()~=nil end,
-    CanStab=auraKnifeReady,
+    IsAlive=alive,EquippedWeapon=equippedWeapon,CanUseWeapon=State.CanUseCombatWeapon,IsTarget=State.IsCombatTarget,
     IsEliminated=function(p)
         local data=dataFor(p)
         return data and (data.Dead==true or data.Killed==true) or false
@@ -32812,244 +32338,7 @@ installKillAura({State=State,Player=player,Players=Players,RunService=RunService
         local knife=toolFor(player,"Knife")
         if hum and knife then hum:EquipTool(knife); syncWeapons() end
     end,
-    CancelStab=function()
-        for _,record in pairs(State.WeaponHandlers) do
-            if record.KillAllThrow or record.AuraThrow then
-                record.KillAllThrow=nil
-                record.AuraThrow=nil
-                if record.Charging then
-                    record.ThrowToken+=1; record.Charging=false; record.LastThrow=-math.huge
-                    pcall(stopTracks,record)
-                end
-            end
-            if record.AuraStab then record.StabbingUntil,record.StabTarget,record.AuraStab=0,nil,false end
-        end
-        if State.FlushAuraTouches then return State.FlushAuraTouches() end
-    end,
-    Stab=auraStab,Burst=auraBurst,Throw=auraThrow})
-end
-
-
-do
--- Perspective bounds of an oriented box clipped against the near plane.
--- Coordinates use camera-right, camera-up and positive forward depth.
-local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
-local signsX={-1,1,-1,1,-1,1,-1,1}
-local signsY={-1,-1,1,1,-1,-1,1,1}
-local signsZ={-1,-1,-1,-1,1,1,1,1}
-local edgeA={1,3,5,7,1,2,5,6,1,2,3,4}
-local edgeB={2,4,6,8,3,4,7,8,5,6,7,8}
--- No yields: scratch arrays can be reused without per-corner table allocation.
-local xs,ys,ds={},{},{}
-local projectESPPart=function(center,size,axes,view)
-    if not finite(center.X) or not finite(center.Y) or not finite(center.Z)
-        or not finite(size.X) or not finite(size.Y) or not finite(size.Z) or size.X<=0 or size.Y<=0 or size.Z<=0
-        or not finite(view.FX) or not finite(view.FY) or view.FX<=0 or view.FY<=0
-        or not finite(view.CX) or not finite(view.CY) or not finite(view.Near) or view.Near<=0
-        or not finite(view.Left) or not finite(view.Top) or not finite(view.Right) or not finite(view.Bottom)
-        or view.Right<=view.Left or view.Bottom<=view.Top then return nil end
-    if not finite(axes.RX) or not finite(axes.RY) or not finite(axes.RD)
-        or not finite(axes.UX) or not finite(axes.UY) or not finite(axes.UD)
-        or not finite(axes.ZX) or not finite(axes.ZY) or not finite(axes.ZD) then return nil end
-    local hx,hy,hz=size.X*.5,size.Y*.5,size.Z*.5
-    local rx,ry,rd=axes.RX*hx,axes.RY*hx,axes.RD*hx
-    local ux,uy,ud=axes.UX*hy,axes.UY*hy,axes.UD*hy
-    local zx,zy,zd=axes.ZX*hz,axes.ZY*hz,axes.ZD*hz
-    local near=view.Near
-    if center.Z+math.abs(rd)+math.abs(ud)+math.abs(zd)<near then return nil end
-    local left,top,right,bottom=math.huge,math.huge,-math.huge,-math.huge
-    local clipped=false
-    for i=1,8 do
-        local a,b,c=signsX[i],signsY[i],signsZ[i]
-        local x,y,d=center.X+a*rx+b*ux+c*zx,center.Y+a*ry+b*uy+c*zy,center.Z+a*rd+b*ud+c*zd
-        xs[i],ys[i],ds[i]=x,y,d
-        if d>=near then
-            local px,py=view.CX+view.FX*x/d,view.CY-view.FY*y/d
-            left,top,right,bottom=math.min(left,px),math.min(top,py),math.max(right,px),math.max(bottom,py)
-        else clipped=true end
-    end
-    if clipped then
-        for i=1,12 do
-            local a,b=edgeA[i],edgeB[i]
-            local da,db=ds[a],ds[b]
-            if (da<near)~=(db<near) then
-                local t=(near-da)/(db-da)
-                local x,y=xs[a]+t*(xs[b]-xs[a]),ys[a]+t*(ys[b]-ys[a])
-                local px,py=view.CX+view.FX*x/near,view.CY-view.FY*y/near
-                left,top,right,bottom=math.min(left,px),math.min(top,py),math.max(right,px),math.max(bottom,py)
-            end
-        end
-    end
-    left,top=math.max(view.Left,left),math.max(view.Top,top)
-    right,bottom=math.min(view.Right,right),math.min(view.Bottom,bottom)
-    if right<=left or bottom<=top then return nil end
-    return left,top,right-left,bottom-top
-end
-
--- Calibrate in engine viewport UI units instead of assuming FOV/optical centre.
-local function finite(n) return type(n)=="number" and n==n and math.abs(n)<math.huge end
-local function insetAreas(service)
-    return service:GetInsetArea(Enum.ScreenInsets.None),service:GetInsetArea(Enum.ScreenInsets.DeviceSafeInsets)
-end
-local calibrateESPCamera=function(camera,view,guiService)
-    local frame=camera:GetRenderCFrame()
-    local viewport=camera.ViewportSize
-    if viewport.X<=0 or viewport.Y<=0 then return nil,"Empty viewport" end
-    local point=frame.Position+frame.LookVector*8
-    local origin=camera:WorldToViewportPoint(point)
-    local across=camera:WorldToViewportPoint(point+frame.RightVector)
-    local above=camera:WorldToViewportPoint(point+frame.UpVector)
-    local fx,fy=(across.X-origin.X)*8,(origin.Y-above.Y)*8
-    if not finite(fx) or not finite(fy) or fx<=0 or fy<=0 or not finite(origin.X) or not finite(origin.Y)
-        or math.abs(across.Y-origin.Y)>.5 or math.abs(above.X-origin.X)>.5 then
-        return nil,"Projection calibration unavailable"
-    end
-    view.CX,view.CY,view.FX,view.FY=origin.X,origin.Y,fx,fy
-    local near=camera.NearPlaneZ
-    view.Near=finite(near) and near<0 and -near or .1
-    view.Left,view.Top,view.Right,view.Bottom=0,0,viewport.X,viewport.Y
-    view.BoundsSource="Device viewport"
-    if guiService then
-        local ok,full,device=pcall(insetAreas,guiService)
-        if ok and full and device and full.Min and full.Max and device.Min then
-            view.Left,view.Top=full.Min.X-device.Min.X,full.Min.Y-device.Min.Y
-            view.Right,view.Bottom=full.Max.X-device.Min.X,full.Max.Y-device.Min.Y
-            view.BoundsSource="Fullscreen in device-safe coordinates"
-        end
-    end
-    return frame
-end
-
--- Lightweight, camera-refreshed fallback fill. No 3D adornments for normal avatars.
-local installScreenESP=function(C)
-    local State=C.State
-    local function makeLayer()
-        local gui=Instance.new("ScreenGui")
-        gui.Name="MM2StableBodyFill"; gui.IgnoreGuiInset=true; gui.ResetOnSpawn=false
-        pcall(function() gui.ScreenInsets=Enum.ScreenInsets.DeviceSafeInsets; gui.ClipToDeviceSafeArea=false end)
-        gui.DisplayOrder=80; gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling; gui.Parent=C.Parent
-        return gui
-    end
-    local layer=makeLayer()
-    local status={Backend="Screen-space body rectangles",DrawnParts=0,AllocatedParts=0,Frames=0,GeometryWrites=0}
-    State.ScreenESP=status
-    local cache,view,axes,center={},{},{},{}
-    local profileBegin,profileEnd=debug and debug.profilebegin,debug and debug.profileend
-    local bindName="MM2ScreenFill_"..tostring(State)
-    status.BindName=bindName
-    status.RenderPriority=Enum.RenderPriority.Last.Value+1
-    local function clear(p)
-        local entry=cache[p]
-        if entry then
-            for _,record in pairs(entry.Parts) do record.Frame:Destroy(); status.AllocatedParts-=1 end
-            cache[p]=nil
-        end
-    end
-    local function hide(entry)
-        for _,record in pairs(entry.Parts) do if record.Frame.Visible then record.Frame.Visible=false end end
-    end
-    function status.Stop()
-        if status.Stopped then return end
-        C.RunService:UnbindFromRenderStep(bindName)
-        for p in pairs(cache) do clear(p) end
-        layer:Destroy(); status.Stopped=true; status.DrawnParts=0
-    end
-    State.StopScreenESP=status.Stop
-    local function makeFill(name)
-        local f=Instance.new("Frame"); f.Name="BodyFill_"..name; f.BorderSizePixel=0
-        f.BackgroundTransparency=.6; f.Active=false; f.Visible=false; f.ZIndex=1; f.Parent=layer
-        return f
-    end
-    local function refresh(p,v,now)
-        local entry=cache[p]
-        if entry and entry.Character~=v.Character then clear(p); entry=nil end
-        if not entry then entry={Character=v.Character,Parts={},NextScan=0}; cache[p]=entry end
-        if now>=entry.NextScan then
-            entry.NextScan=now+.4
-            for part,record in pairs(entry.Parts) do
-                if part.Parent~=v.Character or not record.Frame.Parent then record.Frame:Destroy(); entry.Parts[part]=nil; status.AllocatedParts-=1 end
-            end
-            for _,name in ipairs(C.PartNames) do
-                local part=v.Character:FindFirstChild(name)
-                if part and part:IsA("BasePart") and not entry.Parts[part] then
-                    entry.Parts[part]={Frame=makeFill(name),Name=name}; status.AllocatedParts+=1
-                end
-            end
-        end
-        return entry
-    end
-    local function step(dt)
-        if status.Stopped or not State.Running then return end
-        status.Frames+=1; status.DrawnParts=0
-        if not layer.Parent then for p in pairs(cache) do clear(p) end; layer=makeLayer() end
-        local camera=C.Camera()
-        if not camera or State.StreamerActive or not State.Config.ESP or State.Config.StableBodyESP==false or (C.IsVR and C.IsVR()) then
-            for p,entry in pairs(cache) do
-                if not State.Visuals[p] then clear(p) else hide(entry) end
-            end
-            return
-        end
-        local valid,frame,reason=pcall(C.Calibrate,camera,view,C.GuiService)
-        if not valid or not frame then
-            for _,entry in pairs(cache) do hide(entry) end
-            status.LastError=valid and reason or tostring(frame); return
-        end
-        local right,up,forward=frame.RightVector,frame.UpVector,frame.LookVector
-        status.BoundsSource=view.BoundsSource
-        local now=C.Clock and C.Clock() or os.clock()
-        local began=os.clock()
-        if profileBegin and profileEnd then profileBegin("MM2/BodyProjectionAndGUI") end
-        for p,entry in pairs(cache) do if not State.Visuals[p] then clear(p) end end
-        for p,v in pairs(State.Visuals) do
-            -- One bad/streamed-out body cannot prevent other players from drawing.
-            local ok,err=pcall(function()
-                local entry=refresh(p,v,now)
-                local color=v.Highlight.FillColor
-                for part,record in pairs(entry.Parts) do
-                    local f=record.Frame
-                    if not f.Parent then
-                        f:Destroy(); f=makeFill(record.Name); record.Frame=f
-                        record.X,record.Y,record.Width,record.Height=nil,nil,nil,nil
-                    end
-                    if part.Parent~=v.Character then if f.Visible then f.Visible=false end; entry.NextScan=0
-                    else
-                        local delta=part.Position-frame.Position
-                        center.X,center.Y,center.Z=delta:Dot(right),delta:Dot(up),delta:Dot(forward)
-                        local cf=part.CFrame
-                        axes.RX,axes.RY,axes.RD=cf.RightVector:Dot(right),cf.RightVector:Dot(up),cf.RightVector:Dot(forward)
-                        axes.UX,axes.UY,axes.UD=cf.UpVector:Dot(right),cf.UpVector:Dot(up),cf.UpVector:Dot(forward)
-                        axes.ZX,axes.ZY,axes.ZD=cf.LookVector:Dot(right),cf.LookVector:Dot(up),cf.LookVector:Dot(forward)
-                        local left,top,width,height=C.Project(center,part.Size,axes,view)
-                        if left then
-                            if not record.X or math.abs(record.X-left)>.25 or math.abs(record.Y-top)>.25
-                                or math.abs(record.Width-width)>.25 or math.abs(record.Height-height)>.25 then
-                                f.Position=UDim2.fromOffset(left,top); f.Size=UDim2.fromOffset(width,height)
-                                record.X,record.Y,record.Width,record.Height=left,top,width,height
-                                status.GeometryWrites+=2
-                            end
-                            if f.BackgroundColor3~=color then f.BackgroundColor3=color end
-                            if not f.Visible then f.Visible=true end; status.DrawnParts+=1
-                        elseif f.Visible then f.Visible=false end
-                    end
-                end
-            end)
-            if not ok then
-                if cache[p] then hide(cache[p]) end
-                status.LastError=tostring(err)
-            end
-        end
-        if profileBegin and profileEnd then profileEnd() end
-        status.LastGeometryMilliseconds=(os.clock()-began)*1000
-    end
-    status.Step=step -- Read-only render step, also used by the offline fixture.
-    C.RunService:BindToRenderStep(bindName,status.RenderPriority,step)
-    return status
-end
-
-installScreenESP({State=State,Parent=player:WaitForChild("PlayerGui"),PartNames=hitPartNames.Gun,
-    Project=projectESPPart,Calibrate=calibrateESPCamera,GuiService=GuiService,
-    IsVR=function() return game:GetService("VRService").VREnabled end,
-    Camera=function() return workspace.CurrentCamera end,RunService=RunService})
+    Contact=auraContact})
 end
 
 
@@ -33072,11 +32361,6 @@ local installEmergencyStop = function(C)
         end)
         run("sheriff shot dodge",function()
             if State.SheriffShotDodge and State.SheriffShotDodge.Stop then State.SheriffShotDodge.Stop() end
-        end)
-        -- Stop the auto-rearming controller before stopping the aura. Without
-        -- this, its next heartbeat could restart attacks after Emergency Stop.
-        run("reach controller",function()
-            if State.ReachControl and State.ReachControl.Stop then State.ReachControl.Stop() end
         end)
         run("kill aura",function() if State.StopKillAura then
             local ok,message=State.StopKillAura("Emergency stop")
@@ -33219,8 +32503,18 @@ local createTacticalPolicy = function()
     end
     function policy.Decide(s)
         if not s.Active or s.Role=="Unknown" then return {Instruction="Waiting for a round",Kind="Idle"} end
-        if s.Mode and s.Mode~="Classic" then
+        if s.Mode and s.Mode~="Classic" and s.Mode~="ToyShop" then
             local result={Kind="Idle",Instruction="Observe the event round"}
+            if s.Mode=="SnowballFight" then
+                local target,nearest
+                for _,p in ipairs(s.Players) do
+                    local distance=(p.Position-s.Position).Magnitude
+                    if p.Enemy and not p.Excluded and (not nearest or distance<nearest) then target,nearest=p,distance end
+                end
+                result.Target,result.Label=target,target and target.Role:upper()
+                result.Instruction=target and "Nearest opponent is marked" or "No opponent left"
+                return result
+            end
             if s.Mode~="Infection" and s.Mode~="FreezeTag" then result.Instruction="Guidance unavailable for this mode"; return result end
             if s.Frozen then result.Instruction="Frozen · wait for a teammate"; return result end
             if s.Paused then result.Instruction="Another action is active · End or Stop cancels it"; return result end
@@ -33586,7 +32880,7 @@ local installTacticalGuide = function(C)
         end
         local best,bestDistance,bestMap,bestOrigin
         for _,map in ipairs(C.GameMaps and C.GameMaps() or world:GetChildren()) do
-            local spawns=(map:IsA("Model") or map:IsA("Folder")) and (map:FindFirstChild("Spawns") or map:FindFirstChild("SpawnPoints"))
+            local spawns=(map:IsA("Model") or map:IsA("Folder")) and (C.SpawnsOf and C.SpawnsOf(map) or map:FindFirstChild("Spawns") or map:FindFirstChild("SpawnPoints"))
             if spawns and not map.Name:lower():find("lobby",1,true) then
                 local points,closest={},math.huge
                 for _,part in ipairs(spawns:GetDescendants()) do
@@ -33776,7 +33070,7 @@ env.MM2PathBudget=env.MM2PathBudget or {Outstanding=0}
 installTacticalGuide({State=State,Player=player,Players=Players,Workspace=workspace,Parent=gui.Parent,
     Policy=tacticalPolicy,PathPool=createAsyncPathPool,PathBudget=env.MM2PathBudget,
     PathfindingService=game:GetService("PathfindingService"),RunService=RunService,
-    Connect=connect,RoleFor=roleFor,IsAlive=alive,ToolFor=toolFor,EquippedWeapon=equippedWeapon,ClearPath=clearPath,GameMaps=State.GameContext.Maps})
+    Connect=connect,RoleFor=roleFor,IsAlive=alive,ToolFor=toolFor,EquippedWeapon=equippedWeapon,ClearPath=clearPath,GameMaps=State.GameContext.Maps,SpawnsOf=State.GameContext.SpawnsOf})
 end
 
 
@@ -33868,7 +33162,7 @@ local installWorldTeleports=function(C)
     local function destination(kind,char,hum,root)
         local area=container(kind)
         if not area then return nil,"No unique loaded "..kind:lower().." found" end
-        local spawns=area:FindFirstChild("Spawns") or area:FindFirstChild("SpawnPoints")
+        local spawns=C.SpawnsOf and C.SpawnsOf(area) or area:FindFirstChild("Spawns") or area:FindFirstChild("SpawnPoints")
         local choices={}
         for _,part in ipairs((spawns or area):GetDescendants()) do
             if part:IsA("BasePart") and (spawns or part:IsA("SpawnLocation") or part.Name:lower():match("^spawn")) then
@@ -33940,7 +33234,7 @@ local installWorldTeleports=function(C)
     end
 end
 
-installWorldTeleports({State=State,Player=player,Players=Players,Workspace=workspace,GameMaps=State.GameContext.Maps,Typing=function() return UIS:GetFocusedTextBox()~=nil end})
+installWorldTeleports({State=State,Player=player,Players=Players,Workspace=workspace,GameMaps=State.GameContext.Maps,SpawnsOf=State.GameContext.SpawnsOf,Typing=function() return UIS:GetFocusedTextBox()~=nil end})
 end
 
 
@@ -35087,10 +34381,10 @@ local installTriggerbot=function(C)
         if kind=="Knife" then
             local ownRoot=player.Character:FindFirstChild("HumanoidRootPart")
             local targetRoot=character:FindFirstChild("HumanoidRootPart")
-            if not ownRoot or not targetRoot or (targetRoot.Position-ownRoot.Position).Magnitude>6.5
+            if not ownRoot or not targetRoot or (targetRoot.Position-ownRoot.Position).Magnitude>State.StabReach()
                 or not C.ClearPath(ownRoot.Position,part.Position,character) then
                 bot.KnifeRejection=reject(item,now,"Knife")
-                reset("Move within 6.5 studs with a clear knife path"); return
+                reset("No clear target within stab reach"); return
             end
         end
         bot.Active=true
@@ -35644,7 +34938,7 @@ local installGunCameraLock=function(C)
         if not State.Running or not C.OwnerActive() then return false,"This script is not active" end
         if C.InputMode()~="PC" then return false,"Camera lock requires keyboard controls" end
         local mode=C.Mode()
-        if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode"
+        if mode~="Classic" and mode~="Disguises" and mode~="ScaryMode" and mode~="ToyShop" and mode~="SnowballFight"
             and mode~="Duels" and mode~="Assassin" and mode~="VampireHunt"
             and mode~="Infection" and mode~="FreezeTag" then
             return false,"Camera lock is unavailable in this game mode"
@@ -35952,7 +35246,7 @@ local installSheriffShotDodge=function(C)
         local hum=ownChar and ownChar:FindFirstChildOfClass("Humanoid")
         local ownRoot=ownChar and ownChar:FindFirstChild("HumanoidRootPart")
         local mode=State.GameContext.Mode()
-        local permitted=(mode=="Classic" or mode=="Disguises") and C.Role(player)=="Murderer"
+        local permitted=(mode=="Classic" or mode=="Disguises" or mode=="ToyShop") and C.Role(player)=="Murderer"
             or mode=="Duels" and State.GameContext.DuelTeam(player)~=nil
             or mode=="Assassin" or mode=="VampireHunt"
         if not permitted or not State.GameContext.InRound(player) then
@@ -35979,7 +35273,7 @@ local installSheriffShotDodge=function(C)
         if now-(dodge.LastFailedAt or -math.huge)<.35 then return end
         local bestRoot,bestDist,bestPlayer,bestLane=nil,math.huge,nil,nil
         for _,other in ipairs(Players:GetPlayers()) do
-            local opposing=(mode=="Classic" or mode=="Disguises")
+            local opposing=(mode=="Classic" or mode=="Disguises" or mode=="ToyShop")
                 and (C.Role(other)=="Sheriff" or C.Role(other)=="Hero")
                 or mode=="Duels" and State.GameContext.DuelTeam(other)~=nil
                     and State.GameContext.DuelTeam(other)~=State.GameContext.DuelTeam(player)
@@ -36355,140 +35649,6 @@ connect(player.CharacterRemoving,function() emotes.Stop() end)
 end
 
 do
--- Built-in murderer reach controller. F9/F10 are handled by the normal keybind
--- dispatcher below, so the same hub toast confirms each user action.
-local reach = {Enabled=false,Dynamic=true,Radius=8,MinRadius=5.5,MaxRadius=8,
-    Nearby=0,Status="Off",RangeUpdates=0}
-State.ReachControl=reach
-local previous
-local elapsed,rangeAt,attemptAt=0,-math.huge,-math.huge
-local rayParams=RaycastParams.new()
-rayParams.FilterType=Enum.RaycastFilterType.Exclude
-
-local function stopAura()
-    if State.Config.KillAura then State.SetKillAura(false) end
-end
-function reach.SetEnabled(enabled)
-    if not State.Running then return false,"Hub is unloaded" end
-    enabled=enabled==true
-    if enabled==reach.Enabled then return true end
-    if enabled then
-        previous={KillAuraRange=State.Config.KillAuraRange,AuraExtendedReach=State.Config.AuraExtendedReach,
-            AuraReachRange=State.Config.AuraReachRange,KillAuraTargetMode=State.Config.KillAuraTargetMode,
-            KillAura=false}
-        local ok,reason=State.SetKillAuraRange(reach.MaxRadius)
-        if ok==false then previous=nil; return false,reason end
-        State.SetKillAuraTargetMode("All eligible")
-        reach.Enabled=true
-        reach.Radius=reach.MaxRadius
-        reach.Status="Armed; waiting for murderer knife"
-    else
-        reach.Enabled=false
-        stopAura()
-        if previous then
-            State.SetKillAuraRange(previous.KillAuraRange)
-            State.SetAuraReachRange(previous.AuraReachRange)
-            State.SetAuraExtendedReach(previous.AuraExtendedReach)
-            State.SetKillAuraTargetMode(previous.KillAuraTargetMode)
-            previous=nil
-        end
-        reach.Nearby=0
-        reach.Status="Off"
-    end
-    return true
-end
-function reach.SetDynamic(enabled)
-    if not State.Running then return false,"Hub is unloaded" end
-    reach.Dynamic=enabled==true
-    if reach.Enabled and not reach.Dynamic then
-        State.SetKillAuraRange(reach.MaxRadius)
-        reach.Radius=reach.MaxRadius
-    end
-    return true
-end
-function reach.Stop()
-    if reach.Enabled then reach.SetEnabled(false) end
-end
-function reach.GetPersistedConfig()
-    return reach.Enabled and previous or nil
-end
-connect(RunService.Heartbeat,function(dt)
-    if not reach.Enabled or not State.Running then return end
-    elapsed+=dt
-    if elapsed<0.2 then return end
-    elapsed=0
-    local char=player.Character
-    local hum=char and char:FindFirstChildOfClass("Humanoid")
-    local root=char and char:FindFirstChild("HumanoidRootPart")
-    local bag=player:FindFirstChildOfClass("Backpack")
-    local knife=(char and char:FindFirstChild("Knife")) or (bag and bag:FindFirstChild("Knife"))
-    if not root or not hum or hum.Health<=0 or hum.PlatformStand or not knife
-        or roleFor(player)~="Murderer"
-        or not State.CanUseCombatWeapon("Knife") then
-        stopAura()
-        reach.Nearby=0
-        reach.Status="Waiting for murderer knife"
-        return
-    end
-    rayParams.FilterDescendantsInstances={char}
-    local speed=0
-    local crowded=0
-    local targets={}
-    local nearest=math.huge
-    local velocity=root.AssemblyLinearVelocity*Vector3.new(1,0,1)
-    for _,other in ipairs(Players:GetPlayers()) do
-        if other~=player and not State.IsPlayerExcluded(other) and State.IsCombatTarget("Knife",other) then
-            local target=other.Character
-            local targetHum=target and target:FindFirstChildOfClass("Humanoid")
-            local targetRoot=target and target:FindFirstChild("HumanoidRootPart")
-            if targetRoot and targetHum and targetHum.Health>0 then
-                local offset=targetRoot.Position-root.Position
-                local dist=offset.Magnitude
-                if dist<14 then crowded+=1 end
-                if dist<nearest then
-                    nearest=dist
-                    local targetVelocity=targetRoot.AssemblyLinearVelocity*Vector3.new(1,0,1)
-                    speed=velocity.Magnitude+targetVelocity.Magnitude
-                end
-                table.insert(targets,{Char=target,Offset=offset,Distance=dist})
-            end
-        end
-    end
-    local radius=reach.MaxRadius
-    if reach.Dynamic then
-        radius=5.5+math.clamp(speed/30,0,1)*2
-        if crowded>1 then radius-=0.5 end
-        radius=math.clamp(radius,reach.MinRadius,reach.MaxRadius)
-    end
-    local now=os.clock()
-    if now-rangeAt>=0.8 then
-        local blended=reach.Radius+(radius-reach.Radius)*0.5
-        local rounded=math.clamp(math.floor(blended*2+0.5)/2,reach.MinRadius,reach.MaxRadius)
-        if math.abs(rounded-reach.Radius)>=0.5 then
-            local ok=State.SetKillAuraRange(rounded)
-            if ok~=false then reach.Radius=rounded; reach.RangeUpdates+=1 end
-        end
-        rangeAt=now
-    end
-    local visible=false
-    for _,entry in ipairs(targets) do
-        if entry.Distance<=reach.Radius then
-            local hit=workspace:Raycast(root.Position,entry.Offset,rayParams)
-            if not hit or hit.Instance:IsDescendantOf(entry.Char) then visible=true; break end
-        end
-    end
-    reach.Nearby=#targets
-    reach.Status=visible and "Eligible target in range" or "Armed; no nearby target"
-    if visible and not State.Config.KillAura and now-attemptAt>=0.6 then
-        attemptAt=now
-        State.SetKillAura(true)
-    elseif not visible then
-        stopAura()
-    end
-end)
-end
-
-do
 -- PC keybinds only act outside menus and text input; gameplay keys stay reserved.
 local installKeybinds=function(C)
     local State,UIS=C.State,C.UIS
@@ -36527,18 +35687,8 @@ local installKeybinds=function(C)
         {Id="KillAura",Title="Kill aura",Default="K",Run=function()
             local ok,message=State.SetKillAura(not cfg.KillAura)
             if ok==false then return nil,tostring(message),true end
-            if cfg.KillAura and State.MobileUI and State.MobileUI.MenuOpen and State.MobileUI.Window then
-                pcall(function() State.MobileUI.Window:Close() end)
-            end
             return nil,message or (cfg.KillAura and "Kill aura enabled" or "Kill aura off") end},
-        {Id="DynamicReach",Title="Dynamic reach",Default="F9",Group="Combat",Run=function()
-            local ok,message=State.ReachControl.SetDynamic(not State.ReachControl.Dynamic)
-            if not ok then return nil,tostring(message),true end
-            return State.ReachControl.Dynamic, "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") end},
-        {Id="ReachToggle",Title="Hitbox reach",Default="F10",Group="Combat",Run=function()
-            local ok,message=State.ReachControl.SetEnabled(not State.ReachControl.Enabled)
-            if not ok then return nil,tostring(message),true end
-            return State.ReachControl.Enabled, "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") end},
+        {Id="HitboxExtend",Title="Hitbox extension",Default="F10",Group="Combat",Run=function() return toggle("HitboxExtend") end},
         {Id="FakeLagWalk",Title="Fake lag walk",Default="F2",Group="Movement",Run=function()
             local ok,message=State.FakeLagWalk.SetEnabled(not State.FakeLagWalk.Enabled)
             if not ok then return nil,tostring(message),true end
@@ -36571,7 +35721,7 @@ local installKeybinds=function(C)
         {Id="RepairCamera",Title="Repair camera",Default="None",Run=function() local ok,message=State.FixCamera(); return nil,ok and "Camera repaired" or tostring(message),not ok end},
         {Id="QuickJuke",Title="Quick juke",Default="B",Group="Movement",Run=function()
             local ok,message=State.StartJuke(); return nil,message,not ok end},
-        {Id="TrickshotSpin",Title="360 trickshot spin",Default="Y",Group="Combat",Run=function()
+        {Id="TrickshotSpin",Title="Trickshot",Default="Y",Group="Combat",Run=function()
             local ok,message=State.StartTrickshot(); return nil,message,not ok end},
         {Id="AutoJuke",Title="Auto juke",Default="None",Group="Movement",Run=function()
             State.SetAutoStyleMove("Juke",not cfg.AutoJuke); return cfg.AutoJuke end},
@@ -36585,13 +35735,13 @@ local installKeybinds=function(C)
         {"Combat","Triggerbot","Gun triggerbot"},{"Combat","KnifeTriggerbot","Knife triggerbot"},
         {"Combat","KnifeAllDirections","All-direction knife aim"},{"Combat","RequireClearKnifeTarget","Lock assisted throw target"},
         {"Combat","StabAssist","Clicked stab assist"},{"Combat","StabSweep","Stab sweep"},
-        {"Combat","AuraEquipKnife","Equip knife for aura"},{"Combat","AuraExtendedReach","Extended stab reach"},
+        {"Combat","AuraEquipKnife","Equip knife for aura"},
         {"Combat","AutoKnifeDodge","Dodge incoming knives"},{"Combat","AutoPickup","Auto gun pickup"},
         {"Movement","InvisibleKnife","Knife while invisible"},{"Movement","AntiFling","Anti-fling"},
-        {"Movement","MapVoteRepeat","Repeat chosen map vote"},
+        {"Movement","MapVoteRepeat","Vote again and again"},
         {"Visuals","GunESP","Dropped gun ESP"},{"Visuals","CombatHUD","Combat HUD"},{"Visuals","CompactHUD","Compact HUD"},
         {"Visuals","ThreatWarning","Nearby threat warning"},{"Visuals","AimMarker","Gun aim marker"},
-        {"Visuals","CleanVisuals","Clean role visuals"},{"Visuals","StableBodyESP","Stable body colors"},
+        {"Visuals","CleanVisuals","Clean role visuals"},
         {"Visuals","Toasts","Toasts"},{"Visuals","LearnedSheriffGuide","Learned Sheriff guidance"},
     }) do
         local group,key,title=entry[1],entry[2],entry[3]
@@ -36599,8 +35749,6 @@ local installKeybinds=function(C)
     end
     for _,action in ipairs({
         {Id="KillAll",Title="Kill all",Group="Combat",Run=function() return perform(State.StartKillAll,"Kill all started") end},
-        {Id="StopKillAll",Title="Stop Kill all",Group="Combat",Run=function() return perform(State.StopKillAll,"Kill all stopped") end},
-        {Id="RetryKillAll",Title="Retry unresolved",Group="Combat",Run=function() return perform(State.RetryKillAll,"Retry started") end},
         {Id="TacticalGuide",Title="Tactical hints",Group="Visuals",Run=function()
             if State.SetTacticalGuide then State.SetTacticalGuide(not cfg.TacticalGuide) else flip("TacticalGuide") end
             return cfg.TacticalGuide end},
@@ -36647,9 +35795,9 @@ local installKeybinds=function(C)
     for _,action in ipairs(actions) do byId[action.Id]=action end
     -- Saved binds survive reloads; anything missing, reserved or duplicated falls back cleanly.
     local saved=type(cfg.Keybinds)=="table" and cfg.Keybinds or {}
-    -- F10 used to repair the camera. Migrate that legacy default so the new reach
+    -- F10 used to repair the camera. Migrate that legacy default so the hitbox
     -- toggle receives F10 without competing with an old saved binding.
-    if saved.RepairCamera=="F10" and saved.ReachToggle==nil then
+    if saved.RepairCamera=="F10" and saved.HitboxExtend==nil then
         saved.RepairCamera="None"
     end
     cfg.Keybinds={}
@@ -36703,7 +35851,7 @@ local installKeybinds=function(C)
                 local ok,on,message,refused=pcall(action.Run)
                 local text=not ok and (action.Title.." failed: "..tostring(on))
                     or message or (action.Title..(on and " on" or " off"))
-                local notifiedAction=action.Id=="DynamicReach" or action.Id=="ReachToggle"
+                local notifiedAction=action.Id=="HitboxExtend"
                     or action.Id=="FakeLagWalk" or action.Id=="SheriffShotDodge"
                 local tone=(not ok or refused) and "warn" or (notifiedAction and (on and "on" or "off"))
                     or (message and "info") or (on and "on" or "off")
@@ -36864,7 +36012,7 @@ local createPhoneControls = function(C)
                     local accepted,message=State.StopKillAll()
                     return false,accepted==false and message or nil
                 end
-                local accepted,message=ui.RunKillAll(false)
+                local accepted,message=ui.RunKillAll()
                 -- RunKillAll already reports the accepted/refused result.
                 return accepted==true,accepted==false and message or nil
             end
@@ -37160,12 +36308,6 @@ local createMobileUI = function(C)
         for key, toggle in pairs(toggles) do
             if toggle.Value ~= State.Config[key] then toggle:Set(State.Config[key], false) end
         end
-        if mobile.ReachEnabledToggle and mobile.ReachEnabledToggle.Value~=State.ReachControl.Enabled then
-            mobile.ReachEnabledToggle:Set(State.ReachControl.Enabled,false)
-        end
-        if mobile.DynamicReachToggle and mobile.DynamicReachToggle.Value~=State.ReachControl.Dynamic then
-            mobile.DynamicReachToggle:Set(State.ReachControl.Dynamic,false)
-        end
         if mobile.FakeLagWalkToggle and mobile.FakeLagWalkToggle.Value~=State.FakeLagWalk.Enabled then
             mobile.FakeLagWalkToggle:Set(State.FakeLagWalk.Enabled,false)
         end
@@ -37189,9 +36331,6 @@ local createMobileUI = function(C)
         elseif key == "KnifeTriggerbot" then accepted,reason=State.SetKnifeTriggerbot(enabled)
         elseif key == "SheriffShotDodge" then accepted,reason=State.SheriffShotDodge.SetEnabled(enabled)
         elseif key == "KillAura" then accepted,reason=State.SetKillAura(enabled)
-        elseif key == "UnlimitedCombatRange" and State.CancelKillAuraContacts then
-            State.CancelKillAuraContacts("Combat target range updated")
-        elseif key == "AuraExtendedReach" then accepted,reason=State.SetAuraExtendedReach(enabled)
         elseif key == "AutoKnifeDodge" then accepted,reason=State.SetAutoKnifeDodge(enabled)
         elseif key == "AutoJuke" then accepted,reason=State.SetAutoStyleMove("Juke",enabled)
         elseif key == "AutoTrickshot" then accepted,reason=State.SetAutoStyleMove("Trickshot",enabled)
@@ -37223,10 +36362,6 @@ local createMobileUI = function(C)
                 if syncing or not State.Running or State.Config[key] == enabled then return end
                 suppressInput()
                 local on, refusal = setOption(key, enabled)
-                if key=="KillAura" and on and not refusal and window.Close then
-                    -- The aura is paused while its own menu is open.
-                    window:Close()
-                end
                 if mobile.Toast then
                     if refusal then mobile.Toast(tostring(refusal), "warn")
                     else mobile.Toast(title .. (on and " on" or " off"), on and "on" or "off") end
@@ -37415,70 +36550,31 @@ local createMobileUI = function(C)
         "Keep a selected target during a charged throw. Manual throws without a target use your cursor.")
     option(knife, "Clicked stab assist", "StabAssist", "Clicks stab the nearest player in reach.")
     if State.SetKillAura then
-        option(automation,"Kill aura","KillAura","Swings at eligible opponents while you have a knife role (Murderer, Zombie or Freezer). Server decides damage.")
-        mobile.ReachEnabledToggle=automation:Toggle({Title="Hitbox reach (F10)",
-            Desc="Arm the nearby knife aura (5.5-8 studs); only acts when an eligible target is close.",
-            Value=State.ReachControl.Enabled,Callback=function(enabled)
-                if syncing or not State.Running then return end
-                suppressInput()
-                local ok,message=State.ReachControl.SetEnabled(enabled)
-                refresh()
-                mobile.Toast(ok and "Hitbox reach "..(State.ReachControl.Enabled and "ON" or "OFF") or tostring(message),
-                    ok and (State.ReachControl.Enabled and "on" or "off") or "warn",true)
-            end})
-        mobile.DynamicReachToggle=automation:Toggle({Title="Dynamic reach (F9)",
-            Desc="Adjust the nearby reach between 5.5 and 8 studs based on movement and crowding.",
-            Value=State.ReachControl.Dynamic,Callback=function(enabled)
-                if syncing or not State.Running then return end
-                suppressInput()
-                local ok,message=State.ReachControl.SetDynamic(enabled)
-                refresh()
-                mobile.Toast(ok and "Dynamic reach "..(State.ReachControl.Dynamic and "ON" or "OFF") or tostring(message),
-                    ok and (State.ReachControl.Dynamic and "on" or "off") or "warn",true)
-            end})
+        option(automation,"Kill aura","KillAura","Stabs everyone in range from where you stand, moving or not, through walls too. Needs the knife.")
+        option(automation,"Hitbox extension (F10)","HitboxExtend","Your own stabs and the knife triggerbot reach further. Walls still count.")
+        mobile.Sliders.HitboxRange=automation:Slider({Title="Hitbox reach",Desc="In studs. A normal stab reaches 6.5.",
+            Step=1,Value={Min=7,Max=300,Default=State.Config.HitboxRange},Callback=function(value)
+            if syncing or not State.Running or type(value)~="number" then return end
+            State.Config.HitboxRange=math.clamp(value,7,300)
+        end})
         mobile.FeaturePickers.KillAuraTargetMode={Value=State.Config.KillAuraTargetMode,Widget=automation:Dropdown({
-            Title="Aura targets",Desc="All eligible or only Players > Specific player. Never falls back to others.",
+            Title="Aura targets",Desc="Everyone, or only Players > Specific player.",
             Values={"All eligible","Selected player only"},Value=State.Config.KillAuraTargetMode,
             Multi=false,Callback=function(value)
                 if mobile.PickerSyncing or syncing or value==State.Config.KillAuraTargetMode then return end
                 suppressInput(); State.SetKillAuraTargetMode(value)
             end})}
-        function mobile.RunKillAll(retry)
+        function mobile.RunKillAll()
             suppressInput()
-            local ok,message
-            if retry then ok,message=State.RetryKillAll()
-            else ok,message=State.StartKillAll() end
+            local ok,message=State.StartKillAll()
             mobile.Toast(message,ok and "info" or "warn")
-            if ok then window:Close() end
             return ok,message
         end
-        automation:Button({Title="Kill all",Desc="Start the chosen mode and close the menu. Server validates damage.",
-            Callback=function() mobile.RunKillAll(false) end})
-        automation:Button({Title="Retry unresolved",Desc="Retry only eligible survivors from the last run in this round.",
-            Callback=function() mobile.RunKillAll(true) end})
-        automation:Button({Title="Stop Kill all",Callback=function()
-            suppressInput()
-            local ok,message=State.StopKillAll()
-            mobile.Toast(message,ok and "info" or "warn")
-        end})
+        automation:Button({Title="Kill all",Desc="Stabs every opponent once, at any distance.",Callback=function() mobile.RunKillAll() end})
         mobile.KillAllStatus=automation:Paragraph({Title="Kill all status",Desc=State.KillAll.Status})
-        mobile.FeaturePickers.KillAllMode={Value=State.Config.KillAllMode,Widget=automation:Dropdown({Title="Kill all mode",
-            Desc="Stationary hybrid uses near clear stabs and one charged aimed throw at distance. Never moves you; server hits are unconfirmed.",
-            Values={"Stationary hybrid","Burst","Aimed throws"},Value=State.Config.KillAllMode,Multi=false,Callback=function(value)
-                if mobile.PickerSyncing or syncing or value==State.Config.KillAllMode then return end
-                suppressInput(); State.SetKillAllMode(value)
-            end})}
-        mobile.FeaturePickers.TargetPriority={Value=State.Config.TargetPriority,Widget=automation:Dropdown({Title="Target priority",
-            Desc="Selected player uses Players → Specific player; otherwise falls back to nearest.",
-            Values={"Nearest","Sheriff first","Selected player"},Value=State.Config.TargetPriority,Multi=false,Callback=function(value)
-                if mobile.PickerSyncing or syncing or value==State.Config.TargetPriority then return end
-                suppressInput(); State.SetTargetPriority(value)
-            end})}
         mobile.ResultsStatus=page("CombatResults",home,"Combat results","chart-no-axes-combined"):Paragraph({
             Title="Attack results",Desc=State.GetCombatResults().Text})
         home:Button({Title="Combat results",Callback=function() mobile.OpenPage("CombatResults") end})
-        mobile.ResultsHistory=mobile.Pages.CombatResults.Section:Paragraph({Title="Recent runs",Desc=select(2,State.GetRecentCombatRuns())})
-        mobile.Pages.CombatResults.Section:Button({Title="Retry unresolved",Callback=function() mobile.RunKillAll(true) end})
     end
     if State.EmergencyStop then
         home:Button({Title="Emergency stop",Desc="Stop key on PC",Callback=mobile.TriggerEmergencyStop})
@@ -37492,18 +36588,11 @@ local createMobileUI = function(C)
     if State.SetKillAura then
         local auraOptions=automation
         option(auraOptions,"Equip knife for aura","AuraEquipKnife","Equips your knife while aura runs.")
-        option(auraOptions,"Try extended stabs while invisible","AuraInvisibleStabFirst",
-            "OFF by default: use close stabs and ranged throws. ON: try an invisible stab first when the native body path is clear; distant attempts require Extended reach. Sent contacts do not prove server damage.")
-        option(auraOptions,"Throw knife at ranged targets","AuraRangedThrows",
-            "Beyond 6.5 studs, use a charged aimed knife throw instead of a distant stab-contact request. Requires Knife throw prediction and clear geometry. Server hits are unverified.")
-        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura / stationary Kill all range",
-            Desc="Sets the 1-1000 stud stationary hybrid queue radius even with Unlimited ON. Normal aura and legacy modes still follow the Unlimited combat range setting.",
-            Step=1,Value={Min=1,Max=1000,Default=math.clamp(State.Config.AuraReachRange,1,1000)},Callback=function(value)
+        mobile.Sliders.KillAuraRange=auraOptions:Slider({Title="Aura range",Desc="In studs. 1000 covers every map.",
+            Step=1,Value={Min=5,Max=1000,Default=State.Config.KillAuraRange},Callback=function(value)
             if syncing or not State.Running then return end
-            local ok,message=State.SetKillAuraRange(value)
-            if not ok then State.KillAura.Status=tostring(message) end
+            State.SetKillAuraRange(value)
         end})
-
     end
     if State.SetTacticalGuide then
         toggles.TacticalGuide=guidance:Toggle({Title="Tactical hints",Value=State.Config.TacticalGuide,Desc="Shows a target and the next waypoint.",
@@ -37517,8 +36606,8 @@ local createMobileUI = function(C)
     if mobile.OpenExclusions then home:Button({Title="Protected players",Desc="Players every feature skips.",Callback=mobile.OpenExclusions}) end
     function mobile.ApplyDisplayPreset(name)
         if mobile.Destroyed or not State.Running then return false,"Menu unavailable" end
-        local values=name=="Clean" and {CleanVisuals=true,CompactHUD=true,CombatHUD=true,StableBodyESP=false,AimMarker=false,ThreatWarning=false}
-            or name=="Detailed" and {CleanVisuals=false,CompactHUD=false,CombatHUD=true,StableBodyESP=false,AimMarker=true,ThreatWarning=true}
+        local values=name=="Clean" and {CleanVisuals=true,CompactHUD=true,CombatHUD=true,AimMarker=false,ThreatWarning=false}
+            or name=="Detailed" and {CleanVisuals=false,CompactHUD=false,CombatHUD=true,AimMarker=true,ThreatWarning=true}
         if not values then return false,"Unknown display preset" end
         suppressInput()
         for key,value in pairs(values) do State.Config[key]=value end
@@ -37547,7 +36636,6 @@ local createMobileUI = function(C)
     option(hud,"Toasts","Toasts","Short messages for toggles, keys and round events.")
     option(displayOptions,"Clean role visuals","CleanVisuals","Names only on ESP labels.")
     option(hud,"Gun aim marker","AimMarker","Marks where your shot will land.")
-    option(displayOptions,"Stable body colors","StableBodyESP","Box fill for hard-to-see bodies.")
     option(dodgeTab, "Dodge incoming knives", "AutoKnifeDodge", "Moves aside from incoming thrown knives.")
     dodgeTab:Button({Title="Fake death (F3)",
         Desc="Toggle the existing R15 ragdoll from the combined launcher. Temporary pose; never restored as active on rejoin.",
@@ -37581,7 +36669,7 @@ local createMobileUI = function(C)
     mobile.SheriffShotDodgeStatus=sheriffDefense:Paragraph({Title="Enemy gun-lane dodge",
         Desc=State.SheriffShotDodge.Status})
     option(dodgeTab,"Auto juke","AutoJuke",
-        "Checks walls, corridors, floor edges, nearby players and five escape routes before moving. Does not boost walk speed.")
+        "Dodges by itself when an opponent gets close.")
     option(dodgeTab,"Learn opponent feints","AdaptiveJukeLearning",
         "FSS-style short-term reversal reading. Holds baited jukes and uses Counter Cut against committed approaches. Stored only in this session.")
     option(dodgeTab,"Learn juke choices","SelfLearningJukes",
@@ -37589,19 +36677,19 @@ local createMobileUI = function(C)
     option(advancedCombat,"Learn gun aim timing","SelfLearningAim",
         "Adjusts only small prediction lead timings using correlated server-reported gun rays; no unconfirmed kills or shots counted as hits.")
     option(advancedCombat,"Auto trickshot","AutoTrickshot",
-        "Airborne only: spin when rising with a ready weapon and a clear target near the crosshair. Never jumps from the ground or auto-fires.")
+        "Flips when you jump while an opponent is around.")
     mobile.FeaturePickers.StyleSpeedPreset={Value=State.Config.StyleSpeedPreset,Widget=dodgeTab:Dropdown({
-        Title="Juke and spin timing",Desc="Fast, Adaptive and Smooth change move duration only. They do not change walk speed.",
-        Values={"Adaptive","Fast","Smooth"},Value=State.Config.StyleSpeedPreset,Multi=false,
+        Title="Juke and trickshot style",Desc="Crazy dashes and flips. The others are plain side steps and a 360.",
+        Values={"Crazy","Adaptive","Fast","Smooth"},Value=State.Config.StyleSpeedPreset,Multi=false,
         Callback=function(value)
             if mobile.PickerSyncing or syncing or value==State.Config.StyleSpeedPreset then return end
             suppressInput()
             State.SetStyleSpeedPreset(value)
             refresh()
         end})}
-    dodgeTab:Button({Title="Quick juke (B)",Desc="Picks a safe lane, corner escape or retreat based on the nearby space.",
+    dodgeTab:Button({Title="Quick juke (B)",Desc="Five fast dashes with hard turns. As murderer you end up behind them.",
         Callback=function() local ok,message=State.StartJuke(); if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end end})
-    advancedCombat:Button({Title="360 trickshot (Y)",Desc="Jump and spin once. Fire manually during or after the spin.",
+    advancedCombat:Button({Title="Trickshot (Y)",Desc="Flip through the air and shoot or throw in the middle of it.",
         Callback=function() local ok,message=State.StartTrickshot(); if mobile.Toast then mobile.Toast(message,ok and "info" or "warn") end end})
     mobile.StyleStatus=dodgeTab:Paragraph({Title="Adaptive juke and trickshot counters",
         Desc="Thirteen patterns | space and observed opponent feints"})
@@ -37679,8 +36767,7 @@ local createMobileUI = function(C)
     end
     if State.KillAura then mobile.KillAuraStatus=automation:Paragraph({Title="Status",Desc=State.KillAura.Status}) end
     if State.GunPickup then mobile.PickupStatus=pickupTab:Paragraph({Title="Status",Desc=State.GunPickup.Status}) end
-    option(movement, "Invisibility (experimental)", "Invisibility",
-        "Local seat effect; other players may still see you. Automatically retries up to twice after a temporary local rig correction.")
+    option(movement, "Invisibility", "Invisibility", "Other players cannot see you.")
     mobile.InvisibilityStatus=movement:Paragraph({Title="Status",Desc=State.Invis and State.Invis.Status or "Off"})
     movement:Button({Title="Restore character",Desc="Turns invisibility off, no reset.",Callback=function()
         suppressInput()
@@ -37695,13 +36782,9 @@ local createMobileUI = function(C)
     local invisOptions=movement
     option(invisOptions,"Knife while invisible","InvisibleKnife","Keep using your knife while invisible.")
     invisOptions:Paragraph({Title="Note",Desc="Spectators can still follow you. Coins may stop."})
-    option(voting,"Repeat chosen map vote (experimental)","MapVoteRepeat",
-        "Turn on, close the menu and vote on your map's pad. Resets, waits for a new character, then returns you to that same pad to vote again. Up to 3 resets; off on reload or voting end.")
-    voting:Paragraph({Title="Server results",Desc="Extra votes are unverified. Stops if no server count increase is observed or respawn fails. Other players can also change the total."})
-    mobile.MapVoteStatus=voting:Paragraph({Title="Map vote status",Desc=State.MapVote.Status})
-    voting:Button({Title="Stop map vote repeat",Callback=function()
-        State.StopMapVoteRepeat("Stopped by user"); refresh()
-    end})
+    option(voting,"Vote again and again","MapVoteRepeat",
+        "Step on a map pad while voting is open. You respawn and vote again until it closes, about 20 votes. Stays on for the next vote.")
+    mobile.MapVoteStatus=voting:Paragraph({Title="Status",Desc=State.MapVote.Status})
     if State.SetAnimationPack then
         local choices={"Default"}
         for _,name in ipairs(State.AnimationPackNames or {}) do table.insert(choices,name) end
@@ -37887,11 +36970,6 @@ local createMobileUI = function(C)
                 Desc = "Orbit the target. Changing mode stops fling.",
                 Callback = function(enabled) if State.StopFlingAll then State.StopFlingAll("Fling mode changed") end; State.SetFlingSpinContact(enabled) end})
         end
-        if State.SetFlingDownward then
-            mobile.DownwardContactToggle = contactOptions:Toggle({Title = "Downward contact (experimental)", Value = State.Fling.Mode == "Downward",
-                Desc = "Hit from above. Changing mode stops fling.",
-                Callback = function(enabled) if State.StopFlingAll then State.StopFlingAll("Fling mode changed") end; State.SetFlingDownward(enabled) end})
-        end
         if State.SetFlingAdaptivePursuit then
             mobile.AdaptivePursuitToggle = contactOptions:Toggle({Title = "Track fast / flying targets", Value = State.Fling.AdaptivePursuit,
                 Desc = "Follow moving, reversing and flying targets. Manual spin repeats until stopped or eliminated; physical contact still requires a collidable body.",
@@ -38074,6 +37152,7 @@ local createMobileUI = function(C)
     local roleLook={Murderer={"MURDERER",Color3.fromRGB(255,90,100)},Sheriff={"SHERIFF",Color3.fromRGB(90,160,255)},
         Hero={"HERO",Color3.fromRGB(90,160,255)},Innocent={"INNOCENT",Color3.fromRGB(90,220,130)},
         Zombie={"ZOMBIE",colors.Zombie},Survivor={"SURVIVOR",colors.Survivor},Freezer={"FREEZER",colors.Freezer},Runner={"RUNNER",colors.Runner},
+        ["Red Team"]={"RED TEAM",colors["Red Team"]},["Blue Team"]={"BLUE TEAM",colors["Blue Team"]},
         Lobby={"LOBBY"},Eliminated={"OUT"},["Waiting for character"]={"SPAWNING"}}
     local weaponWords={["No weapon equipped"]="Unarmed",["Gun reloading / disabled"]="Reloading",["Knife charging"]="Charging"}
     local resultWords={["No gun feedback yet"]="No shots yet",["Awaiting server shot reply"]="Shot sent",
@@ -38123,7 +37202,7 @@ local createMobileUI = function(C)
             local info=State.GetStyleMoveSnapshot()
             local counts=info.Patterns
             local countText,secondLine,thirdLine={},{},{}
-            for index,pattern in ipairs({"Quick cut","Fake cut","Double fake","Brake cut","Jump cut",
+            for index,pattern in ipairs({"Crazy dash","Quick cut","Fake cut","Double fake","Brake cut","Jump cut",
                 "Zigzag","Reverse bait","Wide arc","Sprint cut",
                 "Corner escape","Tight cut","Retreat step","Counter cut"}) do
                 table.insert(index<=4 and countText or index<=8 and secondLine or thirdLine,
@@ -38207,7 +37286,6 @@ local createMobileUI = function(C)
         end
         if mobile.ResultsStatus and State.GetCombatResults then
             updateDescription(mobile.ResultsStatus,"CombatResults",State.GetCombatResults().Text)
-            updateDescription(mobile.ResultsHistory,"CombatHistory",select(2,State.GetRecentCombatRuns()))
         end
         local binds=State.Config.Keybinds or {}
         updateDescription(mobile.ControlsCard,"Controls",("PC  %s menu  ·  Click fire or stab  ·  E or right-click throw  ·  %s stop\nMobile  MM2 button  ·  Fire  ·  Throw  ·  Stop  ·  Up and Down while flying")
@@ -38896,7 +37974,6 @@ local createMobileUI = function(C)
                     or State.Config.Fly or State.Config.Noclip or State.Config.SpeedBoost or State.Config.JumpBoost or State.Config.InfiniteJump) or false
         end
         if fling and mobile.SpinContactToggle and mobile.SpinContactToggle.Value ~= (fling.Mode == "Spin") then mobile.SpinContactToggle:Set(fling.Mode == "Spin",false) end
-        if fling and mobile.DownwardContactToggle and mobile.DownwardContactToggle.Value ~= (fling.Mode == "Downward") then mobile.DownwardContactToggle:Set(fling.Mode == "Downward",false) end
         if mobile.RefreshExclusions and mobile.LastExclusionsRevision ~= State.ExclusionsRevision then mobile.RefreshExclusions() end
         if actions and mobile.AutoAttackToggle and mobile.AutoAttackToggle.Value ~= actions.Enabled then
             mobile.AutoAttackToggle:Set(actions.Enabled,false)
@@ -39024,7 +38101,7 @@ local createMobileUI = function(C)
         end
         if mobile.MapVoteStatus then
             local r=State.MapVote
-            updateDescription(mobile.MapVoteStatus,"MapVote",r.Status..("\nRespawns: %d/3 · touches: %d · observed total increase: %d"):format(r.Respawns,r.Touches,r.ObservedIncrease))
+            updateDescription(mobile.MapVoteStatus,"MapVote",r.Status)
             if toggles.MapVoteRepeat and toggles.MapVoteRepeat.Value~=State.Config.MapVoteRepeat then refresh() end
         end
         if mobile.KnifeDodgeStatus then
@@ -39084,6 +38161,7 @@ local createMobileUI = function(C)
                 elseif role=="Sheriff" then mobile.Toast(previous=="Innocent" and "You picked up the gun" or "You are the sheriff",roleLook.Sheriff[2])
                 elseif role=="Innocent" then mobile.Toast("You are innocent",roleLook.Innocent[2])
                 elseif role=="Zombie" or role=="Survivor" or role=="Freezer" or role=="Runner" then mobile.Toast("You are a "..role:lower(),roleLook[role][2])
+                elseif role=="Red Team" or role=="Blue Team" then mobile.Toast("You are on the "..role:lower(),roleLook[role][2])
                 elseif role=="Eliminated" and previous and previous~="Lobby" then mobile.Toast("You were eliminated","off") end
             end
         end

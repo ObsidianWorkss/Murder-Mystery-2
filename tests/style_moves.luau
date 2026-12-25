@@ -19,6 +19,44 @@ check("Unknown role cannot juke",styleOpponentRole("Unknown","Murderer"),false)
 check("Event role cannot juke Classic threat",styleOpponentRole("Zombie","Sheriff"),false)
 check("Unknown opponent not targeted",styleOpponentRole("Sheriff","Unknown"),false)
 
+check("Red Team jukes Blue Team",styleOpponentRole("Red Team","Blue Team"),true)
+check("Blue Team jukes Red Team",styleOpponentRole("Blue Team","Red Team"),true)
+check("Own team is no opponent",styleOpponentRole("Red Team","Red Team"),false)
+check("Team role ignores Classic roles",styleOpponentRole("Red Team","Murderer"),false)
+
+-- Crazy juke
+check("Dash needs free floor",styleCrazyScore(3.9,7.8,-1,0,1,false,0),nil)
+check("Dash never goes on straight",styleCrazyScore(7.8,7.8,0.4,0,1,true,0),nil)
+check("Hard turn with room is allowed",styleCrazyScore(7.8,7.8,-0.9,0,0,false,0)~=nil,true)
+check("Clear dash beats a short one",styleCrazyScore(7.8,7.8,-1,0,0,false,0)>styleCrazyScore(4.2,7.8,-1,0,0,false,0),true)
+check("Dash avoids others",styleCrazyScore(7.8,7.8,-1,0.3,0,false,0)<styleCrazyScore(7.8,7.8,-1,0,0,false,0),true)
+check("Last dash goes to its goal whatever the roll",
+    styleCrazyScore(7.8,7.8,-1,0,1,true,0)>styleCrazyScore(7.8,7.8,-1,0,-0.5,true,0.8),true)
+check("Dashes stay under the anti-fling limit",crazyJuke.Speed<150,true)
+-- Crazy trickshots
+local up,air,height=styleTrickLaunch(20,196.2)
+check("Open sky gives the full height",height,13)
+check("Launch reaches that height",math.abs(up*up/(2*196.2)-13)<1e-6,true)
+check("Air time matches the launch",math.abs(air-2*up/196.2)<1e-9,true)
+local _,lowAir,lowHeight=styleTrickLaunch(7.86,196.2)
+check("A flip fits under a normal indoor ceiling",stylePickTrick(lowHeight,lowAir*0.86,nil,0).Name,"Backflip")
+check("The only trick that fits may repeat",stylePickTrick(2,0.24,"360",0.5).Name,"360")
+check("Low ceiling refuses",styleTrickLaunch(5,196.2),nil)
+local seen,previous={},nil
+for i=0,199 do
+    local trick=stylePickTrick(13,air*0.86,previous,(i*0.37)%1)
+    assert(trick and trick.Name~=previous,"no trick twice in a row")
+    seen[trick.Name]=true; previous=trick.Name
+end
+local count=0
+for _ in pairs(seen) do count+=1 end
+check("Every trick is used in the open",count,#crazyTricks)
+for i=0,49 do
+    local trick=stylePickTrick(3,0.3,nil,i/50)
+    check("Low ceiling only spins",trick==nil or (trick.X==0 and trick.Z==0),true)
+end
+check("A full roll stays in the list",stylePickTrick(13,air*0.86,nil,1)~=nil,true)
+
 check("Juke starts with feint",styleJukePhase(0),-1)
 check("Feint holds until phase boundary",styleJukePhase(0.119),-1)
 check("Juke commits to other direction",styleJukePhase(0.12),1)

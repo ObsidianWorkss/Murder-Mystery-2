@@ -36,8 +36,8 @@ For Halloween modes, check the mode on Home and `GameMode` in the support report
 
 If triggerbot waits, read its status before changing settings: menus/chat/focus, an unequipped weapon, cooldown or pending feedback can pause it. Stable invisibility is allowed through ordinary weapon checks; preparation or incomplete restoration still pauses attacks. Shooting does not restore visibility. Both trigger switches normally start off; **T** toggles them together.
 
-For voting failures, include `MapVote.Pads`, `Layout`, `ActivePads` and `MetadataSource` after enabling the option. Current nested pads under `Lobby` and older `RegularLobby` layouts are recognized. Finding a pad does not prove that resetting adds another server vote; attempts remain bounded and stop without an observed count increase.
+For voting failures, include `MapVote.Status`, `Votes`, `Respawns`, `Pads` and `ActivePads` after enabling the option. Current nested pads under `Lobby` and older `RegularLobby` layouts are recognized.
 
 The main script needs a compatible client scripting environment. The HTTP loader additionally needs `game:HttpGet` and `loadstring`. Clipboard, local file storage, and simulated touch are optional capabilities; their availability appears in the support report.
 
-Player exclusions apply across script-controlled attacks and actions. Built-in protected accounts are separate from the removable session exclusions. Experimental reach, pickup, invisibility, teleports, and fling behavior may be rejected or corrected by the server.
+Player exclusions apply across script-controlled attacks and actions. Built-in protected accounts are separate from the removable session exclusions. Pickup, teleports and fling may be rejected or corrected by the server.

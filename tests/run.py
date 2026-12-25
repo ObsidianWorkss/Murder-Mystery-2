@@ -114,11 +114,11 @@ sections = {
     "CEILING_JUMP": ("function State.PredictCeilingLimitedJump(", "function State.GunJumpCeilingRise("),
     "JUMP_TRANSITION": ("function State.RecordObservedJump(", "local function sampleMotion("),
     "GUN_SCAN_CLASSIFIER": ("function State.ClassifyGunScan(", "function State.TestCampChaseAim("),
-    "STAB": ("function State.SelectStabAssistTarget(", "local function knifeFeedback(message)"),
+    "STAB": ("function State.StabReach()", "local function knifeFeedback(message)"),
     "M_MODE_POLICY": ("function State.MModeScreenOnly(strict)", "-- Smart Normal is the deliberate mouse-click path."),
     "P_MODE_POLICY": ("function State.PModeScreenOnly(requested)", "local function sendGun(record, preferred, strict, onScreenOnly"),
     "THROW": ("local function knifeFeedback(message)", "local function takeOver(item)"),
-    "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly", "local installAuraTouch=function(C)"),
+    "GUN": ("local function sendGun(record, preferred, strict, onScreenOnly", "local function reportStabContact(record, hit, source)"),
 }
 for name, (start, end) in sections.items():
     code = source[source.index(start):source.index(end, source.index(start))]
@@ -192,24 +192,6 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     if "-- INSERT_" in walk_test:
         raise RuntimeError("Unexpanded fake-lag-walk marker")
     harness.write_text(walk_test, encoding="utf-8")
-    subprocess.run([args.luau, str(harness)], check=True, timeout=60)
-
-    reach_test = (root / "tests" / "reach_control.luau").read_text(encoding="utf-8")
-    begin = source.index("do\n-- Built-in murderer reach controller.")
-    finish = source.index("\ndo\n-- PC keybinds only act", begin)
-    reach_test = reach_test.replace("-- INSERT_REACH_CONTROLLER", source[begin:finish])
-    begin = source.index("    function State.EncodeSettings()")
-    finish = source.index("    local lastSaved", begin)
-    reach_test = reach_test.replace("-- INSERT_ENCODE_SETTINGS", source[begin:finish])
-    begin = source.index("    function State.ResetSettings()")
-    finish = source.index("\n    end\nend\n\nfunction State.IsCombatOrSpectating()", begin) + len("\n    end")
-    reach_test = reach_test.replace("-- INSERT_RESET_SETTINGS", source[begin:finish])
-    begin = source.index("local installEmergencyStop = function(C)")
-    finish = source.index("\ninstallEmergencyStop({", begin)
-    reach_test = reach_test.replace("-- INSERT_EMERGENCY_STOP", source[begin:finish])
-    if "-- INSERT_" in reach_test:
-        raise RuntimeError("Unexpanded reach-control source marker")
-    harness.write_text(reach_test, encoding="utf-8")
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
 
     keys = (root / "tests" / "access_keys.luau").read_text(encoding="utf-8")
@@ -351,7 +333,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     subprocess.run([args.luau, str(harness)], check=True, timeout=60)
     release = (root / "tests" / "release.luau").read_text(encoding="utf-8")
     start = source.index("function State.GetSupportSnapshot()")
-    end = source.index('if State.Config.ESPStyleVersion', start)
+    end = source.index("\ndo\n-- Role-independent, session-persistent", start)
     release = release.replace("-- INSERT_SUPPORT", source[start:end])
     release = release.replace("-- INSERT_LOADER", (root / "loader.lua").read_text(encoding="utf-8"))
     start = source.index("local installRoleReveal=function(C)")
@@ -369,7 +351,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     start = source.index("local installAntiFling=function(C)")
     end = source.index("installAntiFling({", start)
     release = release.replace("-- INSERT_ANTIFLING", source[start:end])
-    start = source.index("        function mobile.RunKillAll(retry)")
+    start = source.index("        function mobile.RunKillAll()")
     end = source.index('        automation:Button({Title="Kill all"', start)
     release = release.replace("-- INSERT_RUN_KILLALL", source[start:end])
     start = source.index("local installPerformancePreset=function(C)")
@@ -438,10 +420,8 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
 
     aura = (root / "tests" / "aura.luau").read_text(encoding="utf-8")
     for marker, begin, finish in [
-        ("AURA", "local installKillAura=function(C)", "local function auraKnifeReady(item)"),
-        ("AURA_READY", "local function auraKnifeReady(item)", "local function auraStab(item,target,part)"),
-        ("AURA_STAB", "local function auraStab(item,target,part)", "installKillAura({"),
-        ("AURA_CONTACT", "local function reportStabContact(record, hit, source)", "local function scanStabContacts(record)"),
+        ("AURA", "local installKillAura=function(C)", "local function auraKnifeReady(record)"),
+        ("CONTACT", "local function auraKnifeReady(record)", "installKillAura({"),
     ]:
         start = source.index(begin)
         end = source.index(finish, start)
@@ -584,6 +564,11 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
         raise AssertionError("Style movement must never assign Humanoid.WalkSpeed")
     if "AppliedWalkSpeed" in style_runtime or "PreviousWalkSpeed" in style_runtime:
         raise AssertionError("Old juke speed-boost tracking remains in the style controller")
+    # Humanoid:Move on Stepped is ignored (measured 0.0 studs in the live game, full speed on RenderStepped).
+    if "connect(RunService.RenderStepped,function()\n    local active=style.Active" not in style_runtime:
+        raise AssertionError("Style moves must steer on RenderStepped")
+    if "RunService.Stepped" in style_runtime:
+        raise AssertionError("Style moves must not steer on Stepped")
     if "-- INSERT_STYLE_POLICY" in style:
         raise RuntimeError("Unexpanded style policy source marker")
     harness.write_text(style, encoding="utf-8")

@@ -27,8 +27,7 @@ function ui.SetOption(id,value)
 end
 local stops,starts,killStops=0,0,0
 function ui.TriggerEmergencyStop() stops+=1; cfg.AutoKnifeDodge=false; return true end
-function ui.RunKillAll(retry)
-    check(retry==false,"phone starts the existing action, not a retry")
+function ui.RunKillAll()
     starts+=1
     state.KillAll.Active=true
     return true,"started"

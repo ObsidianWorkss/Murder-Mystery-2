@@ -24,6 +24,7 @@ local function fixture(gun_enabled,knife_enabled)
     local State={Running=true,Config={Aim=true,MagicBullet=true,Triggerbot=gun_enabled==true,KnifeTriggerbot=knife_enabled==true,GunTriggerMode="Center FOV"},
         WeaponHandlers={[gun]=record},PendingGun={}}
     State.IsPlayerExcluded=function(p) return p.Excluded==true end
+    State.StabReach=function() return State.Reach or 6.5 end
     local UIS={WindowFocusReleased={},WindowFocused={},InputBegan={}}
     function UIS:GetMouseLocation() error("trigger must not depend on cursor position") end
     local heartbeat,callbacks={},{}
@@ -555,5 +556,13 @@ do
     check(#f.Throws==2,"throws respect the cooldown")
     f.OnScreen=true; f.Hold(20)
     check(f.Attempts>=1 and #f.Throws==2,"somebody within reach is stabbed instead")
+end
+do
+    local f=insane("Knife"); f.EnableKnife(); f.OnScreen=true
+    f.Target.Character.HumanoidRootPart.Position=vec(20); f.Step()
+    check(f.Attempts==0,"a normal stab does not reach 20 studs")
+    f=insane("Knife"); f.EnableKnife(); f.OnScreen=true; f.State.Reach=30
+    f.Target.Character.HumanoidRootPart.Position=vec(20); f.Hold(20)
+    check(f.Attempts>=1,"with the hitbox extension the trigger stabs that far")
 end
 print(passed.." triggerbot assertions passed")

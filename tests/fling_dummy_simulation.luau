@@ -108,7 +108,6 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
         Build = "LocalDummyPhysics",
         Config = {
             FlingSpinContact = mode == "Spin",
-            FlingDownward = mode == "Downward",
             FlingAdaptivePursuit = adaptive_pursuit == true
         },
         IsPlayerExcluded = function() return false end

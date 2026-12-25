@@ -1,4 +1,4 @@
--- MM2 Universal + optional F3 fake death, F9 dynamic reach, F10 reach toggle.
+-- MM2 Universal + optional F3 fake death.
 -- This entry point leaves main.lua and its existing key gate unchanged.
 if type(loadstring) ~= "function" then
 	error("MM2 combined: loadstring is required", 0)
@@ -43,9 +43,6 @@ function extras.Stop()
 	if env.FakeDeadF3 and type(env.FakeDeadF3.Stop) == "function" then
 		env.FakeDeadF3.Stop()
 	end
-        if hub.ReachControl and type(hub.ReachControl.Stop) == "function" then
-            hub.ReachControl.Stop()
-        end
 	if env.MM2CombinedExtras == extras then
 		env.MM2CombinedExtras = nil
 	end
@@ -59,6 +56,6 @@ local function optionalFeature(path)
 end
 
 optionalFeature("extras/fake-death.lua")
-print("[MM2 combined] Ready | F3 fake death | F9/F10 reach | P Magic Bullet "
+print("[MM2 combined] Ready | F3 fake death | F10 hitbox | P Magic Bullet "
 	.. (hasTargetSide and "available" or "unavailable"))
 return hub

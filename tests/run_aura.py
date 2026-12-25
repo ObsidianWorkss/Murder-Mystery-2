@@ -12,10 +12,8 @@ args=parser.parse_args()
 source=(ROOT/"main.lua").read_text(encoding="utf-8")
 fixture=(ROOT/"tests"/"aura.luau").read_text(encoding="utf-8")
 for marker,begin,finish in [
-    ("AURA","local installKillAura=function(C)","local function auraKnifeReady(item)"),
-    ("AURA_READY","local function auraKnifeReady(item)","local function auraStab(item,target,part)"),
-    ("AURA_STAB","local function auraStab(item,target,part)","installKillAura({"),
-    ("AURA_CONTACT","local function reportStabContact(record, hit, source)","local function scanStabContacts(record)"),
+    ("AURA","local installKillAura=function(C)","local function auraKnifeReady(record)"),
+    ("CONTACT","local function auraKnifeReady(record)","installKillAura({"),
 ]:
     start=source.index(begin)
     end=source.index(finish,start)
