@@ -771,25 +771,36 @@ do
     check(writes==before+1,"reset is saved right away")
 end
 do
-    -- Anti-fling on fake characters: spinners lose collision with you, and a launch you did not make is undone.
+    -- Anti-fling on fake characters: nobody is ever solid to you, and a launch you did not make is undone.
     local now=0
     local vectorMeta={}
     local function vector(x,y,z) return setmetatable({X=x,Y=y,Z=z,Magnitude=math.sqrt(x*x+y*y+z*z)},vectorMeta) end
     local Vector3={new=vector,zero=vector(0,0,0)}
-    local workspace={Gravity=196.2}
+    local nearby={}
+    local workspace={Gravity=196.2,GetPartBoundsInRadius=function() return nearby end}
+    local OverlapParams={new=function() return {} end}
+    local Enum={RaycastFilterType={Exclude="Exclude"}}
     local function part(collide) return {CanCollide=collide,Parent=true,IsA=function(_,class) return class=="BasePart" end} end
+    local function signal()
+        local listeners={}
+        return {Connect=function(_,callback)
+            listeners[callback]=true
+            return {Disconnect=function() listeners[callback]=nil end}
+        end,Fire=function(_,item) for callback in pairs(listeners) do callback(item) end end,
+        Count=function() local n=0; for _ in pairs(listeners) do n+=1 end; return n end}
+    end
     local function body(name)
         local root=part(true); root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=vector(0,0,0),vector(0,0,0)
         local parts={root,part(true),part(true),part(false)}
         local hum={Health=100,WalkSpeed=16,JumpPower=50,JumpHeight=7.2,UseJumpPower=true}
-        local char={}
+        local char={DescendantAdded=signal(),DescendantRemoving=signal()}
         function char:FindFirstChild(n) return n=="HumanoidRootPart" and root or nil end
         function char:FindFirstChildOfClass(class) return class=="Humanoid" and hum or nil end
         function char:GetDescendants() return parts end
         return {Name=name,Character=char},root,parts,hum
     end
     local me,myRoot,_,myHum=body("me")
-    local friend,friendRoot,friendParts=body("friend")
+    local friend,_,friendParts=body("friend")
     local spinner,spinnerRoot,spinnerParts=body("spinner")
     local toasts={}
     local State={Running=true,Config={AntiFling=true,Fly=false,FlySpeed=50},
@@ -806,23 +817,38 @@ do
     local guard=State.AntiFling
     local function frame(dt) now+=dt or 1/60; guard.StepShield(); guard.StepSelf() end
     check(connections.Stepped==guard.StepShield and connections.Heartbeat==guard.StepSelf,"anti-fling runs before and after physics")
-    friendRoot.AssemblyLinearVelocity,friendRoot.AssemblyAngularVelocity=vector(16,0,0),vector(0,25,0)
-    frame()
-    check(friendParts[1].CanCollide and friendParts[2].CanCollide and guard.Shielded==0,"players moving and turning normally stay solid")
-    spinnerRoot.AssemblyAngularVelocity=vector(0,300,0)
-    frame(.06)
-    check(not spinnerParts[1].CanCollide and not spinnerParts[2].CanCollide and guard.Shielded==1,"a spinning player passes through you")
-    check(friendParts[1].CanCollide,"other players stay solid while one is shielded")
-    spinnerRoot.AssemblyAngularVelocity=vector(0,0,0)
-    frame(2)
-    check(not spinnerParts[1].CanCollide,"the shield holds for a few seconds after the spin stops")
+    guard.StepShield()
+    check(not friendParts[1].CanCollide and not friendParts[2].CanCollide and not spinnerParts[1].CanCollide
+        and not spinnerParts[2].CanCollide and guard.Shielded==2,"players pass through you before the first physics step, without any fling speed")
+    check(myRoot.CanCollide,"your own body stays solid")
+    spinnerParts[1].CanCollide=true; frame(1/240)
+    check(not spinnerParts[1].CanCollide,"collision the game turns back on is off again on the very next step")
+    local handle=part(true)
+    spinner.Character.DescendantAdded:Fire(handle); frame(1/240)
+    check(not handle.CanCollide,"a tool drawn mid-attack is passable on the next step")
+    spinner.Character.DescendantRemoving:Fire(handle)
+    check(handle.CanCollide,"a dropped tool is solid again once it leaves the character")
+    frame(1/240)
+    check(handle.CanCollide,"a dropped tool is no longer tracked")
+    local oldBody,newBody=spinner.Character,body("respawned").Character
+    spinner.Character=newBody; frame(1/240)
+    check(not newBody:GetDescendants()[1].CanCollide and oldBody.DescendantAdded.Count()==0 and oldBody.DescendantRemoving.Count()==0,
+        "a respawned character is shielded at once and the old one is let go")
+    spinner.Character=oldBody; frame(1/240)
+    -- Loose parts: only one at fling speed next to you is made passable, and only until it calms down.
+    local function loosePart(anchored,speed,spin)
+        local item=part(true); item.Anchored=anchored
+        item.AssemblyLinearVelocity,item.AssemblyAngularVelocity=vector(speed,0,0),vector(0,spin,0)
+        return item
+    end
+    local map,crate,thrown,spun=loosePart(true,900,0),loosePart(false,40,5),loosePart(false,900,0),loosePart(false,0,300)
+    nearby={map,crate,thrown,spun}; guard.StepShield()
+    check(map.CanCollide and crate.CanCollide,"the map and calm loose parts stay solid")
+    check(not thrown.CanCollide and not spun.CanCollide,"loose parts at fling speed are passable before physics")
+    nearby={}; frame(2)
+    check(not thrown.CanCollide,"a flung part stays passable for a few seconds")
     frame(1.5)
-    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and not spinnerParts[4].CanCollide and guard.Shielded==0,
-        "collisions come back afterwards and parts that never collided stay that way")
-    spinnerRoot.AssemblyLinearVelocity=vector(0,900,0)
-    frame(.06)
-    check(not spinnerParts[1].CanCollide,"a player launched at fling speed is shielded too")
-    spinnerRoot.AssemblyLinearVelocity=vector(0,0,0)
+    check(thrown.CanCollide and spun.CanCollide,"flung parts are solid again after they calm down")
     local scansBefore=shieldScans
     for _=1,60 do frame(1/60) end
     check(shieldScans-scansBefore<=22,
@@ -875,19 +901,23 @@ do
     check(guard.Stopped==4,"anti-fling resumes after the wait")
     State.Invis={Active=true}; move(0,0,0); move(0,0,1100)
     check(guard.Stopped==4 and guard.Status=="Paused while invisible","invisibility moves you without interference")
+    check(not spinnerParts[1].CanCollide,"players still pass through you while invisible")
     State.Invis=nil
     -- Off and unload restore every collision it changed.
     now+=1; spinnerRoot.AssemblyAngularVelocity=vector(0,300,0); frame()
     check(not spinnerParts[1].CanCollide,"shield active before switching off")
     State.Config.AntiFling=false; frame()
-    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and guard.Status=="Off","switching off restores collisions")
+    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and not spinnerParts[4].CanCollide and guard.Status=="Off",
+        "switching off restores collisions and parts that never collided stay that way")
+    check(spinner.Character.DescendantAdded.Count()==0,"switching off lets go of every character")
     move(0,0,0); move(900,0,0)
     check(guard.Stopped==4,"switched off, nothing is undone")
     State.Config.AntiFling=true; frame()
     check(not spinnerParts[1].CanCollide,"switching back on shields again")
+    nearby={thrown}; frame()
     State.StopAntiFling()
-    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide,"unload restores collisions")
-    spinnerRoot.AssemblyAngularVelocity=nil; frame()
+    check(spinnerParts[1].CanCollide and spinnerParts[2].CanCollide and thrown.CanCollide,"unload restores collisions")
+    nearby=nil; frame()
     check(State.Config.AntiFling==false and guard.Status:find("Anti-fling stopped",1,true)==1,"an error switches anti-fling off and says why")
 end
 do

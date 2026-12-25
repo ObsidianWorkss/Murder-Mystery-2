@@ -18091,7 +18091,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.108"
+State.Version = "1.0.0-rc.109"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18219,7 +18219,6 @@ local installPlayerExclusions = function(C)
     State.ExclusionsRevision = 0
     -- Built-in protection is independent of the removable session list.
     local permanent = {
-        [11767405934] = {Name = "NotroFable", DisplayName = "NotroFable"},
         [5245130667] = {Name = "Chikasid", DisplayName = "Nico"},
     }
     local function userId(value)
@@ -33470,9 +33469,10 @@ end
 
 
 do
--- Anti-fling: nobody can fling you. A player spinning or moving at fling speed stops colliding with you on
--- your screen (only them, so aim and dodge checks still see everyone else), and if you are launched anyway
--- your speed is zeroed and you are put back where you stood. Pauses while your own fling or invisibility moves you.
+-- Anti-fling: nobody can fling you. A fling needs contact, and waiting to see fling speed is already too late,
+-- so every other player passes through you on your screen all the time, and so does any loose part next to you
+-- at fling speed. If you are launched anyway, your speed is zeroed and you are put back where you stood.
+-- Your own fling still collides with its target.
 local installAntiFling=function(C)
     local State,Players,player=C.State,C.Players,C.Player
     local clock=C.Clock or os.clock
@@ -33480,75 +33480,95 @@ local installAntiFling=function(C)
     local guard={Status="Off",Stopped=0,Shielded=0}
     State.AntiFling=guard
     -- No walk, jump, fall or fly in this game or script comes near these; a fling goes far past them.
-    -- Normal play measured live: spins up to 20 rad/s (turning), other players up to 65 studs/s.
-    local otherSpin,otherSpeed,markSeconds,ownSpin,grace=60,250,3,60,.5
-    local marked=setmetatable({},{__mode="k"})
-    local collisions=setmetatable({},{__mode="k"})
-    local cache=setmetatable({},{__mode="k"})
+    -- Normal play measured live: spins up to 20 rad/s (turning).
+    local ownSpin,looseSpeed,looseRadius,looseSeconds,grace=60,150,7,3,.5
+    local tracked,others,loose={},{},{}
+    local step,listedAt=0,-math.huge
     local safe={}
-    local stableRoot,stableSince,shieldCheckedAt=nil,nil,-math.huge
+    local stableRoot,stableSince=nil,nil
     local resumeAt,lastToast=-math.huge,-math.huge
+    local function flinging()
+        return (State.Fling and State.Fling.Active) or (State.FlingQueue and State.FlingQueue.Active)
+    end
     local function paused()
-        if (State.Fling and State.Fling.Active) or (State.FlingQueue and State.FlingQueue.Active) then return "Paused while you fling" end
+        if flinging() then return "Paused while you fling" end
         if State.SpotShuttle and State.SpotShuttle.Flight then return "Paused during your own fling spot" end
         if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Paused while invisible" end
         return nil
     end
-    local function partsOf(char)
-        local now,entry=clock(),cache[char]
-        if not entry or now-entry.At>1 then
-            entry={At=now,Parts={}}
-            for _,item in ipairs(char:GetDescendants()) do if item:IsA("BasePart") then table.insert(entry.Parts,item) end end
-            cache[char]=entry
-        end
-        return entry.Parts
+    -- Follows a character's parts as they come and go, so a tool drawn mid-attack never gets a solid frame.
+    local function track(char)
+        local entry=tracked[char]
+        if entry then return entry end
+        entry={Parts={},Solid={}}
+        local function add(item) if item:IsA("BasePart") then entry.Parts[item]=true end end
+        for _,item in ipairs(char:GetDescendants()) do add(item) end
+        entry.Added=char.DescendantAdded:Connect(add)
+        entry.Removing=char.DescendantRemoving:Connect(function(item)
+            if entry.Solid[item] then item.CanCollide=true end
+            entry.Parts[item],entry.Solid[item]=nil,nil
+        end)
+        tracked[char]=entry
+        return entry
     end
-    local function release(keep)
-        for part in pairs(collisions) do
-            if not (keep and keep[part]) then
-                if part.Parent then pcall(function() part.CanCollide=true end) end
-                collisions[part]=nil
+    local function release(char)
+        local entry=tracked[char]
+        tracked[char]=nil
+        entry.Added:Disconnect(); entry.Removing:Disconnect()
+        for part in pairs(entry.Solid) do part.CanCollide=true end
+    end
+    local query=OverlapParams.new()
+    query.FilterType=Enum.RaycastFilterType.Exclude
+    query.RespectCanCollide=true
+    -- Flingers also throw parts they own: one next to you at fling speed is passable until it has calmed down.
+    local function disarmLoose(now)
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if not root then return end
+        query.FilterDescendantsInstances={char}
+        for _,part in ipairs(workspace:GetPartBoundsInRadius(root.Position,looseRadius,query)) do
+            if not part.Anchored and (part.AssemblyAngularVelocity.Magnitude>ownSpin
+                or part.AssemblyLinearVelocity.Magnitude>looseSpeed) then
+                loose[part]=now+looseSeconds
+                part.CanCollide=false
             end
         end
     end
+    local function restoreLoose(now)
+        for part,untilAt in pairs(loose) do
+            if now>=untilAt then loose[part]=nil; part.CanCollide=true end
+        end
+    end
     local function stop(message)
-        release(nil); table.clear(marked); safe={}
-        stableRoot,stableSince,shieldCheckedAt=nil,nil,-math.huge
+        for char in pairs(tracked) do release(char) end
+        restoreLoose(math.huge)
+        others,listedAt,safe={},-math.huge,{}
+        stableRoot,stableSince=nil,nil
         guard.Shielded,guard.Status=0,message or "Off"
     end
     function State.StopAntiFling() stop("Off"); return true end
-    -- Before physics: players at fling speed lose collision with you for a few seconds after their last spike.
+    -- Before physics: nothing that could fling you is solid when the step runs.
     function guard.StepShield()
         if not State.Running then return end
-        local now=clock()
-        local shielding=cfg.AntiFling and not paused()
-        -- Updating every physics step repeatedly rewrites Humanoid collision flags
-        -- and can stall frames when several avatars are nearby.
-        if shielding and now-shieldCheckedAt<.05 then return end
-        shieldCheckedAt=shielding and now or -math.huge
         local ok,err=pcall(function()
-            local keep,count={},0
-            if shielding then
-                for _,other in ipairs(Players:GetPlayers()) do
+            step+=1
+            local count,now=0,clock()
+            restoreLoose(now)
+            if cfg.AntiFling and not flinging() then
+                disarmLoose(now)
+                if now-listedAt>=.05 then others,listedAt=Players:GetPlayers(),now end
+                for _,other in ipairs(others) do
                     local char=other~=player and other.Character
-                    local root=char and char:FindFirstChild("HumanoidRootPart")
-                    if root then
-                        if root.AssemblyAngularVelocity.Magnitude>otherSpin or root.AssemblyLinearVelocity.Magnitude>otherSpeed then
-                            marked[other]=now+markSeconds
-                        end
-                        if (marked[other] or -math.huge)>now then
-                            count+=1
-                            for _,part in ipairs(partsOf(char)) do
-                                if part.CanCollide then collisions[part]=true; part.CanCollide=false end
-                                if collisions[part] then keep[part]=true end
-                            end
-                        else
-                            marked[other]=nil
+                    if char then
+                        local entry=track(char)
+                        entry.Step=step; count+=1
+                        for part in pairs(entry.Parts) do
+                            if part.CanCollide then entry.Solid[part]=true; part.CanCollide=false end
                         end
                     end
                 end
             end
-            release(keep)
+            for char,entry in pairs(tracked) do if entry.Step~=step then release(char) end end
             guard.Shielded=count
         end)
         if not ok then cfg.AntiFling=false; guard.Error="Anti-fling stopped: "..tostring(err); stop(guard.Error) end
@@ -36797,7 +36817,7 @@ local createMobileUI = function(C)
     end
     if State.AntiFling then
         local shield=mobile.Pages.AntiFling.Section
-        option(shield,"Anti-fling","AntiFling","Nobody can fling you. Players spinning into you pass through on your screen.")
+        option(shield,"Anti-fling","AntiFling","Nobody can fling you. Other players pass through you on your screen.")
         mobile.AntiFlingStatus=shield:Paragraph({Title="Status",Desc=State.AntiFling.Status})
     end
     if State.StopXRay then

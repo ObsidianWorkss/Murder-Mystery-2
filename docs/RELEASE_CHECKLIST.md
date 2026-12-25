@@ -1,6 +1,12 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.56**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.109**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Anti-fling (rc.109)
+
+- [x] Live MM2 client, rc.108 and rc.109 guard code against the same simulated flingers on a character dummy: rc.108 was thrown 5,967 to 30,048 studs, rc.109 moved 0.0 studs in all four attacks.
+- [x] 35 extracted-source anti-fling assertions pass, covering tools drawn mid-attack, respawns, loose parts, own-fling pause and full restore on Off and unload.
+- [ ] Stand next to a real flinger on a public server and confirm you do not move.
 
 ## Knife flight and floor targeting (rc.56)
 

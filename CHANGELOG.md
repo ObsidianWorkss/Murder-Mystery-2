@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.109 — 2026-12-25
+
+- Fixed anti-fling not stopping flings. The shield only switched on after it had seen a player at fling speed, so the first contact always landed, and the single rewind that followed was used up before the next hit. Every other player now passes through you on your screen from the first physics step, whether or not they look like they are flinging.
+- Tools and parts a player gains mid-attack are passable at once instead of up to a second later, and collision that the game turns back on is off again on the next step.
+- Loose parts within 7 studs of you at fling speed (over 150 studs/s or 60 rad/s) are passable before they can hit, until 3 seconds after they calm down.
+- The shield now stays on while you are invisible, seated or on a fling spot flight. It only steps aside while your own fling needs to hit someone.
+- In a live MM2 client, a character dummy hit by simulated flingers was thrown 5,967 to 30,048 studs with rc.108 and moved 0.0 studs with this version (contact, one-frame speed spikes, tool drawn mid-attack, thrown loose part). A real flinger on a public server is still unverified.
+- Removed the built-in protection for the NotroFable account. It can still be excluded by hand like any other player.
+
 ## 1.0.0-rc.108 — 2026-12-12
 
 - Reverted the two unverified rc.107 behavioral changes after reports of repeated aim-without-release. Restored the original precharge target sampling and 550 ms automatic retry gate; Astra's read-only comparison found the 180 ms retry could make an existing charge/cancel failure recur more visibly, while removal of the first sample was not demonstrated to improve real hit acceptance.

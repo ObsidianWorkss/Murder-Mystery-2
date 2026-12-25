@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.108-7499ff" alt="Version 1.0.0-rc.108">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.109-7499ff" alt="Version 1.0.0-rc.109">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.108.** Rolled back the unverified rc.107 knife-charge and 180 ms retry changes after reports of repeated aim/cancel loops. M-mode's original selected-player precharge check and 550 ms retry interval are restored. Fixed a separate confirmed manual-control bug: with M enabled and no verified alternate or handle-based trajectory, an E/right-click throw was being cancelled instead of falling back to the native cursor. Manual input now releases toward the cursor in that case, while selected-player automation still refuses unvalidated shots and protected-player paths. Dispatch/cancellation telemetry now distinguishes the actual result. These changes do not guarantee a hit against unpredictable movement. See [changelog](CHANGELOG.md).
+**Current build: v1.0.0-rc.109.** Anti-fling now stops flings before they touch you. Every other player, including tools they draw mid-attack, passes through you on your screen all the time, and so does any loose part next to you at fling speed. The previous version waited until it saw a player at fling speed, which was already too late. Checked in a live MM2 client against simulated flingers; a real flinger on a public server has not been recorded yet.
 
 ## Quick start
 
