@@ -17776,7 +17776,7 @@ local State = {
         Triggerbot = false, KnifeTriggerbot = false, TriggerbotFOV = 0, TargetSideShot = false, TargetSideStuds = 10,
         KnifeTargetSideShot = false, KnifeTargetSideStuds = 10,
         SheriffPScreenOnly = true, SmartNormalShot = true, NativeGunIntercept = true,
-        HybridGunRaycast = true, KnifeFullBodyRaycast = true,
+        SureShot = true, HybridGunRaycast = true, KnifeFullBodyRaycast = true,
         GunTriggerMode = "Center FOV", SheriffHitboxPadding = 16,
         ShowGunTriggerFOV = false, GunCameraLockFOV = 0,
         GunCameraLockSpeed = 18, GunCameraLockPredictionMs = 65,
@@ -18038,6 +18038,7 @@ State.Config.ExperimentalInvisibility = false
 -- Restore experimental targeting preferences; safety checks still apply.
 State.Config.TargetSideShot = State.Config.TargetSideShot==true
 State.Config.KnifeTargetSideShot = State.Config.KnifeTargetSideShot==true
+State.Config.SureShot = State.Config.SureShot~=false
 -- Overhead geometry is evaluated automatically in P/M-mode now.
 -- Retire the two old opt-in switches without changing other preferences.
 State.Config.GunOverheadSources=nil
@@ -18091,7 +18092,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.113"
+State.Version = "1.0.0-rc.114"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18150,7 +18151,7 @@ function State.GetSupportSnapshot()
         if connection.Connected ~= false then connections += 1 end
     end
     local flags = {}
-    for _, name in ipairs({"Aim", "MagicBullet", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
+    for _, name in ipairs({"Aim", "MagicBullet", "SureShot", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
         "RequireClearKnifeTarget", "StabAssist", "StabSweep", "ESP", "AutoKnifeDodge", "KillAura", "Triggerbot", "KnifeTriggerbot",
         "SpeedBoost", "JumpBoost", "InfiniteJump", "Noclip", "Fly", "XRay", "AntiFling"}) do
         flags[name] = State.Config[name] == true
@@ -24611,59 +24612,133 @@ function State.ShotHypotheses(positionAt, base, lead, late, gravity, grounded, w
     end
     return list
 end
--- Unpredictable players still have habits. Replay this target's last few seconds: every time you would have
--- guessed where they end up, how far off was the guess? Those same surprises are the likeliest ones now.
-function State.AddShotHabits(list, history, now, lead, gravity, velocity, grounded)
-    local count = history and #history or 0
-    if count < 12 or #list == 0 then return list end
-    local function heading(v)
-        local flat = Vector3.new(v.X, 0, v.Z)
-        return flat.Magnitude > 2 and flat.Unit or nil
-    end
-    local facing = heading(velocity)
-    local generic = 0
-    for _, entry in ipairs(list) do generic += entry.Weight end
-    local found, sum, later, floorY = {}, 0, 1, nil
-    for index = 1, count do
-        local old = history[index]
-        if old.Grounded then floorY = old.Position.Y end
-        while later < count and history[later].At < old.At + lead do later += 1 end
-        local after = history[later]
-        if after.At < old.At + lead or after.At - old.At > lead + .12 then
-            if after.At < old.At + lead then break end
-        elseif later > 1 then
-            local before = history[later - 1]
-            local share = math.clamp((old.At + lead - before.At) / math.max(after.At - before.At, 1e-4), 0, 1)
-            local real = before.Position + (after.Position - before.Position) * share
-            local fall = old.Grounded and 0 or old.Velocity.Y * lead - gravity * lead * lead / 2
-            local guess = old.Position + Vector3.new(old.Velocity.X * lead, fall, old.Velocity.Z * lead)
-            if not old.Grounded and floorY then guess = Vector3.new(guess.X, math.max(guess.Y, floorY), guess.Z) end
-            local miss, was = real - guess, heading(old.Velocity)
-            if miss.Magnitude < 14 then
-                if facing and was then
-                    -- Turn the surprise from the way they were heading then to the way they are heading now.
-                    local along, across = miss.X * was.X + miss.Z * was.Z, miss.Z * was.X - miss.X * was.Z
-                    miss = Vector3.new(facing.X * along - facing.Z * across, miss.Y, facing.Z * along + facing.X * across)
-                end
-                local weight = (old.Grounded == grounded and 1 or .15) * ((was ~= nil) == (facing ~= nil) and 1 or .25)
-                if not grounded then weight *= math.exp(-math.abs(old.Velocity.Y - velocity.Y) / 15) end
-                weight *= .5 + .5 * index / count
-                if weight > .03 then
-                    table.insert(found, {Shift = list[1].Shift + miss, Weight = weight})
-                    sum += weight
-                end
+-- Unpredictable players still have habits. Read this target's last few seconds (how long they hold a direction, which
+-- way they turn, how soon they jump again) and play out many possible next moments from where they are now.
+function State.ShotFutures(list, history, now, lead, late, gravity, velocity, grounded)
+    local count, futures = history and #history or 0, 44
+    if #list == 0 or count < 30 or now - history[1].At < 1 then return false end
+    local watched = now - history[1].At
+    local turns, floorY, landedAt, takeoffs, stays = {}, nil, nil, 0, {}
+    for index = 2, count do
+        local old, new = history[index - 1], history[index]
+        local dx, dz = new.Velocity.X - old.Velocity.X, new.Velocity.Z - old.Velocity.Z
+        if dx * dx + dz * dz > 9 then
+            local turn = turns[#turns]
+            if turn and new.At - turn.Last < .08 then
+                turn.Last, turn.X, turn.Z = new.At, new.Velocity.X, new.Velocity.Z
+            else
+                table.insert(turns, {At = new.At, Last = new.At, FromX = old.Velocity.X, FromZ = old.Velocity.Z,
+                    X = new.Velocity.X, Z = new.Velocity.Z})
             end
         end
+        if old.Velocity.Y < -10 and new.Velocity.Y > old.Velocity.Y + 8 then
+            landedAt = new.At
+            floorY = math.min(old.Position.Y, new.Position.Y)
+        end
+        if new.Velocity.Y > 15 and new.Velocity.Y > old.Velocity.Y + 12 then
+            takeoffs += 1
+            if landedAt then table.insert(stays, math.max(0, new.At - landedAt)); landedAt = nil end
+        end
+        if new.Grounded then floorY = new.Position.Y end
     end
-    if #found < 6 then return list end
-    -- Keep the strongest matches; more than that only costs time.
-    table.sort(found, function(a, b) return a.Weight > b.Weight end)
-    local kept = 0
-    for index = 1, math.min(#found, 28) do kept += found[index].Weight end
-    for index = 1, math.min(#found, 28) do
-        table.insert(list, {Shift = found[index].Shift, Weight = found[index].Weight / kept * generic * 2.5})
+    local gaps = {}
+    for index = 2, #turns do table.insert(gaps, turns[index].At - turns[index - 1].At) end
+    local last, latest = turns[#turns], history[count]
+    local turningNow = (velocity.X - latest.Velocity.X) ^ 2 + (velocity.Z - latest.Velocity.Z) ^ 2 > 9
+    local held = turningNow and 0 or now - (last and last.At or history[1].At)
+    local standing = grounded and latest.Grounded and now - (landedAt or history[1].At) or 0
+    local top, earlier = 0, latest
+    for index = count, 1, -1 do
+        local entry = history[index]
+        if now - earlier.At < .025 then earlier = entry end
+        top = math.max(top, entry.Velocity.X ^ 2 + entry.Velocity.Z ^ 2)
     end
-    return list
+    top = math.sqrt(top)
+    local turnX, turnZ, settle = velocity.X, velocity.Z, 0
+    local span = now - earlier.At
+    local pullX, pullZ = (velocity.X - earlier.Velocity.X) / span, (velocity.Z - earlier.Velocity.Z) / span
+    local pull = pullX * pullX + pullZ * pullZ
+    if span > 0 and span < .1 and pull > 3600 then
+        local along = velocity.X * pullX + velocity.Z * pullZ
+        local reach = (math.sqrt(math.max(0, along * along + pull * (top * top - velocity.X ^ 2 - velocity.Z ^ 2))) - along) / pull
+        settle = math.clamp(reach, 0, .1)
+        turnX, turnZ = velocity.X + pullX * settle, velocity.Z + pullZ * settle
+        local missing = lead - settle / 2
+        for index = 1, #list do
+            list[index].Shift += Vector3.new((turnX - velocity.X) * missing, 0, (turnZ - velocity.Z) * missing)
+        end
+    end
+    local seed = 7
+    local function random() seed = seed * 16807 % 2147483647; return seed / 2147483647 end
+    -- How much longer until the next change, given how long this one has already lasted.
+    local function untilNext(samples, already, rate)
+        local open = 0
+        for _, sample in ipairs(samples) do if sample >= already then open += 1 end end
+        local pick = math.floor(random() * (open + 1))
+        if pick >= open then return -math.log(math.max(random(), 1e-6)) / rate end
+        for _, sample in ipairs(samples) do
+            if sample >= already then
+                if pick == 0 then return math.max(0, sample - already + (random() - .5) * .04) end
+                pick -= 1
+            end
+        end
+        return math.huge
+    end
+    local turnRate, jumpRate = (#turns + .3) / watched, (takeoffs + .1) / watched
+    local fall = grounded and 0 or velocity.Y
+    local height = floorY and latest.Position.Y - floorY or 0
+    for index = 1, futures do
+        -- A shot arrives late more often than early.
+        local reach = math.max(.01, lead + ((index - .5) / futures * .1 - .04) * late)
+        local x, z, vx, vz, spent, already = 0, 0, velocity.X, velocity.Z, 0, held
+        if settle > 0 and settle < reach and index % 5 ~= 0 then
+            x, z, spent = (vx + turnX) / 2 * settle, (vz + turnZ) / 2 * settle, settle
+            vx, vz = turnX, turnZ
+        end
+        for _ = 1, 3 do
+            local left = untilNext(gaps, already, turnRate)
+            if spent + left >= reach or #turns == 0 and left > reach then break end
+            x += vx * left; z += vz * left; spent += left; already = 0
+            local turn = turns[1 + math.floor(random() * #turns)]
+            if turn then
+                local from = math.sqrt(turn.FromX ^ 2 + turn.FromZ ^ 2)
+                local speed = math.sqrt(vx * vx + vz * vz)
+                if from > 2 and speed > 2 then
+                    -- The same turn, but from the way they are heading now.
+                    local along = (turn.X * turn.FromX + turn.Z * turn.FromZ) / from
+                    local across = (turn.Z * turn.FromX - turn.X * turn.FromZ) / from
+                    vx, vz = (vx * along - vz * across) / speed, (vz * along + vx * across) / speed
+                else vx, vz = turn.X, turn.Z end
+            else
+                local angle = random() * 2 * math.pi
+                vx, vz = math.cos(angle) * 16, math.sin(angle) * 16
+            end
+        end
+        x += vx * (reach - spent); z += vz * (reach - spent)
+        local y, speedY, clock, onGround, waited = 0, fall, 0, grounded, standing
+        for _ = 1, 4 do
+            if onGround then
+                local left = untilNext(stays, waited, jumpRate)
+                if clock + left >= reach then break end
+                clock += left; onGround = false; speedY = 50
+            else
+                local above = y + height
+                local lands = (speedY + math.sqrt(math.max(0, speedY * speedY + 2 * gravity * math.max(0, above)))) / gravity
+                if not floorY or clock + lands >= reach then
+                    local rest = reach - clock
+                    y += speedY * rest - gravity * rest * rest / 2
+                    break
+                end
+                clock += lands; y = -height; onGround, waited = true, 0
+            end
+        end
+        table.insert(list, {Shift = Vector3.new(x, y, z), Weight = 1})
+    end
+    -- The plain forecast keeps a small say.
+    local plain = 0
+    for index = 1, #list - futures do plain += list[index].Weight end
+    for index = 1, #list - futures do list[index].Weight *= futures * .1 / plain end
+    return true
 end
 -- Plain numbers on purpose: this runs thousands of times for one shot.
 function State.PrepareShotBoxes(boxes, hypotheses)
@@ -24807,7 +24882,8 @@ State.ShotTrails = shotTrails
 local lastTrailAt = 0
 connect(RunService.Heartbeat, function()
     local now = os.clock()
-    if now - lastTrailAt < 1 / 30 or not (State.Config.TargetSideShot or State.Config.KnifeTargetSideShot) then return end
+    if now - lastTrailAt < 1 / 30 or not (State.Config.TargetSideShot or State.Config.KnifeTargetSideShot
+        or State.Config.SureShot and State.Config.Aim) then return end
     lastTrailAt = now
     for _, other in ipairs(Players:GetPlayers()) do
         local char = other ~= player and other.Character
@@ -24824,11 +24900,27 @@ connect(RunService.Heartbeat, function()
             local velocity = root.AssemblyLinearVelocity
             table.insert(trail, {At = now, Position = root.Position, Velocity = velocity,
                 Grounded = math.abs(velocity.Y) < 4 and not State.IsBallisticAimState(hum:GetState())})
-            if #trail > 100 then table.remove(trail, 1) end
+            if #trail > 160 then table.remove(trail, 1) end
         end
     end
 end)
--- Magic bullet and magic throw: pick the start point AND the aim together, so the line covers the most positions.
+-- Nobody runs through a wall: beside one, or in a corner, there are fewer places left to be.
+local function keepInsideWalls(places, base)
+    local characters = {}
+    for _, other in ipairs(Players:GetPlayers()) do if other.Character then table.insert(characters, other.Character) end end
+    local params = RaycastParams.new()
+    params.FilterType, params.FilterDescendantsInstances = Enum.RaycastFilterType.Exclude, characters
+    params.RespectCanCollide, params.IgnoreWater = true, true
+    for index = 2, #places do
+        local shift = places[index].Shift
+        local flat = Vector3.new(shift.X, 0, shift.Z)
+        if flat.Magnitude > 1 then
+            local wall = workspace:Raycast(base, flat.Unit * (flat.Magnitude + 1), params)
+            if wall then places[index].Shift = flat.Unit * math.max(0, wall.Distance - 1) + Vector3.new(0, shift.Y, 0) end
+        end
+    end
+end
+-- Pick the start point AND the aim together, so the line covers the most positions.
 function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, current)
     local char = other and other.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
@@ -24840,7 +24932,8 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
         local part = char:FindFirstChild(name)
         -- Aim only at the torso or head, but a shot that crosses a leg or arm still counts as covering that position.
         if part and part:IsA("BasePart") and part.CanQuery and (part.Transparency < .95 or ghost) then
-            table.insert(boxes, {Part = part, Frame = part.CFrame, Half = part.Size / 2,
+            -- They may be turned another way when the shot lands, so do not count on the full width.
+            table.insert(boxes, {Part = part, Frame = part.CFrame, Half = part.Size / 2 * Vector3.new(.75, 1, .75),
                 Core = kind == "Gun" and State.GunTargetBodyEligible(char, part, ghost) or kind ~= "Gun" and reliableGunPart(name)})
         end
     end
@@ -24855,8 +24948,10 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
         gravity, not airborne, hum.WalkSpeed)
     local trail = shotTrails[other]
     if trail and trail.Root == root then
-        State.AddShotHabits(places, trail, started, lead, gravity, root.AssemblyLinearVelocity, not airborne)
+        State.ShotFutures(places, trail, started, lead, kind == "Knife" and 1.4 or 1, gravity,
+            root.AssemblyLinearVelocity, not airborne)
     end
+    keepInsideWalls(places, base)
     local plan = State.PlanShotLine(boxes, places, {Toward = (base - muzzle).Unit, MaxStuds = math.min(maxStuds, 12),
         Gap = kind == "Knife" and 2.5 or 4, Clear = function(line) return clear(line.Origin, line.Point, line.Finish, char) end})
     if not plan then return nil end
@@ -24874,6 +24969,15 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     State.LastShotLine = {At = started, Kind = kind, Target = other.Name, Coverage = plan.Coverage, Before = plan.Current,
         Places = #places, Habits = trail and #trail or 0, Milliseconds = (os.clock() - started) * 1000}
     return plan
+end
+-- Waiting pays: right after a turn, or in mid-air, a target is committed. True while a surer moment is worth it.
+function State.HoldForSureShot(record, coverage)
+    if not State.Config.SureShot or not coverage or coverage >= .95 then record.HoldSince = nil; return false end
+    local now = os.clock()
+    if not record.HoldSince or now - record.HoldSince > 1 then record.HoldSince = now end
+    if now - record.HoldSince < .5 then return true end
+    record.HoldSince = nil
+    return false
 end
 -- A start point inside a wall, or a line that could reach a protected or unrelated player, is never used.
 function State.ShotStartFree(origin, character)
@@ -25370,6 +25474,7 @@ function State.ShouldUseSmartNormalGun(requestedTrigger,strict)
         and requestedTrigger~=true and strict~=true
 end
 local function sendGun(record, preferred, strict, onScreenOnly)
+    local asked={preferred,strict,onScreenOnly}
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
@@ -25499,6 +25604,27 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     -- Both paths still enforce eligible opponents and final shot safety.
     local smartNormal=State.ShouldUseSmartNormalGun(requestedTrigger,strict)
     local alternateFrame,alternateTarget,alternateName,alternateSolution,alternateMuzzleBlocked
+    local function planLine(target,studs,current)
+        return State.PlanVirtualShot("Gun",record.Item,target,muzzleFrame.Position,studs,function(from,point,finish,char)
+            return State.ShotStartFree(from,char)
+                and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
+                and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
+                and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
+                and not State.ExcludedPlayerInShotPath(from,finish)
+        end,current)
+    end
+    local function hold(coverage)
+        if not State.HoldForSureShot(record,coverage) then return false end
+        -- The trigger looks again by itself, with all of its own checks. A click has to be repeated here.
+        if explicitClick and not record.HoldQueued then
+            record.HoldQueued=true
+            task.delay(.04,function()
+                record.HoldQueued=nil
+                if State.Running and record.Active~=false then sendGun(record,asked[1],asked[2],asked[3]) end
+            end)
+        end
+        return true
+    end
     if State.Config.TargetSideShot then
         local scan={At=os.clock(),Eligible=0,WithTorso=0,OpenOrigin=0,
             Solved=0,SolveErrors=0,Selected=false,OnScreenOnly=onScreenOnly==true,
@@ -25584,14 +25710,8 @@ local function sendGun(record, preferred, strict, onScreenOnly)
             scan.SelectedDirectBodyRay=true
         end
         if State.PlanVirtualShot and State.Config.HybridGunRaycast then
-            local plan=State.PlanVirtualShot("Gun",record.Item,alternateSolution and alternateSolution.Player or lineTarget,
-                muzzleFrame.Position,scan.RequestedStuds,function(from,point,finish,char)
-                    return State.ShotStartFree(from,char)
-                        and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
-                        and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
-                        and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
-                        and not State.ExcludedPlayerInShotPath(from,finish)
-                end,alternateFrame and {Origin=alternateFrame.Position,Point=alternateSolution.Position})
+            local plan=planLine(alternateSolution and alternateSolution.Player or lineTarget,scan.RequestedStuds,
+                alternateFrame and {Origin=alternateFrame.Position,Point=alternateSolution.Position})
             -- Without another shot to fall back on, still insist that most possible positions are covered.
             if plan and plan.Coverage>=(alternateFrame and plan.Current+.02 or .5) then
                 alternateFrame,alternateTarget,alternateName,alternateSolution=
@@ -25600,12 +25720,9 @@ local function sendGun(record, preferred, strict, onScreenOnly)
                 scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedDirectBodyRay=plan.Studs,false,false
                 scan.LineCoverage=plan.Coverage
             end
-            -- The automatic trigger may wait a moment for a surer line. Your own click always fires at once.
-            if requestedTrigger and plan and plan.Coverage<.85 then
-                local now=os.clock()
-                if not State.ShotLineWait or now-State.ShotLineWait>1 then State.ShotLineWait=now end
-                if now-State.ShotLineWait<.35 then return skip("Shot held: waiting for a surer line") end
-            else State.ShotLineWait=nil end
+            if plan and hold(math.max(plan.Coverage,plan.Current)) then
+                return skip("Shot held: waiting for the target to commit")
+            end
         end
         if alternateFrame then
             originFrame=alternateFrame
@@ -25722,6 +25839,19 @@ local function sendGun(record, preferred, strict, onScreenOnly)
     end
     local targetFrame,targetName,solution,aimError=selectAim()
     if aimError then return skip("Shot cancelled: aiming failed: "..aimError) end
+    -- Ordinary aim keeps its own choice of target, then starts the shot beside them like magic bullet does.
+    if State.PlanVirtualShot and State.Config.SureShot and not State.Config.TargetSideShot
+        and targetFrame and solution and solution.Player then
+        local plan=planLine(solution.Player,10,{Origin=originFrame.Position,Point=targetFrame.Position})
+        if plan and plan.Coverage>=plan.Current+.02 then
+            alternateFrame,targetFrame,targetName,solution=
+                plan.Frame,CFrame.new(plan.Point),plan.Solution.Player.Name,plan.Solution
+            originFrame=alternateFrame
+        end
+        if plan and hold(math.max(plan.Coverage,plan.Current)) then
+            return skip("Shot held: waiting for the target to commit")
+        end
+    end
     if alternateFrame and alternateMuzzleBlocked==nil then
         -- One real-muzzle test for the chosen alternate origin, rather than
         -- a redundant test for every rejected overhead/side candidate.
@@ -26854,6 +26984,13 @@ end
 State.KnifeMagicEngine="MovingOrigin-v6-Adaptive"
 local knifePartialSeedPartNames={"Head","LeftUpperArm","RightUpperArm",
     "Left Arm","Right Arm","LeftUpperLeg","RightUpperLeg","Left Leg","Right Leg"}
+function State.KnifeShotLine(record,muzzleFrame,target,maxStuds,current)
+    return State.PlanVirtualShot("Knife",record.Item,target,muzzleFrame.Position,maxStuds,function(from,point,finish,char)
+        return State.ShotStartFree(from,char) and clearPath(from,point,char,true,true)
+            and knifeProjectilePathClear(from,point,char,true)
+            and not State.ExcludedPlayerInShotPath(from,finish)
+    end,current)
+end
 -- A forecast-seeded origin is based on the torso pose at seed creation.
 -- Never subtract a later torso pose: that under/over-corrects the projectile
 -- route when the opponent moves during a full M-mode geometry scan.
@@ -27187,12 +27324,8 @@ local function targetSideKnifeThrow(record,muzzleFrame,chargedTarget,strict,budg
             end
         end
         local eligible=target and alive(target) and not State.IsPlayerExcluded(target) and State.IsCombatTarget("Knife",target)
-        local plan=eligible and State.PlanVirtualShot("Knife",record.Item,target,muzzleFrame.Position,maxStuds,
-            function(from,point,finish,char)
-                return State.ShotStartFree(from,char) and clearPath(from,point,char,true,true)
-                    and knifeProjectilePathClear(from,point,char,true)
-                    and not State.ExcludedPlayerInShotPath(from,finish)
-            end,foundFrame and {Origin=foundFrame.Position,Point=foundTarget.Position})
+        local plan=eligible and State.KnifeShotLine(record,muzzleFrame,target,maxStuds,
+            foundFrame and {Origin=foundFrame.Position,Point=foundTarget.Position})
         if plan and plan.Coverage>=(foundFrame and plan.Current+.02 or .5) then
             foundFrame,foundTarget,foundSolution,foundName=
                 plan.Frame,CFrame.new(plan.Point),plan.Solution,target.Name
@@ -27338,6 +27471,21 @@ local function startThrow(record, preferred, strict, canRelease)
         local success,why=pcall(function()
             task.wait(throwSpeed)
             if record.ThrowToken~=token then return end
+            -- Keep the knife raised until this target is committed to a move. Every release check still runs after this.
+            if State.Config.SureShot and State.KnifeShotLine and State.Config.KnifeAim and handle.Parent then
+                local victim=chargedTarget
+                if not victim then
+                    local _,_,found=aimPoint(record,nil,false,handle.Position,State.MModeScreenOnly(strict))
+                    victim=found and found.Player
+                end
+                while victim and alive(victim) and handle.Parent do
+                    local plan=State.KnifeShotLine(record,handle.CFrame,victim,10)
+                    if not State.HoldForSureShot(record,plan and plan.Coverage) then break end
+                    task.wait(.04)
+                    if record.ThrowToken~=token then return end
+                end
+                record.HoldSince=nil
+            end
             if canRelease and not canRelease() then cancel("Throw cancelled: automatic action paused or stopped"); return end
             if not ready(record) then cancel("Throw cancelled: weapon is no longer ready"); return end
             if State.CanThrowKnife and not State.CanThrowKnife() then cancel("Throw cancelled: role / mode changed"); return end
@@ -27399,6 +27547,16 @@ local function startThrow(record, preferred, strict, canRelease)
                     originFrame=handle.CFrame
                     targetFrame,targetName,solution=aimPoint(record,chargedTarget,lockTarget,originFrame.Position,
                         State.MModeScreenOnly(strict))
+                end
+            end
+            -- Ordinary aim keeps its own choice of target, then starts the throw beside them like magic throw does.
+            if not usingAlternate and State.Config.SureShot and State.KnifeShotLine and targetFrame
+                and solution and solution.Player then
+                local plan=State.KnifeShotLine(record,originFrame,solution.Player,10)
+                if plan and plan.Coverage>=.5 then
+                    originFrame,targetFrame,solution=plan.Frame,CFrame.new(plan.Point),plan.Solution
+                    usingAlternate,selectedAt=true,handle.Position
+                    sourceMode,sourceStuds="KnifeTargetSideExperimental",math.floor(plan.Studs+.5)
                 end
             end
             -- A manual throw can always fall back to the native cursor when
@@ -30789,7 +30947,9 @@ local installPlayerFling = function(C)
         return false
     end
     local function recover(record, now, message, delay, reason)
-        restore(record, false)
+        if record.Phase ~= "Recover" then record.Settle, record.WaitingSince = 3, now end
+        -- Only settle on the saved spot. Doing this for as long as the wait lasts pins the player there.
+        if record.Settle > 0 then record.Settle -= 1; restore(record, false) end
         record.Phase = "Recover"
         fling.Phase = "Recover"
         -- A continuously held condition must not push the same retry deadline forward each frame.
@@ -30799,6 +30959,9 @@ local installPlayerFling = function(C)
         record.RecoveryReason = reason
         fling.BlockedReason = reason
         describe(message)
+        if reason ~= "BetweenBursts" and now - record.WaitingSince >= 3 then
+            State.StopFling((message:gsub(" | Stop remains available", "")) .. " | Fling ended")
+        end
     end
     local function chooseContact(record, targetRoot, now)
         if record.Mode == "Spin" then
@@ -31283,6 +31446,16 @@ local installPlayerFling = function(C)
             if State.IsPlayerExcluded and State.IsPlayerExcluded(record.Target) then
                 State.StopFling("Target excluded; fling stopped and position restored"); return
             end
+            -- Movement keys always get you out. A key still held from running up to the target does not count at first.
+            local direction = record.Humanoid.MoveDirection
+            if direction and direction.Magnitude > .05 then
+                record.MovingSince = record.MovingSince or now
+                local held = now - record.MovingSince
+                local waiting = record.Phase == "Recover" and record.RecoveryReason ~= "BetweenBursts"
+                if waiting and held >= .1 or record.KeysReleased and held >= .35 or held >= 4 then
+                    State.StopFling("You moved; fling stopped"); return
+                end
+            else record.MovingSince, record.KeysReleased = nil, true end
             local targetChar = record.Target.Character
             local targetHum = targetChar and targetChar:FindFirstChildOfClass("Humanoid")
             if targetChar ~= record.TargetCharacter then State.StopFling("Fling stopped: target respawned or character changed"); return end
@@ -31304,6 +31477,9 @@ local installPlayerFling = function(C)
                     if record.MaxSpeed > 140 then
                         record.StrongResponse, fling.StrongResponse = true, true
                     end
+                end
+                if record.StrongResponse and fling.TargetDisplacement > 250 then
+                    State.StopFling("Target launched; returned to your spot"); return
                 end
             end
             local dangerY = C.Workspace.FallenPartsDestroyHeight + 80
@@ -31346,7 +31522,7 @@ local installPlayerFling = function(C)
             end
             if record.Phase == "Recover" then
                 -- Stabilize at the saved position between bursts; never chase a target into the void.
-                restore(record, false)
+                if record.Settle > 0 then record.Settle -= 1; restore(record, false) end
                 if now < record.RetryAt then return end
                 if record.Mode == "Spin" and record.MaxBursts and record.Bursts >= record.MaxBursts then
                     State.StopFling("Queued spin bursts completed; stopped after recovery")
@@ -36952,6 +37128,8 @@ local createMobileUI = function(C)
         mobile.SpotShuttleStatus=spots:Paragraph({Title="Status",Desc=State.SpotShuttle.Status})
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
+    option(combat, "Sure shot", "SureShot",
+        "ON by default. Gun and knife aim start beside the target, on the line that covers most of their possible moves. A click may wait up to half a second for the target to commit. Hits are not guaranteed.")
     option(combat, "Hybrid Magic Bullet raycast", "HybridGunRaycast",
         "ON by default. Marginal shots search up to 256 samples across torso, head, arms and legs. Real muzzle, one shot, bounded computation, and solid-cover checks remain.")
     mobile.HybridGunStatus=combat:Paragraph({Title="Hybrid raycast",

@@ -1,6 +1,14 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.113**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.114**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Sure shot and fling release (rc.114)
+
+- [x] Gun and knife on moving dummies in the live client with simulated delay; no shot or throw was sent.
+- [x] Fling release on dummies: launched, unreachable and movement key.
+- [ ] Real server hits on a moving player with ordinary aim.
+- [ ] Walking away after a real fling.
+- [ ] `NoncollidableSpin` in the client-only fling simulation fails on this build and on rc.112.
 
 ## Magic bullet and magic throw line (rc.113)
 

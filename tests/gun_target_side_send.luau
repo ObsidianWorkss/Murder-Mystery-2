@@ -3,6 +3,8 @@ local passed=0
 local function check(ok,message) assert(ok,message);passed+=1 end
 local COMBAT_QUERY_LIMIT=14000
 local State,player,Players,weapon
+local delayed={}
+local task={delay=function(_,callback) table.insert(delayed,callback) end}
 local ready,alive,chooseTarget,aimPoint,clearPath,trimPendingGun
 local sampleMotion=function() end
 local bodyHit=true
@@ -369,6 +371,8 @@ check(not ok and #shots==fullScreenBefore+1,
 State.Config.TargetSideShot,State.Config.HybridGunRaycast=true,true
 State.GunAimAnchor=function() return Vector2.new(320,240),"Mouse" end
 local coverage,laneFree=.95,true
+local held,holding=nil,false
+State.HoldForSureShot=function(_,value) held=value; return holding end
 local plainFrame=torso.CFrame
 torso.CFrame={Position=torso.Position,PointToObjectSpace=function(_,point) return point-torso.Position end}
 local lineStart,lineEnd=Vector3.new(30,0,-8),Vector3.new(30,0,6)
@@ -388,14 +392,32 @@ laneFree=false
 sentCount,last=fire(false)
 check(sentCount==1 and last.Target.Position==torso.Position,"someone standing behind the target stops the extended aim")
 laneFree,coverage=true,.6
-check(fire(false)==1,"your own click fires at once even when the line is not certain")
-State.ShotLineWait=nil
-check(fire(true)==0,"the automatic trigger holds briefly for a surer line")
-State.ShotLineWait=os.clock()-.5
-check(fire(true)==1,"the automatic trigger does not hold forever")
+holding=true
+check(fire(false)==0 and held==.6 and #delayed==1,"an unsure click is held and repeated instead of wasted")
+holding=false
+record.LastGun=-math.huge
+local before=#shots
+table.remove(delayed)()
+check(#shots==before+1,"the held click fires by itself once the moment is right")
+holding=true
+check(fire(true)==0 and #delayed==0,"the automatic trigger looks again with its own checks")
+holding=false
+check(fire(true)==1,"the automatic trigger fires when the wait is over")
 coverage=.41
 sentCount,last=fire(false)
 check(sentCount==1 and last.Target.Position~=lineEnd,"a line that is no better leaves the original shot alone")
+-- The same line with magic bullet switched off: ordinary aim keeps its target but starts beside them.
+State.Config.TargetSideShot,State.Config.SureShot,coverage=false,true,.95
+local function aimed() return CFrame.new(torso.Position),other.Name,{Player=other,Character=targetChar,Position=torso.Position,
+    BodyPoint=torso.Position,AimPart="UpperTorso",TimingCoverage=1,TimingPassed=5} end
+local oldAim=aimPoint; aimPoint=aimed
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position==lineStart and last.Target.Position==lineEnd,"ordinary aim uses the best start point too")
+State.Config.SureShot=false
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position~=lineStart,"with the option off ordinary aim fires from the gun")
+aimPoint=oldAim
+State.HoldForSureShot=nil
 State.PlanVirtualShot,State.GunPathClear=nil,pathClear
 State.Config.HybridGunRaycast,torso.CFrame=nil,plainFrame
 print(passed.." target-side gun sending assertions passed")

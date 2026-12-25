@@ -41,23 +41,56 @@ check(plan.Timed==5,"every arrival time along the path is on the line")
 check((plan.Origin-plan.Point).Magnitude<=10.01,"the start point respects the offset limit")
 local side={Origin=runner(lead)-toward*10,Finish=runner(lead)+toward*3}
 check(not hits(side,here) and not hits(side,new(-1.6,3,0)),"the old sideways line missed both of those")
--- A target who keeps jumping: the replayed history has to pull the line up.
-local history={}
-for index=0,90 do
-    local at=index/30; local phase=at%.52
-    history[#history+1]={At=at,Position=new(0,3+math.max(0,50*phase-G*phase*phase/2),0),Velocity=new(0,phase<.02 and 0 or 50-G*phase,0),Grounded=phase<.02}
+-- Replay a target's last five seconds and check where they are expected next.
+local function watch(step)
+    local list,position,velocity,seconds={},new(0,3,0),new(0,0,0),0
+    for index=0,150 do
+        seconds=index/30
+        velocity=step(seconds,velocity,position)
+        position=position+velocity*(1/30)
+        if position.Y<3 then position=new(position.X,3,position.Z) end
+        list[#list+1]={At=seconds,Position=position,Velocity=velocity,Grounded=position.Y<=3.001 and velocity.Y<=0}
+    end
+    return list
 end
-local function count_added(list,trail,grounded) local before=#list; State.AddShotHabits(list,trail,3,lead,G,new(0,0,0),grounded); return #list-before end
-local still=State.ShotHypotheses(function() return here end,here,lead,1,G,true,16)
-check(count_added(table.clone(still),{},true)==0,"no history changes nothing")
-local jumper=table.clone(still)
-check(count_added(jumper,history,true)>=6,"past surprises are added as likely positions")
-local up=0; for index=#still+1,#jumper do up=math.max(up,jumper[index].Shift.Y) end
-check(up>3,"a habitual jumper is expected in the air")
-local calm={} for index=0,90 do calm[#calm+1]={At=index/30,Position=here,Velocity=new(0,0,0),Grounded=true} end
-local quiet=table.clone(still); count_added(quiet,calm,true)
-local drift=0; for index=#still+1,#quiet do drift=math.max(drift,quiet[index].Shift.Magnitude) end
-check(drift<.001,"someone who stands still is expected to stay")
+local function futures(trail,now,velocity,grounded)
+    local list=State.ShotHypotheses(function(t) return here+velocity*t end,here,lead,1,G,true,16)
+    local known=#list
+    local ready=State.ShotFutures(list,trail,now,lead,1,G,velocity,grounded)
+    return ready,list,known
+end
+local short={} for index=1,10 do short[index]={At=index/30,Position=here,Velocity=new(0,0,0),Grounded=true} end
+check(futures(short,.4,new(0,0,0),true)==false,"too little history changes nothing")
+local ready,list,known=futures(watch(function() return new(0,0,0) end),5.02,new(0,0,0),true)
+local far=0; for index=known+1,#list do if list[index].Shift.Magnitude>1 then far+=1 end end
+check(ready and far<=4,"someone who stands still is expected to stay")
+local function jumping(seconds,velocity,position)
+    if position.Y<=3.001 and velocity.Y<=0 then return new(0,50,0) end
+    return new(0,velocity.Y-G/30,0)
+end
+ready,list,known=futures(watch(jumping),5.02,new(0,0,0),true)
+local up=0; for index=known+1,#list do if list[index].Shift.Y>2 then up+=1 end end
+check(ready and up>(#list-known)*.6,"a habitual jumper is expected in the air")
+-- Turns every .4 seconds: just after a turn they are committed, just before the next one they are not.
+local function turning(seconds) return new(math.floor(seconds/.4+1e-6)%2==0 and 16 or -16,0,0) end
+local function reversals(now)
+    local trail={} for _,entry in ipairs(watch(turning)) do if entry.At<=now then trail[#trail+1]=entry end end
+    local velocity=trail[#trail].Velocity
+    local _,places,first=futures(trail,now,velocity,true)
+    local count=0
+    for index=first+1,#places do if places[index].Shift:Dot(velocity.Unit)<16*lead*.7 then count+=1 end end
+    return count/(#places-first)
+end
+local fresh,due=reversals(4.45),reversals(4.75)
+check(fresh<.25 and due>.75,("right after a turn a target is committed (%.2f), before the next one not (%.2f)"):format(fresh,due))
+local rec={}
+State.Config={SureShot=true}
+check(State.HoldForSureShot(rec,.96)==false and rec.HoldSince==nil,"a sure shot is not delayed")
+check(State.HoldForSureShot(rec,.7)==true,"an unsure shot waits")
+rec.HoldSince=os.clock()-.6
+check(State.HoldForSureShot(rec,.7)==false and rec.HoldSince==nil,"the wait ends after half a second")
+State.Config.SureShot=false
+check(State.HoldForSureShot({},.1)==false,"turning the option off never delays a shot")
 local inside={{Shift=new(0,0,0),Weight=1}}; local boxes=body(here); State.PrepareShotBoxes(boxes,inside)
 check(State.ShotLineCoverage(new(0,3.2,0),new(0,3.2,.2),boxes,inside)==0,"a line that starts inside the body is not a hit")
 local refused=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function() return false end})

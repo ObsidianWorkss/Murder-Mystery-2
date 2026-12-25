@@ -156,8 +156,11 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     local maximum_contact_steps = 0
     local observed_phase = state.Fling.Phase
     local observed_tracking = false
+    local returned_to
     for _ = 1, 45 do
         run_service.Heartbeat:Wait()
+        -- Where the script put them, before the freed dummy settles onto its own feet.
+        if accepted and not state.Fling.Active then returned_to = returned_to or own_root.Position end
         maximum_speed = math.max(maximum_speed, target_root.AssemblyLinearVelocity.Magnitude)
         maximum_displacement = math.max(maximum_displacement, (target_root.Position - start_target).Magnitude)
         maximum_contact_steps = math.max(maximum_contact_steps, state.Fling.ContactSteps or 0)
@@ -172,7 +175,7 @@ local function run_case(name, mode, rig_type, can_collide, anchored, moving_velo
     end
     state.StopFling("Local dummy case finished")
     for _ = 1, 4 do run_service.Heartbeat:Wait() end
-    local return_error = (own_root.Position - start_root).Magnitude
+    local return_error = ((returned_to or own_root.Position) - start_root).Magnitude
     local remaining_spin = 0
     for _, instance in ipairs(own_character:GetDescendants()) do
         if instance:IsA("AngularVelocity") or instance:IsA("BodyAngularVelocity") then
@@ -312,6 +315,57 @@ local function run_bounded_case(damage_during_third, queued)
     target_character:Destroy()
 end
 
+-- After a fling, or an attempt that cannot reach the target, the player must be able to walk again.
+local function run_release_case(kind)
+    local own_character, own_humanoid, own_root = create_dummy(
+        "ReleaseOwn"..kind, Vector3.new(29993,1005,40000), Enum.HumanoidRigType.R6, true)
+    local target_character, _, target_root = create_dummy(
+        "ReleaseTarget"..kind, Vector3.new(30002,1005,40000), Enum.HumanoidRigType.R6, true)
+    local own={Name="ReleaseOwn",UserId=70001501,Character=own_character,CharacterRemoving=remote_signal()}
+    local target={Name="ReleaseTarget",UserId=70001502,Character=target_character}
+    local now,step=100,nil
+    local state={Running=true,Build="LocalDummyPhysics",Config={FlingSpinContact=true,FlingAdaptivePursuit=false},
+        IsPlayerExcluded=function() return false end}
+    installPlayerFling({
+        State=state,Player=own,Players={GetPlayers=function() return {own,target} end,PlayerRemoving=remote_signal()},
+        RunService=run_service,Workspace=workspace,Clock=function() return now end,
+        Connect=function(signal,callback)
+            if signal==run_service.PreSimulation then step=callback end
+            return {Disconnect=function() end}
+        end,
+        RoleFor=function() return "Innocent" end,IsAlive=function() return true end,
+        GetMapBounds=function() return nil end,IsEliminated=function() return false end
+    })
+    assert(state.FlingPlayer(target.UserId) and step, kind..": fling did not start")
+    local function tick(seconds) now+=seconds; step() end
+    tick(.02)
+    if kind=="Launched" then
+        target_root.CFrame+=Vector3.new(0,400,0)
+        target_root.AssemblyLinearVelocity=Vector3.new(0,900,0)
+        tick(.02)
+        assert(not state.Fling.Active, "a launched target must end the fling and free the player")
+    elseif kind=="Unreachable" then
+        target_root.Anchored=true
+        for _=1,5 do tick(.02) end
+        assert(state.Fling.Phase=="Recover" and not own_humanoid.PlatformStand, "waiting must hand control back")
+        local walked=own_root.Position+Vector3.new(5,0,0)
+        own_root.CFrame=CFrame.new(walked)
+        for _=1,5 do tick(.02) end
+        assert((own_root.Position-walked).Magnitude<1, "waiting must not pull the player back every frame")
+        tick(3.1)
+        assert(not state.Fling.Active, "an unreachable target must not hold the fling open forever")
+    else
+        own_humanoid:Move(Vector3.new(1,0,0))
+        for _=1,30 do tick(.02) end
+        assert(not state.Fling.Active, "a movement key must end the fling")
+    end
+    assert(not own_humanoid.PlatformStand and not own_root:FindFirstChild("MM2ContactSpin"),
+        kind..": the player was left unable to move")
+    table.insert(outputs,{Case="Release"..kind,Accepted=true,Status=state.Fling.Status,LeftoverSpinners=0})
+    own_character:Destroy()
+    target_character:Destroy()
+end
+
 local function run_replaced_root_case()
     local own_character, own_humanoid, own_root = create_dummy(
         "RootReplacedOwn", Vector3.new(29993,1005,40000), Enum.HumanoidRigType.R6, true)
@@ -372,6 +426,9 @@ local success, failure = xpcall(function()
     run_bounded_case(true,true)
     run_bounded_case(false,false)
     run_replaced_root_case()
+    run_release_case("Launched")
+    run_release_case("Unreachable")
+    run_release_case("Moved")
 end, debug.traceback)
 
 for _, connection in ipairs(active_connections) do connection:Disconnect() end

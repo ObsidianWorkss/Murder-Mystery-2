@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.0-rc.114 — 2026-12-25
+
+- Fixed being stuck in one place after a fling. The script kept retrying while the target was out of reach and put you back on your starting spot every frame, with no time limit. The fling now ends as soon as the target is launched, after three seconds without a reachable target, or when you press a movement key.
+- New **Sure shot** option, on by default. Ordinary gun and knife aim keep their own choice of target, then start the shot beside that target on the line that covers most of their possible moves. Before, only magic bullet (P) and magic throw (M) did this.
+- The possible moves are now played out from how that player has moved in the last five seconds: how long they hold a direction, which way they turn, how soon they jump again. A turn that is already under way is followed to its end, and places behind a wall are left out.
+- If the line is not certain enough, a click or a raised knife waits for up to half a second, because a target who has just turned rarely turns again at once.
+- Measured on moving dummies in the game client, before and after. Ordinary gun aim with 166 ms of delay, 16 shots each: zigzag 69 to 100%, running and jumping 62 to 88%, jumping 94 to 100%, random 88 to 88%, strafing 100 to 88%. Ordinary knife throws from 40 studs with 180 ms of delay, about 10 each: zigzag 0 to 100%, jumping 20 to 100%, running and jumping 9 to 80%, strafing 44 to 89%, random 10 to 90%.
+- Not a guarantee: the server still decides every hit, and small samples can be off by 10 points or more.
+
 ## 1.0.0-rc.113 — 2026-12-25
 
 - Magic bullet (P) and magic throw (M) no longer bet on one predicted point. They list where the target could be when the attack lands (early, late, stopped, reversed, strafed, jumped) and use the single line that passes through the most of those places. It is still one shot or throw per request.
