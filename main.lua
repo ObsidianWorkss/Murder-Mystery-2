@@ -20066,8 +20066,8 @@ connect(RunService.Heartbeat,function()
     end
     -- Do not trade a nearby emergency dodge for a cosmetic spin, even while
     -- the juke cooldown is active or another distant opponent is on screen.
-    if not State.Config.AutoTrickshot or close>0
-        or (weapon=="None" and preset~="Crazy") or hum.FloorMaterial~=Enum.Material.Air then return end
+    -- A crazy trick keeps the path of your jump, so it may also run next to an opponent.
+    if not State.Config.AutoTrickshot or preset~="Crazy" and (close>0 or weapon=="None") or hum.FloorMaterial~=Enum.Material.Air then return end
     local camera=workspace.CurrentCamera
     if not camera then return end
     local params=RaycastParams.new()
