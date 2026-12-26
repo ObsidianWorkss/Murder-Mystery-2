@@ -14,6 +14,11 @@ local function knifeProjectilePathClear()
     return not blocked,blocked and "simulated near-cover blade collision" or nil
 end
 local function cancel(message) lastCancel=message end
+local strict=true
+local function throwByHand(reason)
+    if not strict then return true end
+    State.Stats.SkippedKnifeThrows+=1; cancel("Throw cancelled: "..reason); return false
+end
 local function lastSweep()
     -- INSERT_KNIFE_FINAL_SWEEP_GUARD
     return true
@@ -40,4 +45,7 @@ check(lastSweep()==nil and probes==3,
 usingAlternate=true
 check(lastSweep()==true and probes==3,
     "alternate origin keeps its separate later swept-trajectory check")
+usingAlternate,strict=false,false
+check(lastSweep()==true and State.Stats.SkippedKnifeThrows==2,
+    "a throw made by hand is not cancelled by a tight blade route")
 print(("Knife final sweep policy passed: %d"):format(passed))

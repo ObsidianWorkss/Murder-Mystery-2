@@ -753,6 +753,10 @@ do
             or name=="Head" or name=="HumanoidRootPart"
     end
     -- INSERT_M_MODE_POLICY
+    -- Planned lines and contacts have their own tests; here nobody has an open spot beside them.
+    State.PlanVirtualShot=function() return nil end
+    State.TrickTarget=function() return nil end
+    State.ThrowContact=function() return false end
     -- INSERT_THROW
     local ground=Vector3.new(30,0,0)
     local origin=Vector3.new(0,4,0)

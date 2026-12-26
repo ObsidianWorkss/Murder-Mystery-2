@@ -71,7 +71,7 @@ Clicking with a knife stabs; it does not automatically throw. Press **E or right
 
 Assistance does not move the camera or cursor. Gun shots retain wall, player-path, and exclusion checks. Nearby stab assistance respects range, exclusions, and line of sight. Target death, character replacement, weapon changes, or lost visibility can cancel a charged throw.
 
-**Sure shot (on by default):** ordinary gun and knife aim, magic bullet and magic throw choose their start point and aim together. They compare lines through the places the target could reach before the attack lands, weighted by how that player moved in the last five seconds, and use the one that covers the most. A gun click may wait up to a second for a surer moment, a throw up to half a second. A throw also reports a contact as it leaves your hand; without magic throw that needs a clear way and your maximum range applies. Map cover, other players and protected accounts still block a line.
+**Best start point (always on):** ordinary gun and knife aim, magic bullet and magic throw choose their start point and aim together. They compare lines through the places the target could reach before the attack lands, weighted by how that player moved in the last five seconds, and use the one that covers the most. Nothing waits for a better moment: a click fires at once, and a throw leaves as soon as its charge is over. A throw you make by hand is not cancelled when the assisted line fails a late check; it then flies from your hand at the target, or where you point. Protected players still stop it. A throw also reports a contact as it leaves your hand; without magic throw that needs a clear way and your maximum range applies. Map cover, other players and protected accounts still block a line.
 
 **Hits and kills are not guaranteed.** The server decides damage, range, cooldowns, and whether an attack is accepted. Prediction cannot know future movement or eliminate network delay. A sent attack or reported ray hit is not proof of a kill.
 
@@ -89,7 +89,7 @@ Automatic gun requests respect a **2.35-second** readiness interval, the measure
 
 Enable **Murderer → Kill Aura → Kill aura** or press **K**. The server accepts a knife contact at any distance, through walls and without a swing before it, so the aura reports everyone in range in the same moment. You stay where you are, and it does not matter how the targets move. The swing is played along whenever the knife is ready.
 
-**Aura range** goes from 1 to 1,000 studs, 1,000 by default, which covers every map. **Aura targets** limits it to the player chosen under **Players → Specific player**. Protected players are always skipped. **Equip knife for aura** takes the knife out by itself.
+**Aura range** is unlimited at 1,000, the end of the slider and the default. Lower values limit it to that many studs. **Aura targets** limits it to the player chosen under **Players → Specific player**. Protected players are always skipped. **Equip knife for aura** takes the knife out by itself.
 
 It keeps working while the menu is open, while you type and while the window is in the background. It waits while you have no knife, are dead or fling somebody, and stays on for the next round.
 

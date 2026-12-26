@@ -77,13 +77,20 @@ local function knifeProjectilePathClear()
     return not blocked,blocked and "Knife width would hit cover" or nil
 end
 State_order=order
+State.KnifeShotLine=function() return nil end -- no open spot beside anybody until a test says so
+State.TrickTarget=function() return nil end
 -- INSERT_THROW_CONTACT
 -- INSERT_START_THROW
-local ok=startThrow(record)
+local ok=startThrow(record,victim,true)
 check(ok and #shots==0 and State.Stats.SkippedKnifeThrows==1,
-    "wall at release cancels experimental knife without sending any remote")
+    "wall at release cancels an automatic experimental knife without sending any remote")
 check(State.KnifeFeedback.Message:find("cover",1,true),
     "release cancellation communicates the wall to the player")
+record.LastThrow,record.ThrowRetryAt=-math.huge,0
+check(startThrow(record) and #shots==1 and State.Stats.SkippedKnifeThrows==1
+    and State.LastRequest.OriginMode=="KnifeHandle" and (shots[1].Target.Position-Vector3.new(0,5,-100)).Magnitude<.001,
+    "a throw made by hand leaves the hand instead and goes where you point")
+table.remove(shots); State.Stats.KnifeRequests=0; record.LastThrow=-math.huge
 blocked=false
 selected=false
 record.LastThrow=-math.huge
@@ -111,8 +118,7 @@ ok=startThrow(record)
 check(not ok and #shots==1,
     "turning off prediction cannot accidentally send a blind experimental knife")
 -- Magic throw goes straight at its target; without it a wall in front of the knife still counts.
-State.Config.KnifeAim,State.Config.SureShot=true,true
-State.HoldForSureShot=function() return false end
+State.Config.KnifeAim=true
 local lane=true
 State.KnifeShotLine=function(_,_,target)
     return lane and {Frame=CFrame.new(18,5,3),Origin=Vector3.new(18,5,3),Point=Vector3.new(20,5,0),Coverage=.97,Studs=4,
@@ -197,13 +203,14 @@ State.Config.UnlimitedCombatRange=true; reset()
 startThrow(record)
 check(#contacts==1,"unless the range is unlimited")
 State.Config.MaxRange,State.Config.UnlimitedCombatRange=1000,false
--- Covered at the end of the charge, in the open a moment later.
-reset(); covered[runner.Character]=true; local waits=0
-State.HoldForSureShot=function() return waits<5 end
-task.wait=function(seconds) if seconds==.04 then waits+=1; if waits==3 then covered[runner.Character]=nil end end end
+-- The knife leaves as soon as the charge is over, however unsure the line is.
+reset(); covered[runner.Character]=true; local waits=0; before=#shots
+task.wait=function() waits+=1 end
+local line=State.KnifeShotLine
+State.KnifeShotLine=function(...) local plan=line(...); if plan then plan.Coverage=.2 end; return plan end
 startThrow(record)
-check(#contacts==1 and waits==3,"the knife stays raised and hits as soon as the target is in the open")
-State.HoldForSureShot=function() return false end; task.wait=function() end
+check(waits==1 and #shots==before+1,"a throw is never held back after its charge")
+State.KnifeShotLine=line; task.wait=function() end
 reset(); State.IsPlayerExcluded=function(p) return p==runner end
 startThrow(record)
 check(#contacts==0,"a protected player is never touched")
@@ -213,10 +220,10 @@ reset(); State.IsCombatTarget=function() return false end
 startThrow(record)
 check(#contacts==0,"somebody who is no opponent in this mode is never touched")
 State.IsCombatTarget=function() return true end
-reset(); State.Config.SureShot=false
+reset(); State.Config.KnifeAim=false
 startThrow(record)
-check(#contacts==0,"with Sure shot off the throw is only a blade")
-State.Config.SureShot=true
+check(#contacts==0,"with knife aim off the throw is only a blade")
+State.Config.KnifeAim=true
 reset()
 startThrow(record,runner,true,function() return false end)
 check(#contacts==0,"a stopped automatic throw touches nobody")

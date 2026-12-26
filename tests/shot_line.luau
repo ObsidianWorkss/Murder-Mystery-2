@@ -83,24 +83,6 @@ local function reversals(now)
 end
 local fresh,due=reversals(4.45),reversals(4.75)
 check(fresh<.25 and due>.75,("right after a turn a target is committed (%.2f), before the next one not (%.2f)"):format(fresh,due))
-local rec={}
-State.Config={SureShot=true}
-check(State.HoldForSureShot(rec,.96)==false and rec.HoldSince==nil,"a sure shot is not delayed")
-check(State.HoldForSureShot(rec,.7)==true,"an unsure shot waits")
-rec.HoldSince=os.clock()-.6
-check(State.HoldForSureShot(rec,.7)==false and rec.HoldSince==nil,"the wait ends after half a second")
-rec={}
-check(State.HoldForSureShot(rec,.96,.1)==true,"over a short delay a bullet waits for an almost certain line")
-check(State.HoldForSureShot({},.99,.1)==false,"an almost certain bullet leaves at once")
-check(State.HoldForSureShot({},.96,.17)==false,"over a long delay a good line is enough")
-rec.HoldSince=os.clock()-.8
-check(State.HoldForSureShot(rec,.7,.2)==true,"a bullet waits longer than half a second")
-rec.HoldSince=os.clock()-1.1
-check(State.HoldForSureShot(rec,.7,.2)==false and rec.HoldSince==nil,"and fires after a second")
-rec.HoldSince=os.clock()-2
-check(State.HoldForSureShot(rec,.7,.2)==true and os.clock()-rec.HoldSince<.1,"an old wait does not count for a new shot")
-State.Config.SureShot=false
-check(State.HoldForSureShot({},.1)==false,"turning the option off never delays a shot")
 local inside={{Shift=new(0,0,0),Weight=1}}; local boxes=body(here); State.PrepareShotBoxes(boxes,inside)
 check(State.ShotLineCoverage(new(0,3.2,0),new(0,3.2,.2),boxes,inside)==0,"a line that starts inside the body is not a hit")
 local refused=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function() return false end})

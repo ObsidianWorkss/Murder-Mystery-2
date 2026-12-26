@@ -502,30 +502,10 @@ do
     check(not f.Bot.CanContact(),
         "unloading blocks outstanding automatic contact reports")
 end
--- A shot held for a surer moment is recalculated about 25 times a second, not on every frame.
-do
-    local function asked(held)
-        local f=fixture(true); f.Send=false
-        local send=f.Context.SendGun
-        f.Context.SendGun=function(...) f.Record.HoldSince=held and (f.Record.HoldSince or f.Now) or nil; return send(...) end
-        for step=1,200 do
-            f.Target.Character.HumanoidRootPart.Position=vec(5+step*.2)
-            f.Step(.005)
-        end
-        return f
-    end
-    local f=asked(true)
-    check(f.Attempts>=20 and f.Attempts<=26,("a held shot is recalculated about 25 times a second (%d)"):format(f.Attempts))
-    check(asked(false).Attempts>f.Attempts*1.5,"a trigger that is still looking reacts faster than that")
-    f.Send=true; f.Record.HoldSince=f.Now-3; f.Step(.005); f.Step(.04); f.Bot.NextGunScanAt=nil
-    f.Context.SendGun=function(r) r.HoldSince=f.Now-3; f.Bot.Asked=true; return false end
-    f.Record.LastGun,f.Bot.LastShot=-math.huge,-math.huge; f.Bot.GunRejection=nil; f.Step(.005)
-    check(f.Bot.Asked and f.Bot.NextGunScanAt==nil,"an old hold does not slow the trigger down")
-end
 -- Insane: the nearest opponent in any direction, seen or not, as fast as the server allows.
 local function insane(kind)
     local f=fixture(kind=="Gun",kind=="Knife")
-    f.State.Config.InsaneTrigger,f.State.Config.SureShot,f.State.Config.KnifeAim=true,true,true
+    f.State.Config.InsaneTrigger,f.State.Config.KnifeAim=true,true
     f.State.Config.TargetSideShot,f.State.Config.KnifeTargetSideShot=true,true
     f.State.GunReload=2.35; f.State.Stats={KnifeRequests=0}
     f.OnScreen=false

@@ -3,7 +3,8 @@ local vector={}
 local function vec(x) return setmetatable({X=x},vector) end
 vector.__sub=function(a,b) return vec(a.X-b.X) end
 vector.__index=function(a,k) if k=="Magnitude" then return math.abs(a.X) end end
-local State={Stats={SkippedKnifeThrows=0},IsPlayerExcluded=function(p) return p.Excluded end,
+local contacts,strict,magic=0,true,false
+local State={Config={KnifeAim=true},Stats={SkippedKnifeThrows=0},ThrowContact=function() contacts+=1 end,IsPlayerExcluded=function(p) return p.Excluded end,
     IsCombatTarget=function(_,p) return p.Role=="Innocent" end}
 local character={}
 local target={Character=character,Role="Innocent",Alive=true,Excluded=false}
@@ -72,4 +73,5 @@ weaponReady=true
 canRelease=nil
 check(attempt()==true and sends==2,
     "ordinary manual release with no automation guard keeps its valid path")
+check(contacts==sends,"only a throw that really leaves reports a contact")
 print(("Knife final dispatch guard passed: %d"):format(passed))

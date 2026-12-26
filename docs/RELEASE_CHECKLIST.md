@@ -1,6 +1,17 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.118**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.120**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## No held shots (rc.120)
+
+- [x] Gun clicks, trigger shots and throws leave at once in the complete send code with every remote mocked.
+- [x] A throw made by hand still leaves when a late check fails; automatic throws are cancelled as before.
+- [ ] Throws at still and moving players in a real round.
+
+## Unlimited kill aura (rc.119)
+
+- [x] Range rules with every remote mocked, 250,000 studs included.
+- [ ] A kill further than 1,000 studs away on the live server.
 
 ## Contact throws and patient gun aim (rc.118)
 

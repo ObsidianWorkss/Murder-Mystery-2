@@ -155,6 +155,15 @@ do
     check(f.State.GetCombatResults().Text:find("Kill aura: 0 contacts",1,true),"the results page counts contacts and kills")
 end
 do
+    -- The end of the slider is no limit: people thrown far off the map or waiting in a distant lobby are reached too.
+    local f=fixture(); local far=f.Add("Far",2,250000); f.State.SetKillAura(true); f.Step()
+    check(#f.Contacts==1 and f.Contacts[1]==far.Character.UpperTorso,"the full range has no limit")
+    f=fixture(); f.Add("Outside",2,1000); f.State.SetKillAuraRange(999); f.State.SetKillAura(true); f.Step()
+    check(#f.Contacts==0,"anything below it is a real limit")
+    f=fixture(); f.Teams=true; f.Add("Far",2,250000); f.State.SetKillAura(true); f.Step(); check(#f.Contacts==0,"a team round keeps its short range")
+    f.State.SetTeamAuraRange(1000); f.Step(); check(#f.Contacts==1,"until its own slider is at the end")
+end
+do
     -- Snowball Fight and other team rounds: everybody has a knife, so the aura must not end the round by itself.
     local f=fixture(); f.Player.Role="Murderer"; local near,far=f.Add("Near",2,20),f.Add("Far",3,400)
     f.State.SetKillAura(true); f.Step(); check(#f.Contacts==2,"a normal round keeps the full range")

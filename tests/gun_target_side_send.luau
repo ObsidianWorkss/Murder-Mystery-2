@@ -371,8 +371,6 @@ check(not ok and #shots==fullScreenBefore+1,
 State.Config.TargetSideShot,State.Config.HybridGunRaycast=true,true
 State.GunAimAnchor=function() return Vector2.new(320,240),"Mouse" end
 local coverage,laneFree=.95,true
-local held,holding=nil,false
-State.HoldForSureShot=function(_,value) held=value; return holding end
 local plainFrame=torso.CFrame
 torso.CFrame={Position=torso.Position,PointToObjectSpace=function(_,point) return point-torso.Position end}
 local lineStart,lineEnd=Vector3.new(30,0,-8),Vector3.new(30,0,6)
@@ -392,30 +390,24 @@ laneFree=false
 sentCount,last=fire(false)
 check(sentCount==1 and last.Target.Position==torso.Position,"someone standing behind the target stops the extended aim")
 laneFree,coverage=true,.6
-holding=true
-check(fire(false)==0 and held==.6 and #delayed==1,"an unsure click is held and repeated instead of wasted")
-holding=false
-record.LastGun=-math.huge
-local before=#shots
-table.remove(delayed)()
-check(#shots==before+1,"the held click fires by itself once the moment is right")
-holding=true
-check(fire(true)==0 and #delayed==0,"the automatic trigger looks again with its own checks")
-holding=false
-check(fire(true)==1,"the automatic trigger fires when the wait is over")
+-- A click that waits for a better moment can be lost, so none ever does.
+check(fire(false)==1 and #delayed==0,"an unsure click fires at once")
+check(fire(true)==1 and #delayed==0,"and so does the automatic trigger")
 coverage=.41
 sentCount,last=fire(false)
 check(sentCount==1 and last.Target.Position~=lineEnd,"a line that is no better leaves the original shot alone")
 -- The same line with magic bullet switched off: ordinary aim keeps its target but starts beside them.
-State.Config.TargetSideShot,State.Config.SureShot,coverage=false,true,.95
+State.Config.TargetSideShot,coverage=false,.95
 local function aimed() return CFrame.new(torso.Position),other.Name,{Player=other,Character=targetChar,Position=torso.Position,
     BodyPoint=torso.Position,AimPart="UpperTorso",TimingCoverage=1,TimingPassed=5} end
 local oldAim=aimPoint; aimPoint=aimed
 sentCount,last=fire(false)
 check(sentCount==1 and last.Origin.Position==lineStart and last.Target.Position==lineEnd,"ordinary aim uses the best start point too")
-State.Config.SureShot=false
+coverage=.55
+check(fire(false)==1 and #delayed==0,"ordinary aim never holds an unsure click back either")
+coverage=.3
 sentCount,last=fire(false)
-check(sentCount==1 and last.Origin.Position~=lineStart,"with the option off ordinary aim fires from the gun")
+check(sentCount==1 and last.Origin.Position~=lineStart,"without a better start point ordinary aim fires from the gun")
 -- Magic bullet goes through walls. With it off they count, for the shot and for its start point.
 local wall,clear=true,nil
 local oldPlan,oldClear,oldFree=State.PlanVirtualShot,clearPath,State.ShotStartFree
@@ -425,7 +417,7 @@ State.PlanVirtualShot=function(kind,item,target,muzzle,studs,check,current)
     clear=check
     return check(lineStart,torso.Position,lineEnd,targetChar) and oldPlan(kind,item,target,muzzle,studs,check,current) or nil
 end
-State.Config.SureShot,coverage=true,.95
+coverage=.95
 local function straight(magic)
     State.Config.TargetSideShot=magic
     local before=#shots; record.LastGun=-math.huge
@@ -446,9 +438,8 @@ State.Config.TargetSideShot,aimPoint=true,function() return nil end
 sentCount,last=fire(false)
 check(sentCount==1 and last.Origin.Position==lineStart,"a click with magic bullet on goes straight for the nearest opponent")
 State.NearestOpponent,State.PlanVirtualShot,clearPath,State.ShotStartFree=nil,oldPlan,oldClear,oldFree
-State.Config.TargetSideShot,State.Config.SureShot=false,false
+State.Config.TargetSideShot=false
 aimPoint=oldAim
-State.HoldForSureShot=nil
 State.PlanVirtualShot,State.GunPathClear=nil,pathClear
 State.Config.HybridGunRaycast,torso.CFrame=nil,plainFrame
 print(passed.." target-side gun sending assertions passed")

@@ -1,5 +1,18 @@
 # Changelog
 
+## 1.0.0-rc.120 — 2026-12-26
+
+- **Sure shot** is gone. It held a click back for up to a second to wait for a better moment, and when the target slipped out of sight in that time the click was lost. Nothing waits any more: a gun click fires at once and a throw leaves as soon as its charge is over.
+- What Sure shot switched on is now always used: the best start point beside the target, the contact that goes out with a throw, magic aim straight at the nearest opponent, and the insane triggerbot. If you had Sure shot off, you were playing without all of it.
+- **Throws made by hand** are no longer cancelled after the charge because the blade might graze cover or the predicted line moved. The knife then flies from your hand at the target if it is in the open, or where you point. Automatic throws stay strict, and protected players still stop every throw.
+- The contact that goes out with a throw uses the target the throw already chose, and only goes out when the knife really leaves.
+- Checked with the send code and mocked remotes only. Not tried in a real round yet.
+
+## 1.0.0-rc.119 — 2026-12-26
+
+- **Kill aura** has no range limit at 1,000, the end of the **Aura range** slider and the default. It also reaches people with a role who are further away than that, such as far outside the map. Lower values limit it as before. Kills were measured up to 1,000 studs; further is not tried on the live server yet.
+- Team rounds keep their own range of 30 studs. **Aura range in team rounds** has no limit at 1,000 either.
+
 ## 1.0.0-rc.118 — 2026-12-26
 
 - **Team rounds** such as Snowball Fight: kill aura no longer wipes the other team by itself. An aura left on from an earlier round goes off when a team round starts and tells you; press K to use it there. It then reaches 30 studs instead of the whole map, adjustable with **Aura range in team rounds**. Normal rounds are unchanged, and Kill all still reaches everyone when you press it.

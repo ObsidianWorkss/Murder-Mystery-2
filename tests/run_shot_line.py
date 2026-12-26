@@ -17,7 +17,6 @@ fixture = (ROOT / "tests" / "shot_line.luau").read_text(encoding="utf-8")
 assert fixture.count("-- INSERT_SHOT_LINE") == 1
 with tempfile.TemporaryDirectory(prefix="mm2-shot-line-") as temporary:
     script = Path(temporary) / "shot_line.luau"
-    hold = source.index("function State.HoldForSureShot(")
-    planner = source[start:end] + source[hold:source.index("-- A start point inside a wall", hold)]
+    planner = source[start:end]
     script.write_text(fixture.replace("-- INSERT_SHOT_LINE", planner), encoding="utf-8")
     subprocess.run([args.luau, str(script)], timeout=60, check=True)

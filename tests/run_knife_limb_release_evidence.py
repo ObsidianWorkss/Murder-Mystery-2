@@ -16,7 +16,7 @@ fixture = (ROOT / "tests" / "knife_limb_release_evidence.luau").read_text(encodi
 assert fixture.count("-- INSERT_KNIFE_LIMB_RELEASE_EVIDENCE") == 1
 fixture = fixture.replace("-- INSERT_KNIFE_LIMB_RELEASE_EVIDENCE", source[start:finish])
 assert 'knifeLimbReleaseEvidence(originFrame.Position,' in source
-assert 'if not eligible then' in source
+assert 'if not eligible and not throwByHand(reason) then return end' in source
 with tempfile.TemporaryDirectory(prefix="mm2-knife-release-") as directory:
     harness = Path(directory) / "limb_release.luau"
     harness.write_text(fixture, encoding="utf-8")
