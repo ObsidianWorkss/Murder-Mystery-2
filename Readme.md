@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml"><img src="https://github.com/ObsidianWorkss/Murder-Mystery-2/actions/workflows/validate.yml/badge.svg?branch=main" alt="Validate script"></a>
-  <img src="https://img.shields.io/badge/version-1.0.0--rc.117-7499ff" alt="Version 1.0.0-rc.117">
+  <img src="https://img.shields.io/badge/version-1.0.0--rc.118-7499ff" alt="Version 1.0.0-rc.118">
   <img src="https://img.shields.io/badge/status-release%20candidate-f0bc63" alt="Release candidate">
 </p>
 
@@ -20,7 +20,7 @@
 
 A Luau toolkit for Murder Mystery 2 with a bundled WindUI menu, adaptive PC and phone controls, combat assistance, role visuals and movement tools.
 
-**Current build: v1.0.0-rc.117.** Kill aura stabs everyone in range from where you stand, at any distance and through walls. One step on a map pad now gives about 20 votes. The Christmas modes Snowball Fight and Toy Shop are supported.
+**Current build: v1.0.0-rc.118.** Knife throws also report a contact as they leave your hand, and gun aim waits for a surer moment. Kill aura stabs everyone in range from where you stand, at any distance and through walls. One step on a map pad now gives about 20 votes. The Christmas modes Snowball Fight and Toy Shop are supported; in team rounds kill aura waits for K and ESP marks the enemy team.
 
 ## Quick start
 

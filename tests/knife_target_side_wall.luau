@@ -11,8 +11,9 @@ local transparentHelper={Name="TransparentHelper",CanQuery=true,CanCollide=false
 function transparentHelper:IsA(name) return name=="BasePart" end
 local mode="clear"
 local sphereCount,reverseCount=0,0
--- RaycastParams only retains Instance objects in its exclusion list.
-local tagged=game:GetService("Workspace").Terrain
+local solidSweeps,coverSweeps=0,0
+-- The engine keeps only instances in an exclusion list; the stand-in keeps anything.
+local tagged={Name="Terrain"}
 local CollectionService={GetTagged=function(_,tag)
     return tag=="WeaponPassthrough" and {tagged} or {}
 end}
@@ -41,7 +42,7 @@ end
 function workspace:Spherecast(origin,radius,direction,params)
     sphereCount+=1
     check(radius==.3,"knife spherecast uses a nonzero blade radius")
-    check(params.RespectCanCollide==true,"knife sweep includes collidable wall geometry")
+    if params.RespectCanCollide then solidSweeps+=1 else coverSweeps+=1 end
     if mode=="sweepError" then error("Spherecast unavailable") end
     if mode=="edge" then return {Instance=obstacle} end
     if mode=="tagged" then
@@ -135,5 +136,6 @@ allowed,reason=knifeProjectilePathClear(from,from+Vector3.new(14001,0,0),victim)
 check(not allowed and reason=="Unsafe distance",
     "unlimited knife travel still respects the finite engine-safe cast length")
 State.Config.UnlimitedCombatRange=false
+check(solidSweeps>0 and coverSweeps>0,"the sweep looks for solid walls and for cover you can walk through")
 check(sphereCount>0 and reverseCount>0,"swept and reverse collision checks both executed")
 print(passed.." wall-safe knife geometry assertions passed")

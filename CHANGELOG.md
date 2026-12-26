@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.0.0-rc.118 — 2026-12-26
+
+- **Team rounds** such as Snowball Fight: kill aura no longer wipes the other team by itself. An aura left on from an earlier round goes off when a team round starts and tells you; press K to use it there. It then reaches 30 studs instead of the whole map, adjustable with **Aura range in team rounds**. Normal rounds are unchanged, and Kill all still reaches everyone when you press it.
+- **ESP** in team rounds shows the enemy team only. Your own team is no longer marked.
+- **Camera lock** (;) works with a knife too, so it also works in team rounds. The quick juke ends behind your opponent whenever you may use a knife, not only as murderer.
+- **Knife throws** now also report a contact as the knife leaves your hand, the same way kill aura does. The server has counted that contact at any distance, so a target who turns, jumps or stops afterwards should already be hit; the blade still flies. Without magic throw the way from your knife to them must be clear, and the knife stays raised for up to half a second until it is. Not yet tried on the live server together with a throw.
+- **Gun aim** waits for a surer moment, up to one second instead of half a second, and asks for more certainty when your delay is short. In a simulation of the hardest movement, random turns and jumps, hits went from 92 to 94 of 100 at 100 ms of delay, from 84 to 91 at 150 ms and from 81 to 84 at 200 ms. Strafing went from 91 to 94 at 200 ms and stayed at 92 at 100 ms. Shots that are already sure still leave at once. While a triggerbot shot is held it is recalculated 25 times a second instead of on every frame.
+- A gun shot cannot be made certain: the server traces the bullet when your click arrives, and until then the target can still turn. Follow-up shots cover most of what is left.
+- The knife wall tests and the send test for throws existed but were never run. They run with every check now, and so does the repaired test for the magic bullet's direct shot.
+
 ## 1.0.0-rc.117 — 2026-12-25
 
 - **Kill aura** works again and uses the stab. It reports everyone in range at once from where you stand, through walls and however they move. Measured on the live server: kills at 57 studs, 145 studs through a wall and 1,000 studs, each in under 0.1 s and without moving you.

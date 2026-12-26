@@ -74,6 +74,12 @@ subprocess.run([sys.executable,str(root / "tests" / "run_magic_throw_moving.py")
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_partial_body_priority.py"),
     "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_target_side.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_p_direct_body_ray.py"),
+    "--luau",args.luau], check=True, timeout=60)
+subprocess.run([sys.executable,str(root / "tests" / "run_knife_wall_send.py"),
+    "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_knife_limb_release_evidence.py"),
     "--luau",args.luau], check=True, timeout=60)
 subprocess.run([sys.executable,str(root / "tests" / "run_spectator_eligibility.py"),
@@ -217,7 +223,7 @@ with tempfile.TemporaryDirectory(prefix="mm2-combat-") as directory:
     for marker, begin, finish in [
         ("CONTEXT", "local createGameContext=function(C)", "local function toolFor(p, name)"),
         ("COLORS", "local colors = {Sheriff", 'local visualFolder = Instance.new("Folder")'),
-        ("VISUAL_ROLE", "local function visualRoleFor(p)", "local function updateESP()"),
+        ("VISUAL_ROLE", "local function visualCharacterReady(p)", "local function updateESP()"),
         ("TACTICAL", "local createTacticalPolicy = function()", "local createLearnedModel = function()"),
         ("LEARNED_POLICY", "local createLearnedPolicy = function(C)", "local installTacticalGuide = function(C)"),
         ("ESP_RUNTIME", "local colors = {Sheriff", "local threatDirections ="),

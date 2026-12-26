@@ -6,16 +6,20 @@ local function check(value,label)
 end
 local shots={}
 local player={Character={}}
-local handle={Position=Vector3.new(0,5,0),CFrame=CFrame.new(0,5,0)}
+local handle={Position=Vector3.new(0,5,0),CFrame=CFrame.new(0,5,0),Parent=player.Character}
 function handle:IsA(kind) return kind=="BasePart" end
 function handle:FindFirstChild() return nil end
 local remote={}
 function remote:IsA(kind) return kind=="RemoteEvent" end
 function remote:FireServer(origin,target)
-    table.insert(shots,{Origin=origin,Target=target})
+    table.insert(shots,{Origin=origin,Target=target}); if State_order then table.insert(State_order,"throw") end
 end
 local events={}
-function events:FindFirstChild(key) return key=="KnifeThrown" and remote or nil end
+-- Contacts of the knife in hand. "order" keeps what left first.
+local contacts,order={},{}
+local touched={IsA=function(_,kind) return kind=="RemoteEvent" end,
+    FireServer=function(_,part) table.insert(contacts,part); table.insert(order,"contact") end}
+function events:FindFirstChild(key) return key=="KnifeThrown" and remote or key=="HandleTouched" and touched or nil end
 local item={Enabled=true,Parent=player.Character}
 function item:GetAttribute(name) return name=="ThrowSpeed" and .1 or nil end
 function item:FindFirstChild(name)
@@ -25,18 +29,31 @@ function item:FindFirstChild(name)
 end
 local record={Kind="Knife",Item=item,LastStab=-math.huge,LastThrow=-math.huge,
     ThrowToken=0,Active=true,Charging=false}
-local State={Config={KnifeAim=true,KnifeTargetSideShot=true},
-    Stats={SkippedKnifeThrows=0,KnifeRequests=0,KnifeReleaseRescans=0},
+local State={Config={KnifeAim=true,KnifeTargetSideShot=true,MaxRange=1000},
+    Stats={SkippedKnifeThrows=0,KnifeRequests=0,KnifeReleaseRescans=0,StabContactReports=0},
     LastKnifeTargetSideScan={Status="All paths blocked",WallRejected=4}}
 State.CanThrowKnife=function() return true end
 State.ExitUndergroundForAttack=function() return true end
 State.ExcludedPlayerInShotPath=function() return false end
 State.IsPlayerExcluded=function() return false end
+State.IsCombatTarget=function() return true end
 local ready=function() return true end
 local alive=function() return true end
 local chooseTarget=function() return nil end
 local aimPoint=function() return nil,nil,nil end
-local clearPath=function() return true end
+local covered={}
+local clearPath=function(_,_,char) return not covered[char] end
+local targetSideEffectiveLimit=function(value) return value end
+local knifeThrowRetrySeconds=function() return .55 end
+local knifeCursorFrame=function() return CFrame.new(0,5,-100),false end
+local knifeFinalBodyEvidence=function() return true end
+local knifeFinalSweepRequired=function() return false end
+local knifeLimbReleaseEvidence=function() return true end
+local reliableGunPart=function() return true end
+local tryFullBodyKnifeRaycast=function() return false end
+local screenOnly=false
+State.MModeScreenOnly=function() return screenOnly end
+State.FollowUp=function() end
 local stopTracks=function() end
 local playTrack=function() end
 local knifeFeedback=function(message)
@@ -47,7 +64,7 @@ local task={
     spawn=function(fn) fn() end,
 }
 local selected,blocked=true,true
-local victim={Name="EligibleVictim",Character={}}
+local victim={Name="EligibleVictim",Character={FindFirstChild=function() return nil end}}
 local function targetSideKnifeThrow()
     State.LastKnifeTargetSideScan={Status=selected and "Clear route" or "All paths blocked",
         WallRejected=selected and 0 or 4,Selected=selected}
@@ -59,6 +76,8 @@ end
 local function knifeProjectilePathClear()
     return not blocked,blocked and "Knife width would hit cover" or nil
 end
+State_order=order
+-- INSERT_THROW_CONTACT
 -- INSERT_START_THROW
 local ok=startThrow(record)
 check(ok and #shots==0 and State.Stats.SkippedKnifeThrows==1,
@@ -68,9 +87,10 @@ check(State.KnifeFeedback.Message:find("cover",1,true),
 blocked=false
 selected=false
 record.LastThrow=-math.huge
-ok=startThrow(record)
+ok=startThrow(record,victim,true)
 check(ok and #shots==0 and State.Stats.SkippedKnifeThrows==2,
-    "no clear candidate cancels rather than firing at the cursor or a wall")
+    "an automatic throw without a clear candidate cancels rather than firing at the cursor or a wall")
+record.ThrowRetryAt=0
 selected=true
 record.LastThrow=-math.huge
 ok=startThrow(record)
@@ -79,6 +99,12 @@ check(ok and #shots==1 and State.Stats.KnifeRequests==1,
 check(State.LastRequest.OriginMode=="KnifeTargetSideExperimental"
     and (shots[1].Origin.Position-Vector3.new(15,5,0)).Magnitude<.001,
     "clear experimental shot records its actual selected origin")
+selected=false
+record.LastThrow=-math.huge
+check(startThrow(record) and #shots==2 and (shots[2].Target.Position-Vector3.new(0,5,-100)).Magnitude<.001,
+    "a throw by hand without a candidate follows the cursor")
+table.remove(shots)
+selected=true
 State.Config.KnifeAim=false
 record.LastThrow=-math.huge
 ok=startThrow(record)
@@ -111,4 +137,89 @@ State.Config.KnifeTargetSideShot=false
 record.LastThrow,record.ThrowRetryAt=-math.huge,0
 check(not startThrow(record,victim,true,nil,true) and #shots==before+2,
     "with magic throw off nobody behind a wall is thrown at")
+
+-- Contact throws: the hit leaves with the throw, whatever the target does next.
+local function body(name,parts)
+    local char={Name=name}
+    function char:FindFirstChild(key) return parts[key] end
+    return {Name=name,Character=char}
+end
+local runner=body("Runner",{UpperTorso={Name="UpperTorso",Position=Vector3.new(60,5,0)}})
+local function reset() record.LastThrow,record.ThrowRetryAt=-math.huge,0; table.clear(contacts); table.clear(order); table.clear(covered) end
+local predicted=true
+aimPoint=function(_,wanted)
+    if not predicted then return nil,nil,nil end
+    local target=wanted or runner
+    return CFrame.new(60,5,0),target.Name,{Player=target,Character=target.Character,Position=Vector3.new(60,5,0)}
+end
+chooseTarget=function() return {Player=runner} end
+State.Config.KnifeTargetSideShot=false
+reset(); before=#shots
+check(startThrow(record) and #contacts==1 and #shots==before+1,"an ordinary throw sends one contact and one blade")
+check(order[1]=="contact" and order[2]=="throw","the contact leaves before the blade, while the knife is still in the hand")
+check(contacts[1].Name=="UpperTorso" and State.LastStabContact.Source=="Throw","the contact names a body part of the target")
+-- To the server this has to look like one contact of the kill aura: the knife still in the hand, nothing sent before it.
+do
+    local wait,parent=task.wait,nil
+    local fire=touched.FireServer
+    touched.FireServer=function(self,part) parent=item.Parent; fire(self,part) end
+    task.wait=function(seconds) table.insert(order,"wait") end
+    reset(); startThrow(record)
+    check(table.concat(order," ")=="wait contact throw","nothing is sent during the charge, and no pause separates the contact from the blade")
+    check(parent==player.Character,"the knife is in the hand when the contact leaves")
+    task.wait=wait; touched.FireServer=fire
+end
+reset(); covered[runner.Character]=true
+startThrow(record)
+check(#contacts==0,"without magic throw nobody behind a wall is touched")
+reset(); covered[runner.Character]=true
+State.Config.KnifeTargetSideShot=true; State.NearestOpponent=function() return runner end
+startThrow(record)
+check(#contacts==1,"magic throw reaches through the wall")
+State.Config.KnifeTargetSideShot=false
+-- Nobody can predict this one, so there is no blade solution at all.
+reset(); predicted=false; State.TrickTarget=function(kind,magic,onScreen) return kind=="Knife" and not magic and onScreen==screenOnly and runner or nil end
+startThrow(record)
+check(#contacts==1,"a target whose path cannot be predicted is still hit")
+reset(); screenOnly=true
+startThrow(record)
+check(#contacts==1,"and is only looked for on screen when the aim is limited to the screen")
+screenOnly=false
+reset(); local choose=chooseTarget; chooseTarget=function() return nil end
+startThrow(record,nil,true)
+check(#contacts==0,"an automatic throw without a target of its own touches nobody")
+chooseTarget=choose
+predicted=true
+reset(); State.Config.MaxRange=50
+startThrow(record)
+check(#contacts==0,"nobody beyond your maximum range is touched")
+State.Config.UnlimitedCombatRange=true; reset()
+startThrow(record)
+check(#contacts==1,"unless the range is unlimited")
+State.Config.MaxRange,State.Config.UnlimitedCombatRange=1000,false
+-- Covered at the end of the charge, in the open a moment later.
+reset(); covered[runner.Character]=true; local waits=0
+State.HoldForSureShot=function() return waits<5 end
+task.wait=function(seconds) if seconds==.04 then waits+=1; if waits==3 then covered[runner.Character]=nil end end end
+startThrow(record)
+check(#contacts==1 and waits==3,"the knife stays raised and hits as soon as the target is in the open")
+State.HoldForSureShot=function() return false end; task.wait=function() end
+reset(); State.IsPlayerExcluded=function(p) return p==runner end
+startThrow(record)
+check(#contacts==0,"a protected player is never touched")
+State.IsPlayerExcluded=function() return false end
+State.IsCombatTarget=function() return true end
+reset(); State.IsCombatTarget=function() return false end
+startThrow(record)
+check(#contacts==0,"somebody who is no opponent in this mode is never touched")
+State.IsCombatTarget=function() return true end
+reset(); State.Config.SureShot=false
+startThrow(record)
+check(#contacts==0,"with Sure shot off the throw is only a blade")
+State.Config.SureShot=true
+reset()
+startThrow(record,runner,true,function() return false end)
+check(#contacts==0,"a stopped automatic throw touches nobody")
+reset(); ready=function() return #contacts>0 end
+check(not startThrow(record) and #contacts==0,"no contact with a knife that is not ready")
 print(passed.." wall-safe knife send assertions passed")

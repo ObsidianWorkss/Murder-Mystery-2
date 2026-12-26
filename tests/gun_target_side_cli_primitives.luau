@@ -26,6 +26,7 @@ vectorMeta.__mul=function(a,b)
     if type(b)=="number" then return v3(a.X*b,a.Y*b,a.Z*b) end
     error("Vector multiplication requires a scalar")
 end
+vectorMeta.__div=function(a,b) return v3(a.X/b,a.Y/b,a.Z/b) end
 vectorMeta.__eq=function(a,b)
     return a.X==b.X and a.Y==b.Y and a.Z==b.Z
 end

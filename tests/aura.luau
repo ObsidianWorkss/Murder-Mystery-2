@@ -56,7 +56,8 @@ local function fixture()
         IsAlive=function(p) return p.Alive and p.Character~=nil and p.Character.Humanoid.Health>0 end,
         EquippedWeapon=function() if f.Equipped then return knife,"Knife" end end,
         CanUseWeapon=function() return player.Role=="Murderer" end,
-        IsTarget=function(_,p) return p.Role~="Murderer" end,
+        IsTarget=function(_,p) return p.Role~=player.Role end,
+        TeamRound=function() return f.Teams==true end,Notify=function(message) f.Notice=message end,
         IsEliminated=function(p) return p.ServerDead==true end,
         EquipKnife=function() f.EquipCount+=1; if not f.EquipFail then f.Equipped=true; knife.Parent=player.Character end end,
         Contact=auraContact})
@@ -152,5 +153,24 @@ do
     f=fixture(); f.Add("Target",2,5); f.State.SetKillAura(true); f.State.StartKillAll(); f.State.StopKillAura("Emergency stop"); f.Step()
     check(#f.Contacts==0 and f.State.KillAll.Status=="Emergency stop","stopping the aura stops Kill all")
     check(f.State.GetCombatResults().Text:find("Kill aura: 0 contacts",1,true),"the results page counts contacts and kills")
+end
+do
+    -- Snowball Fight and other team rounds: everybody has a knife, so the aura must not end the round by itself.
+    local f=fixture(); f.Player.Role="Murderer"; local near,far=f.Add("Near",2,20),f.Add("Far",3,400)
+    f.State.SetKillAura(true); f.Step(); check(#f.Contacts==2,"a normal round keeps the full range")
+    f.Step(10); f.Teams=true; local before=#f.Contacts; f.Step()
+    check(#f.Contacts==before and not f.Aura.Enabled and f.Notice==f.Aura.Status,"an aura left on goes off when a team round starts, and says so")
+    f.Step(1); check(#f.Contacts==before,"and nobody is attacked after that")
+    f.State.SetKillAura(true); f.Step()
+    check(f.Aura.Enabled and #f.Contacts==before+1 and f.Contacts[#f.Contacts]==near.Character.UpperTorso,"switched on during the round it only reaches people close by")
+    for _=1,60 do f.Step(.2) end
+    check(f.Aura.Enabled,"and it stays on until you switch it off")
+    for i=before+1,#f.Contacts do check(f.Contacts[i]~=far.Character.UpperTorso,"nobody across the map is touched") end
+    check(f.State.SetTeamAuraRange(500),"the team range can be set"); f.Step(3)
+    check(f.Contacts[#f.Contacts]==far.Character.UpperTorso,"and then reaches further")
+    check(not f.State.SetTeamAuraRange(0) and not f.State.SetTeamAuraRange(1001) and f.State.Config.KillAuraRange==1000,"the normal range is separate")
+    f.Teams=false; f.Step(20); f.Step(); check(f.Aura.Enabled,"a normal round after it changes nothing")
+    f=fixture(); f.Teams=true; f.Add("A",2,20); f.Add("B",3,400); f.Step(); check(#f.Contacts==0,"a team round alone starts nothing")
+    f.State.StartKillAll(); f.Step(); check(#f.Contacts==2 and f.State.KillAll.Active,"Kill all still reaches everyone when you press it")
 end
 print(passed.." aura assertions passed")

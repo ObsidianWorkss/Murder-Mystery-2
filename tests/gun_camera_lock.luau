@@ -76,10 +76,10 @@ local function fixture()
         return {own,decoy,other,target}
     end},
         Camera=function() return f.Camera end,Mode=function() return f.Mode end,
-        InputMode=function() return f.InputMode end,HasGun=function() return f.HasGun end,
+        InputMode=function() return f.InputMode end,Weapon=function() return f.HasGun and (f.Kind or "Gun") or nil end,
         GunOrigin=function() return f.HasGun and not f.NoGunOrigin and vec(0,3,-1) or nil end,
         Alive=function(p) return p.Alive end,
-        IsTarget=function(kind,p) return kind=="Gun" and p.Role=="Murderer" end,
+        IsTarget=function(kind,p) return kind==(f.TargetKind or "Gun") and p.Role=="Murderer" end,
         CanSee=function() return f.Visible end,
         ClearPath=function(origin,point)
             if not f.Clear then return false end
@@ -129,6 +129,13 @@ do
         "pressing the toggle a second time releases the render binding")
     f.Step()
     check(f.State.GunCameraLock.Frames==2,"stopped lock does not keep changing the camera")
+end
+
+do
+    local f=fixture(); f.Kind,f.TargetKind,f.Mode="Knife","Knife","SnowballFight"
+    check(f.State.ToggleGunCameraLock(),"a knife can lock on in a team round"); f.Step()
+    check(f.State.GunCameraLock.Target==f.Target and f.Camera.CFrame.Target==f.TargetTorso.Position,"and follows the opponent")
+    f.Kind="Gun"; f.Step(); check(not f.State.GunCameraLock.Active,"changing to a weapon that has no such target releases it")
 end
 
 for _,case in ipairs({

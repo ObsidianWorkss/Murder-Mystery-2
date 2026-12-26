@@ -17,7 +17,7 @@ sections = {
     "P_BODY_ELIGIBLE": ("function State.GunTargetBodyEligible(char,part,ghost)", "local function hiddenBodyPart(part)"),
     "P_BODY_RAYCAST": ("local function sampleRayHitsBody(", "-- A moving opponent's edge timing hypotheses"),
     "P_TIMING_EVIDENCE": ("function State.GunTimingEvidenceValid(explicitClick,solution,required)", "local function gunTimingCoverage("),
-    "P_CURRENT_BODY_RAY": ("    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Manual clicks and non-locked trigger shots"),
+    "P_CURRENT_BODY_RAY": ("    local function currentBodyRay(char,origin,pathSnapshot)", "    -- Smart Normal is deliberately manual; triggerbot must instead evaluate"),
 }
 assert 'local explicitClick=not requestedTrigger and preferred==nil and strict~=true' in source
 assert 'State.GunTimingEvidenceValid(explicitClick,solution,requiredTimingPasses)' in source

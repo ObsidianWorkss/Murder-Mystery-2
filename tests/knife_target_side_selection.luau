@@ -30,20 +30,24 @@ local function targetSideGunFrames(_,_,_,distance,invisible)
 end
 local forceBlocked=false
 local function knifeProjectilePathClear(origin,position)
-    return not forceBlocked and origin.X==15
+    return not forceBlocked and origin.X==10
 end
 local chooseTarget=function(_,origin,_,other)
     if other~=victim then return nil end
     return {Player=victim,Character=character,Position=torso.Position,CursorDistance=50}
 end
+local sampleMotion=function() end
+local clearPath=function() return true end
+local knifePartialSeedPartNames={}
+local knifeForecastShift=function() return Vector3.zero end
 -- INSERT_KNIFE_ORIGIN_CHOOSER
 local record={Item={}}
 local muzzle=CFrame.new(0,0,0)
 local frame,target,solution,name=targetSideKnifeThrow(record,muzzle,nil,false)
 check(frame~=nil and target~=nil and solution~=nil and name==victim.Name,
     "selector returns a valid target despite the first blocked knife origin")
-check((frame.Position-Vector3.new(15,0,0)).Magnitude<.001
-    and State.LastKnifeTargetSideScan.SelectedStuds==5,
+check((frame.Position-Vector3.new(10,0,0)).Magnitude<.001
+    and State.LastKnifeTargetSideScan.SelectedStuds==10,
     "selector uses the second clear candidate instead of hitting the first wall")
 check(State.LastKnifeTargetSideScan.WallRejected==1
     and State.LastKnifeTargetSideScan.CandidatesTried==2,
@@ -54,7 +58,7 @@ forceBlocked=true
 frame,target=targetSideKnifeThrow(record,muzzle,nil,false)
 check(frame==nil and target==nil and not State.LastKnifeTargetSideScan.Selected,
     "fully covered enemy never returns an experimental knife origin")
-check(State.LastKnifeTargetSideScan.Status:find("wall",1,true),
+check(State.LastKnifeTargetSideScan.Status:find("cover",1,true),
     "fully blocked selection explains the wall rather than claiming a hit")
 forceBlocked=false
 victim.Excluded=true

@@ -230,7 +230,22 @@ end
 local Color3={fromRGB=function(r,g,b) return {r,g,b} end}
 -- INSERT_COLORS
 local function roleFor(p) return p.Role end
+local State,workspace,player={},nil,nil
 -- INSERT_VISUAL_ROLE
+do
+    -- ESP in a team round: the enemy team only, however far away and also before anybody draws a knife.
+    local f,c=fixture(); State.GameContext,workspace,player=c,f.World,f.Own
+    f.Roles("Murderer","Innocent")
+    check(not c.TeamRound() and not c.Teammate(f.Own,f.Other) and visualCharacterReady(f.Other),"a normal round has no teams")
+    f.Roles("Innocent","Innocent"); check(visualCharacterReady(f.Other),"and innocents still see each other")
+    f.Roles("Red Team","Blue Team")
+    local custom=node("CustomGameMode","StringValue",f.Map); custom.Value="SnowballFight"; f.Refresh()
+    check(c.TeamRound() and not c.Teammate(f.Own,f.Other) and visualCharacterReady(f.Other),"the enemy team is shown")
+    f.Roles("Red Team","Red Team"); check(c.Teammate(f.Own,f.Other) and not visualCharacterReady(f.Other),"your own team is not")
+    f.Roles("Spectator","Red Team"); check(not c.Teammate(f.Own,f.Other) and visualCharacterReady(f.Other),"without a team you see both")
+    custom.Value="NextYearMode"; f.Refresh(); f.Roles("Red Team","Blue Team"); check(c.TeamRound(),"a new team mode is recognised")
+    custom.Value="ToyShop"; f.Refresh(); f.Roles("Murderer","Innocent"); check(not c.TeamRound(),"Toy Shop is not a team round")
+end
 for _,role in ipairs({"Zombie","Survivor","Freezer","Runner","Murderer","Sheriff","Hero","Innocent","Red Team","Blue Team"}) do
     check(visualRoleFor({Role=role})==role and colors[role]~=nil,"ESP retains role and color: "..role)
 end

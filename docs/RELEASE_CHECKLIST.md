@@ -1,6 +1,15 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.117**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.118**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Contact throws and patient gun aim (rc.118)
+
+- [x] Throw, wall, range and exclusion rules in the complete throw code with every remote mocked.
+- [x] Waiting rule compared in simulation, 300 to 600 shots per movement and delay.
+- [x] Kill aura, ESP and camera lock rules for team rounds with every remote mocked.
+- [ ] Kill aura, ESP and camera lock in a live Snowball Fight round.
+- [ ] A contact sent together with a throw on the live server.
+- [ ] Gun hits on a moving second account with the longer wait.
 
 ## Kill aura, voting, Christmas modes and crazy moves (rc.117)
 

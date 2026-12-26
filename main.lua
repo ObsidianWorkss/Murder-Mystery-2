@@ -17763,7 +17763,7 @@ local State = {
     PickupMode = "TouchOnly",
     Invis = {Mode="LocalSeat",Active=false,Busy=false,Status="Off"},
     RepairRequired = repairRequired,
-    Config = {InvisibleKnife = true, AuraEquipKnife = true, HitboxExtend = true, HitboxRange = 30, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
+    Config = {InvisibleKnife = true, AuraEquipKnife = true, HitboxExtend = true, HitboxRange = 30, AuraReachVersion = "", KillAura = false, KillAuraRange = 1000, TeamAuraRange = 30, SpeedBoost = false, WalkSpeed = 24, JumpBoost = false, JumpPower = 80, InfiniteJump = false, Noclip = false, Fly = false, FlySpeed = 50, XRay = false, XRayAmount = 60, Keybinds = false, Toasts = true, ExcludedPlayers = {}, CompactHUD = true, CleanVisuals = true, TacticalGuide = true, LearnedSheriffGuide = true, CombatHUD = true, TargetContinuity = true, FlingSpinContact = true, FlingAdaptivePursuit = true, Aim = true, MagicBullet = true, KnifeAim = true, StabSweep = true, AimMarker = true, ESP = true, GunESP = true, ThreatWarning = true, ThreatRange = 36,
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
@@ -18082,7 +18082,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.117"
+State.Version = "1.0.0-rc.118"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18737,6 +18737,12 @@ local createGameContext=function(C)
             if first and first:FindFirstChild(p.Name) then return "Team1" end
             if second and second:FindFirstChild(p.Name) then return "Team2" end
         end
+    end
+    -- Two teams against each other, such as Snowball Fight. Everybody there has a knife.
+    function context.TeamRound() return rules(context.Mode())=="Teams" end
+    function context.Teammate(own,p)
+        local team=context.TeamRound() and context.DuelTeam(own)
+        return team~=nil and team~=false and team==context.DuelTeam(p)
     end
     context.AssassinTargetName=nil
     function context.AssassinTarget()
@@ -19778,7 +19784,7 @@ local function startCrazyJuke(automatic,char,hum,root,chosen,threats)
     local look=root.CFrame.LookVector
     local active={Kind="Juke",Crazy=true,Character=char,Humanoid=hum,Root=root,Started=now,Automatic=automatic==true,
         Pattern="Crazy dash",Duration=crazyJuke.Leg*crazyJuke.Legs,Params=params,Threats=threats,
-        Opponent=chosen and chosen.Root,Behind=roleFor(player)=="Murderer",Leg=0,NextLeg=now,
+        Opponent=chosen and chosen.Root,Behind=State.CanUseCombatWeapon("Knife"),Leg=0,NextLeg=now,
         Base=CFrame.Angles(0,math.atan2(-look.X,-look.Z),0),PreviousAutoRotate=hum.AutoRotate}
     if not crazyDash(active) then return false,"No free floor to dash on" end
     if learner.Pending then styleRLFinish(nil,"Overlapping move") end
@@ -25221,11 +25227,14 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     return plan
 end
 -- Waiting pays: right after a turn, or in mid-air, a target is committed. True while a surer moment is worth it.
-function State.HoldForSureShot(record, coverage)
-    if not State.Config.SureShot or not coverage or coverage >= .95 then record.HoldSince = nil; return false end
+-- A bullet (`lead` is its delay) waits longer than a throw. Over a short delay an almost certain line soon comes up; over
+-- a long one it hardly ever does, and holding out for it only wastes the good ones.
+function State.HoldForSureShot(record, coverage, lead)
+    local enough, limit = lead and lead < .16 and .985 or .95, lead and 1 or .5
+    if not State.Config.SureShot or not coverage or coverage >= enough then record.HoldSince = nil; return false end
     local now = os.clock()
-    if not record.HoldSince or now - record.HoldSince > 1 then record.HoldSince = now end
-    if now - record.HoldSince < .5 then return true end
+    if not record.HoldSince or now - record.HoldSince > limit + .5 then record.HoldSince = now end
+    if now - record.HoldSince < limit then return true end
     record.HoldSince = nil
     return false
 end
@@ -25869,8 +25878,8 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
                 and not State.ExcludedPlayerInShotPath(from,finish)
         end,current)
     end
-    local function hold(coverage)
-        if not State.HoldForSureShot(record,coverage) then return false end
+    local function hold(plan,coverage)
+        if not State.HoldForSureShot(record,coverage,plan.Solution.LeadTime) then return false end
         -- The trigger looks again by itself, with all of its own checks. A click has to be repeated here.
         if explicitClick and not record.HoldQueued then
             record.HoldQueued=true
@@ -25886,7 +25895,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
         and (strict and preferred or State.NearestOpponent and State.NearestOpponent("Gun"))
     local magicPlan=magicTarget and planLine(magicTarget,targetSideEffectiveLimit(State.Config.TargetSideStuds))
     if direct and not magicPlan then return skip("Shot skipped: no open start point beside the target") end
-    if magicPlan and hold(magicPlan.Coverage) then return skip("Shot held: waiting for the target to commit") end
+    if magicPlan and hold(magicPlan,magicPlan.Coverage) then return skip("Shot held: waiting for the target to commit") end
     if magicPlan and (direct or magicPlan.Coverage>=.5) then
         alternateFrame,alternateTarget,alternateName,alternateSolution=
             magicPlan.Frame,CFrame.new(magicPlan.Point),magicTarget.Name,magicPlan.Solution
@@ -25986,7 +25995,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
                 scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedDirectBodyRay=plan.Studs,false,false
                 scan.LineCoverage=plan.Coverage
             end
-            if plan and hold(math.max(plan.Coverage,plan.Current)) then
+            if plan and hold(plan,math.max(plan.Coverage,plan.Current)) then
                 return skip("Shot held: waiting for the target to commit")
             end
         end
@@ -26114,7 +26123,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
                 plan.Frame,CFrame.new(plan.Point),plan.Solution.Player.Name,plan.Solution
             originFrame=alternateFrame
         end
-        if plan and hold(math.max(plan.Coverage,plan.Current)) then
+        if plan and hold(plan,math.max(plan.Coverage,plan.Current)) then
             return skip("Shot held: waiting for the target to commit")
         end
     end
@@ -27681,14 +27690,20 @@ local function startThrow(record, preferred, strict, canRelease, direct)
         local success,why=pcall(function()
             task.wait(throwSpeed)
             if record.ThrowToken~=token then return end
-            -- Keep the knife raised until this target is committed to a move. Every release check still runs after this.
+            -- Report the contact, or keep the knife raised until the target is in the open or committed to a move. Every
+            -- release check still runs after this.
             if State.Config.SureShot and State.KnifeShotLine and State.Config.KnifeAim and handle.Parent then
                 local victim=chargedTarget or magic and State.NearestOpponent and State.NearestOpponent("Knife")
                 if not victim then
                     local _,_,found=aimPoint(record,nil,false,handle.Position,State.MModeScreenOnly(strict))
                     victim=found and found.Player
+                    -- Somebody whose path cannot be predicted has no solution, but a contact needs none.
+                    if not victim and not strict then victim=State.TrickTarget("Knife",false,State.MModeScreenOnly(strict)) end
                 end
                 while victim and alive(victim) and handle.Parent do
+                    if ready(record) and (not State.CanThrowKnife or State.CanThrowKnife()) and (not canRelease or canRelease())
+                        and (not chargedTarget or chargedTarget.Character==chargedCharacter)
+                        and State.ThrowContact(record,handle,victim,magic) then break end
                     local plan=State.KnifeShotLine(record,handle.CFrame,victim,10)
                     if not State.HoldForSureShot(record,plan and plan.Coverage) then break end
                     task.wait(.04)
@@ -28432,9 +28447,32 @@ connect(UIS.InputBegan, function(input, processed)
         startThrow(record)
     end
 end)
+-- The server counts a contact of the knife in your hand at any distance. A throw reports one as it leaves, so a target who
+-- turns, jumps or stops after that has been hit already; the blade only follows. With magic throw off the way from your
+-- knife to them has to be clear.
+function State.ThrowContact(record, handle, target, magic)
+    local char=target and target.Character
+    if not char or not alive(target) or State.IsPlayerExcluded(target)
+        or not State.IsCombatTarget("Knife",target) then return false end
+    local events=record.Item:FindFirstChild("Events")
+    local touched=events and events:FindFirstChild("HandleTouched")
+    if not touched or not touched:IsA("RemoteEvent") then return false end
+    for _,name in ipairs({"UpperTorso","Torso","Head","LowerTorso","LeftUpperArm","RightUpperArm","Left Arm","Right Arm"}) do
+        local part=char:FindFirstChild(name)
+        if part and (magic or (State.Config.UnlimitedCombatRange
+            or (part.Position-handle.Position).Magnitude<=State.Config.MaxRange)
+            and clearPath(handle.Position,part.Position,char)) then
+            touched:FireServer(part)
+            State.Stats.StabContactReports+=1
+            State.LastStabContact={Target=target.Name,Part=name,Source="Throw",RemoteSent=true,DamageConfirmed=false}
+            return true
+        end
+    end
+    return false
+end
 -- Called during a trick on Y. Takes whoever you look at most among the opponents with a clear line to you, on screen or
 -- not. With magic on it takes the nearest one, walls or not.
-function State.TrickTarget(kind,magic)
+function State.TrickTarget(kind,magic,onScreen)
     if magic then return State.NearestOpponent and State.NearestOpponent(kind) end
     local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
     local camera=workspace.CurrentCamera
@@ -28443,6 +28481,7 @@ function State.TrickTarget(kind,magic)
     for _,other in ipairs(Players:GetPlayers()) do
         local part=other~=player and alive(other) and other.Character:FindFirstChild("HumanoidRootPart")
         if part and not State.IsPlayerExcluded(other) and State.IsCombatTarget(kind,other)
+            and (not onScreen or select(2,camera:WorldToViewportPoint(part.Position)))
             and clearPath(root.Position,part.Position,other.Character) then
             local facing=camera.CFrame.LookVector:Dot((part.Position-camera.CFrame.Position).Unit)
             if not best or facing>bestFacing then best,bestFacing=other,facing end
@@ -28926,6 +28965,7 @@ local function visualCharacterReady(p)
     local anchor=char and (char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Head")
         or char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso"))
     return char and char:IsDescendantOf(workspace) and hum and hum.Health>0 and anchor~=nil and State.GameContext.Visible(p)
+        and not State.GameContext.Teammate(player,p)
 end
 local function visualRoleFor(p)
     local role=roleFor(p)
@@ -32144,6 +32184,7 @@ local installKillAura=function(C)
         return n and n>=1 and n<=1000 and n or nil
     end
     State.Config.KillAuraRange=range(State.Config.KillAuraRange) or 1000
+    State.Config.TeamAuraRange=range(State.Config.TeamAuraRange) or 30
     if State.Config.KillAuraTargetMode~="Selected player only" then State.Config.KillAuraTargetMode="All eligible" end
     local function refresh()
         if State.MobileUI and State.MobileUI.Refresh then pcall(State.MobileUI.Refresh) end
@@ -32156,6 +32197,12 @@ local installKillAura=function(C)
         local n=range(value)
         if not n then return false,"Aura range must be between 1 and 1000 studs" end
         State.Config.KillAuraRange=n
+        return true,n
+    end
+    function State.SetTeamAuraRange(value)
+        local n=range(value)
+        if not n then return false,"Aura range must be between 1 and 1000 studs" end
+        State.Config.TeamAuraRange=n
         return true,n
     end
     function State.SetKillAuraTargetMode(value)
@@ -32181,6 +32228,7 @@ local installKillAura=function(C)
         if not aura.Enabled then
             if State.StopAutoAttack then State.StopAutoAttack("Stopped for kill aura") end
             aura.Enabled,nextAt=true,0
+            aura.TeamSeen=C.TeamRound() and clock() or nil
             aura.Status=C.CanUseWeapon("Knife") and "Kill aura on" or "Kill aura on, waiting until you have the knife"
         end
         State.Config.KillAura=true
@@ -32190,6 +32238,7 @@ local installKillAura=function(C)
     local function targets(own)
         local found={}
         local selected=not batch.Active and State.Config.KillAuraTargetMode=="Selected player only"
+        local reach=C.TeamRound() and State.Config.TeamAuraRange or State.Config.KillAuraRange
         for _,p in ipairs(C.Players:GetPlayers()) do
             if p~=player and (not selected or State.PlayerActions and p.UserId==State.PlayerActions.SelectedId)
                 and not State.IsPlayerExcluded(p) and C.IsAlive(p) and not C.IsEliminated(p) and C.IsTarget("Knife",p) then
@@ -32197,7 +32246,7 @@ local installKillAura=function(C)
                 local root=char and char:FindFirstChild("HumanoidRootPart")
                 local part=char and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or root)
                 local distance=root and part and (root.Position-own.Position).Magnitude
-                if distance and (batch.Active or distance<=State.Config.KillAuraRange) then
+                if distance and (batch.Active or distance<=reach) then
                     table.insert(found,{Player=p,Character=char,Part=part,Distance=distance})
                 end
             end
@@ -32243,6 +32292,16 @@ local installKillAura=function(C)
         settle(now)
         if now<nextAt then return end
         nextAt=now+.1
+        if C.TeamRound() then
+            -- With a knife in every hand, an aura left on from an earlier round would end this one at once.
+            local fresh=now-(aura.TeamSeen or -math.huge)>5
+            aura.TeamSeen=now
+            if fresh and aura.Enabled and not batch.Active then
+                State.StopKillAura("Kill aura is off for this team round. Turn it on when you want it.")
+                if C.Notify then C.Notify(aura.Status) end
+                return
+            end
+        end
         local char=player.Character
         local own=char and char:FindFirstChild("HumanoidRootPart")
         if not own or not C.IsAlive(player) then say("Waiting for your character"); return end
@@ -32328,6 +32387,8 @@ end
 installKillAura({State=State,Player=player,Players=Players,RunService=RunService,Connect=connect,
     RoundEnd=RS.Remotes.Gameplay.RoundEndFade.OnClientEvent,
     IsAlive=alive,EquippedWeapon=equippedWeapon,CanUseWeapon=State.CanUseCombatWeapon,IsTarget=State.IsCombatTarget,
+    TeamRound=State.GameContext.TeamRound,
+    Notify=function(message) if State.MobileUI and State.MobileUI.Toast then State.MobileUI.Toast(message,"info",true) end end,
     IsEliminated=function(p)
         local data=dataFor(p)
         return data and (data.Dead==true or data.Killed==true) or false
@@ -34201,7 +34262,7 @@ local installTriggerbot=function(C)
         reset(message or "Off")
         return true
     end
-    local function recordGunScan(started)
+    local function recordGunScan(started,record)
         local elapsed=math.clamp((scanClock()-started)*1000,0,500)
         bot.LastScanMs,bot.ScanMsTotal=elapsed,bot.ScanMsTotal+elapsed
         bot.TimedScans+=1
@@ -34211,7 +34272,9 @@ local installTriggerbot=function(C)
         -- A slow miss can cost several render frames (45 ms observed live).
         -- Rate-limit only repeated expensive automatic scans, not manual
         -- clicks, inexpensive scans or the gun's normal 1.5-second cooldown.
-        bot.NextGunScanAt=elapsed>=8 and clock()+math.clamp(elapsed*.003,.035,.12) or nil
+        -- A held shot waits for the target's next move; asking 25 times a second is as good as every frame.
+        local held=record.HoldSince and clock()-record.HoldSince<1.5
+        bot.NextGunScanAt=(elapsed>=8 or held) and clock()+math.clamp(elapsed*.003,held and .04 or .035,.12) or nil
     end
     function bot.Step()
         if not State.Running or not (State.Config.Triggerbot or State.Config.KnifeTriggerbot) then
@@ -34295,7 +34358,7 @@ local installTriggerbot=function(C)
                 or State.Config.GunTriggerMode=="Expanded hitbox") then
                 preferred,virtual=C.CrosshairTarget()
                 if not preferred then
-                    recordGunScan(scanStarted)
+                    recordGunScan(scanStarted,record)
                     bot.GunRejection=reject(item,now)
                     reset(State.Config.GunTriggerMode=="Expanded hitbox"
                         and "No exposed opponent inside the virtual hitbox margin"
@@ -34306,7 +34369,7 @@ local installTriggerbot=function(C)
             local sent
             if direct then sent=C.SendGun(record,direct,true,false,true)
             else sent=C.SendGun(record,preferred,preferred~=nil,true) end
-            recordGunScan(scanStarted)
+            recordGunScan(scanStarted,record)
             if virtual then bot.VirtualHitboxAcquisitions+=1 end
             if sent==true then
                 bot.GunRejection=nil
@@ -34918,7 +34981,7 @@ installSpotShuttle({State=State,Input=UIS.InputBegan,Heartbeat=RunService.Heartb
 end
 
 do
--- Camera-only lock to the mode's eligible gun opponent. Never fires a weapon,
+-- Camera-only lock to an opponent of the weapon in your hand. Never fires a weapon,
 -- changes native camera type, moves the mouse or turns the character.
 local installGunCameraLock=function(C)
     local State,player=C.State,C.Player
@@ -34944,7 +35007,7 @@ local installGunCameraLock=function(C)
             return false,"Camera lock is unavailable in this game mode"
         end
         if not C.Alive(player) then return false,"Wait for an active round" end
-        if not C.HasGun() then return false,"Equip a gun usable by your role / team" end
+        if not C.Weapon() then return false,"Equip a gun or knife usable by your role / team" end
         return true
     end
     local function targetPoint(char,cameraOrigin,requireScreen,camera,radius,gunOrigin)
@@ -34989,7 +35052,7 @@ local installGunCameraLock=function(C)
     end
     local function validTarget(target,char)
         return target and target~=player and target.Character==char and C.Alive(target)
-            and not State.IsPlayerExcluded(target) and C.IsTarget("Gun",target)
+            and not State.IsPlayerExcluded(target) and C.IsTarget(C.Weapon(),target)
     end
     local function acquire(camera)
         local view=camera.ViewportSize
@@ -35137,14 +35200,13 @@ installGunCameraLock({State=State,Player=player,Players=Players,
     Camera=function() return workspace.CurrentCamera end,
     Mode=function() return State.GameContext.Mode() end,
     InputMode=function() return detectInputMode(UIS) end,
-    HasGun=function()
+    Weapon=function()
         local item,kind=equippedWeapon()
-        return item~=nil and kind=="Gun" and item.Parent==player.Character
-            and State.CanUseCombatWeapon("Gun")
+        return item~=nil and item.Parent==player.Character and State.CanUseCombatWeapon(kind) and kind or nil
     end,
     GunOrigin=function()
         local item,kind=equippedWeapon()
-        return kind=="Gun" and shotOrigin("Gun",item) or nil
+        return item and shotOrigin(kind,item) or nil
     end,
     Alive=alive,IsTarget=State.IsCombatTarget,
     IsGhostMurderer=State.IsGhostMurderer,GunBodyEligible=State.GunTargetBodyEligible,
@@ -36425,7 +36487,7 @@ local createMobileUI = function(C)
     end
     option(combat, "Gun aim", "MagicBullet", "Assists shots at eligible opponents in the current game mode.")
     option(combat, "Sure shot", "SureShot",
-        "ON by default. Gun and knife aim start beside the target, on the line that covers most of their possible moves. A click may wait up to half a second for the target to commit. Hits are not guaranteed.")
+        "ON by default. A throw also reports the hit as it leaves your hand. Gun aim starts beside the target, on the line that covers most of their moves, and may wait up to a second for a surer moment. Hits are not guaranteed.")
     option(combat, "Follow-up shots", "FollowUpShots",
         "ON by default. If the target survives your shot or throw, the next one goes out by itself as soon as the weapon is ready, two more at most. Stabbing or putting the weapon away stops it.")
     option(combat, "Hybrid Magic Bullet raycast", "HybridGunRaycast",
@@ -36472,7 +36534,7 @@ local createMobileUI = function(C)
         end})}
     option(combat,"Show gun trigger FOV","ShowGunTriggerFOV",
         "Show a passive acquisition circle following the same cursor or center that the gun assist uses. Disabled for crosshair-ray and full-screen modes.")
-    combat:Button({Title="Lock camera on opponent (;)",Desc="Press ; while holding a gun to track a visible eligible enemy: Murderer, opposite Duel team, or assigned target depending on mode. Press again to release. Manual assisted shots honor this lock; camera tracking does not auto-fire.",
+    combat:Button({Title="Lock camera on opponent (;)",Desc="Press ; while holding a gun or knife to track a visible eligible enemy: Murderer, opposite Duel team, or assigned target depending on mode. Press again to release. Manual assisted shots honor this lock; camera tracking does not auto-fire.",
         Callback=function()
             suppressInput()
             local ok,message=State.ToggleGunCameraLock(true)
@@ -36592,6 +36654,11 @@ local createMobileUI = function(C)
             Step=1,Value={Min=5,Max=1000,Default=State.Config.KillAuraRange},Callback=function(value)
             if syncing or not State.Running then return end
             State.SetKillAuraRange(value)
+        end})
+        mobile.Sliders.TeamAuraRange=auraOptions:Slider({Title="Aura range in team rounds",Desc="In studs. Snowball Fight and other team modes.",
+            Step=1,Value={Min=5,Max=1000,Default=State.Config.TeamAuraRange},Callback=function(value)
+            if syncing or not State.Running then return end
+            State.SetTeamAuraRange(value)
         end})
     end
     if State.SetTacticalGuide then
