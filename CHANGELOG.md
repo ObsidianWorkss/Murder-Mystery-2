@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.0-rc.127 — 2026-12-27
+
+- **Magic bullet reaches a murderer who hides inside or tightly between solid parts.** Before, it refused with "No locally clear origin around an eligible target". In one recorded round that refusal came 0.67 s before that murderer killed everybody from the lobby.
+- **Sheriff kill aura (L) shoots the moment the server allows it.** One shot too early, which the server ignores, made the aura wait a full reload of 2.35 s. For the first 20 s with a gun it now repeats a shot the server did not answer after 0.4 s.
+- Not tried in a real round yet.
+
 ## 1.0.0-rc.126 — 2026-12-27
 
 - **Sheriff kill aura, key L.** With a gun in your hand or backpack it draws it and shoots the murderer the moment the gun is ready, through walls and at any distance. It switches magic bullet (P) on. Press L again or End to stop. With auto gun pickup on it also shoots as soon as you get the dropped gun. It is always off after loading.

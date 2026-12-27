@@ -126,6 +126,41 @@ for _,shortLead in ipairs({.08,.12,.176}) do
     for _,extra in ipairs({0,.05,.1,.14,.19}) do if hits(late,runner(shortLead+extra)) then kept+=1 end end
     check(kept==5,("aimed %.3f s ahead, a straight runner is hit up to .19 s later (%d of 5)"):format(shortLead,kept))
 end
+-- Somebody in a tight room, and somebody inside a solid block. As in the game, a ray never hits a part it starts in.
+do
+    local function crosses(from,to,low,high)
+        local enter,leave,inside=0,1,true
+        for _,axis in ipairs({"X","Y","Z"}) do
+            local a,d=from[axis],to[axis]-from[axis]
+            if a<low[axis] or a>high[axis] then inside=false end
+            if math.abs(d)<1e-9 then if a<low[axis] or a>high[axis] then return false,inside end
+            else
+                local one,two=(low[axis]-a)/d,(high[axis]-a)/d
+                enter,leave=math.max(enter,math.min(one,two)),math.min(leave,math.max(one,two))
+            end
+        end
+        return enter<=leave,inside
+    end
+    local function world(blocks,enclosed)
+        return function(line)
+            for _,b in ipairs(blocks) do
+                local hit,inside=crosses(line.Origin,line.Point,b[1],b[2])
+                if inside and not enclosed or hit and not inside then return false end
+            end
+            return true
+        end
+    end
+    local spot={{Shift=new(0,0,0),Weight=1}}
+    local far=60
+    local room={{new(1.3,-far,-far),new(far,far,far)},{new(-far,-far,-far),new(-1.3,far,far)},{new(-far,-far,1.3),new(far,far,far)},
+        {new(-far,-far,-far),new(far,far,-1.3)},{new(-far,5.3,-far),new(far,far,far)},{new(-far,-far,-far),new(far,1,far)}}
+    local solid={{new(-far,-far,-far),new(far,far,far)}}
+    for name,blocks in pairs({["a tight room"]=room,["a solid block"]=solid}) do
+        local open=State.PlanShotLine(body(here),spot,{Toward=toward,MaxStuds=12,Gap=4,Clear=world(blocks,false)})
+        local near=State.PlanShotLine(body(here),spot,{Toward=toward,MaxStuds=12,Gap=1.2,Clear=world(blocks,true)})
+        check(not open and near and hits(near,here),"somebody in "..name.." has no open start point, but is hit from right beside them")
+    end
+end
 print(("Shot line tests passed: %d"):format(count))
 -- A thrown blade is checked in steps, one per frame, while they keep running.
 local function thrown(line,phase)

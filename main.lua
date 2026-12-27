@@ -18083,7 +18083,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.126"
+State.Version = "1.0.0-rc.127"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -24737,7 +24737,7 @@ local function ready(record)
         and not (State.ExperimentalInvis and State.ExperimentalInvis.Busy)
         and not State.Invis.Busy
         and record.Item.Parent == player.Character and alive(player) and State.CanUseCombatWeapon(record.Kind)
-        and record.Item:GetAttribute("Disabled") ~= true and not UIS:GetFocusedTextBox()
+        and (record.Item:GetAttribute("Disabled") ~= true or State.EarlyGun==record) and not UIS:GetFocusedTextBox()
 end
 function State.ExcludedPlayerInShotPath(origin, destination)
     for _, other in ipairs(Players:GetPlayers()) do
@@ -25306,7 +25306,7 @@ local function keepInsideWalls(places, base)
     end
 end
 -- Pick the start point AND the aim together, so the line covers the most positions.
-function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, current)
+function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, current, enclosed)
     local char = other and other.Character
     local root = char and char:FindFirstChild("HumanoidRootPart")
     local hum = char and char:FindFirstChildOfClass("Humanoid")
@@ -25339,7 +25339,7 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     keepInsideWalls(places, base)
     local plan = State.PlanShotLine(boxes, places, {Toward = (base - muzzle).Unit, MaxStuds = math.min(maxStuds, 12),
         Drift = kind == "Knife" and (positionAt(lead + .02) - positionAt(math.max(0, lead - .02))) / .04 / speed or nil, DriftAt = 4,
-        Gap = kind == "Knife" and 2.5 or 4, Clear = function(line) return clear(line.Origin, line.Point, line.Finish, char) end})
+        Gap = enclosed and 1.2 or kind == "Knife" and 2.5 or 4, Clear = function(line) return clear(line.Origin, line.Point, line.Finish, char) end})
     if not plan then return nil end
     local along = current and current.Point - current.Origin
     plan.Current = along and along.Magnitude > .01
@@ -25924,7 +25924,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     end
     State.GunSelectionInput={Camera=workspace.CurrentCamera,Anchor=inputAnchor,
         Mode=inputMode,At=os.clock()}
-    if not record.Item.Enabled then return skip("Gun is not ready to fire") end
+    if not record.Item.Enabled and State.EarlyGun~=record then return skip("Gun is not ready to fire") end
     local ownCharacter=player.Character
     local root=ownCharacter and ownCharacter:FindFirstChild("HumanoidRootPart")
     local attachment=root and root:FindFirstChild("GunRaycastAttachment")
@@ -25993,15 +25993,22 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     local smartNormal=State.ShouldUseSmartNormalGun(requestedTrigger,strict)
     local alternateFrame,alternateTarget,alternateName,alternateSolution,alternateMuzzleBlocked
     local planLine
-    function planLine(target,studs,current,anyLine)
+    function planLine(target,studs,current,anyLine,enclosed)
         local plan=State.PlanVirtualShot("Gun",record.Item,target,muzzleFrame.Position,studs,function(from,point,finish,char)
+            -- A ray does not hit the part it starts in, so somebody hiding inside or tightly between solid parts can
+            -- still be reached from right beside them.
+            if enclosed then
+                return clearPath(from,point,char,true,true) and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
+                    and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
+                    and not State.ExcludedPlayerInShotPath(from,finish)
+            end
             return State.ShotStartFree(from,char) and (anyLine or State.BulletLineClean(from,point,char))
                 and (State.Config.TargetSideShot or State.OpenView(from,muzzleFrame.Position,char))
                 and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
                 and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
                 and not State.ExcludedPlayerInShotPath(from,finish)
-        end,current)
+        end,current,enclosed)
         -- Only when every line has something invisible in it, take the best of those.
         if anyLine or plan and plan.Coverage>=.5 then return plan end
         return planLine(target,studs,current,true) or plan
@@ -26010,7 +26017,10 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     local magicTarget=direct or State.Config.TargetSideShot and not sheriffScreenOnly
         and (strict and preferred or State.NearestOpponent and State.NearestOpponent("Gun"))
     local magicPlan=magicTarget and planLine(magicTarget,targetSideEffectiveLimit(State.Config.TargetSideStuds))
-    if direct and not magicPlan then return skip("Shot skipped: no open start point beside the target") end
+    if direct and not magicPlan then
+        magicPlan=planLine(magicTarget,12,nil,true,true)
+        if not magicPlan then return skip("Shot skipped: no open start point beside the target") end
+    end
     if magicPlan and (direct or magicPlan.Coverage>=.5) then
         alternateFrame,alternateTarget,alternateName,alternateSolution=
             magicPlan.Frame,CFrame.new(magicPlan.Point),magicTarget.Name,magicPlan.Solution
@@ -26109,6 +26119,14 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
                 alternateMuzzleBlocked=nil
                 scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedDirectBodyRay=plan.Studs,false,false
                 scan.LineCoverage=plan.Coverage
+            end
+            local close=not alternateFrame and lineTarget and planLine(lineTarget,12,nil,true,true)
+            if close then
+                alternateFrame,alternateTarget,alternateName,alternateSolution=
+                    close.Frame,CFrame.new(close.Point),close.Solution.Player.Name,close.Solution
+                alternateMuzzleBlocked=false
+                scan.SelectedStuds,scan.SelectedOverhead,scan.SelectedDirectBodyRay=close.Studs,false,false
+                scan.LineCoverage,scan.Enclosed=close.Coverage,true
             end
         end
         if alternateFrame then
@@ -26287,7 +26305,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
         end
     end
     -- Recalculate once if the muzzle moved materially while selecting a body point.
-    if player.Character~=ownCharacter or not ready(record) or not record.Item.Enabled then
+    if player.Character~=ownCharacter or not ready(record) or not record.Item.Enabled and State.EarlyGun~=record then
         return skip("Shot cancelled: weapon or character changed")
     end
     if root:FindFirstChild("GunRaycastAttachment")~=attachment then
@@ -26348,7 +26366,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
         or State.IsPlayerExcluded(targetPlayer) or not alive(targetPlayer) or not State.IsCombatTarget("Gun",targetPlayer)) then
         return skip("Shot cancelled: target changed or is protected")
     end
-    if player.Character~=ownCharacter or not ready(record) or not record.Item.Enabled
+    if player.Character~=ownCharacter or not ready(record) or not record.Item.Enabled and State.EarlyGun~=record
         or root:FindFirstChild("GunRaycastAttachment")~=attachment then
         return skip("Shot cancelled: weapon or character changed")
     end
@@ -28635,6 +28653,8 @@ function State.FireTrickshot()
 end
 -- Sheriff kill aura: with a gun in hand or backpack it draws and shoots the nearest opponent (in Classic the murderer) the
 -- moment the gun is ready. Magic bullet comes on with it; with P off again only somebody in the open is shot.
+-- A shot the server ignores does not restart its reload (three recorded rounds), so asking too early costs nothing.
+-- For the first 20 s with a gun an unanswered shot is repeated after .4 s, to catch the moment the fight starts.
 State.SheriffAura={Status="Off",NextTry=0}
 function State.StepSheriffAura()
     local aura,cfg=State.SheriffAura,State.Config
@@ -28659,11 +28679,24 @@ function State.StepSheriffAura()
     if now<aura.NextTry then return end
     if gun.Parent~=char then aura.NextTry=now+.05; hum:EquipTool(gun); syncWeapons(); return end
     local record=State.WeaponHandlers[gun]
-    if not record or not gun.Enabled or record.GunSending then return end
-    if now-record.LastGun<State.GunReload then aura.Status="Reloading"; return end
+    if not record or record.GunSending then return end
+    local answers=State.Stats.GunTargetHits+State.Stats.GunMisses
+    if aura.Gun~=gun then aura.Gun,aura.Since,aura.Answers=gun,now,answers end
+    local early=now-aura.Since<20 and answers==aura.Answers
+    if not early and not gun.Enabled then return end
+    if now-record.LastGun<State.GunReload then
+        if not early or now-record.LastGun<.4 then aura.Status="Reloading"; return end
+        record.LastGun=-math.huge
+    end
     aura.NextTry=now+.08
     aura.Status="Shooting "..target.Name
-    sendGun(record,target,true,false,cfg.TargetSideShot)
+    State.EarlyGun=early and record or nil
+    local ok,sent=pcall(sendGun,record,target,true,false,cfg.TargetSideShot)
+    State.EarlyGun=nil
+    if not ok then
+        cfg.SheriffAura=false; aura.Status="Stopped: "..tostring(sent)
+        error(sent,0)
+    end
 end
 connect(RunService.Heartbeat,State.StepSheriffAura)
 connect(UIS.TouchTapInWorld, function(_, processed)

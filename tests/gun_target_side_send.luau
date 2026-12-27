@@ -478,6 +478,42 @@ State.NearestOpponent=function(kind) return kind=="Gun" and other or nil end
 State.Config.TargetSideShot,aimPoint=true,function() return nil end
 sentCount,last=fire(false)
 check(sentCount==1 and last.Origin.Position==lineStart,"a click with magic bullet on goes straight for the nearest opponent")
+-- A murderer tightly between solid parts: only the start point right beside them gets through.
+local excludedInPath=State.ExcludedPlayerInShotPath
+local asked={}
+State.ShotStartFree=function() return false end
+local tight=true
+clearPath=function(from,to) return not tight or (from-lineStart).Magnitude<.1 or (to-lineStart).Magnitude<.1 end
+State.PlanVirtualShot=function(kind,item,target,muzzle,studs,check,current,enclosed)
+    table.insert(asked,enclosed==true)
+    return check(lineStart,torso.Position,lineEnd,targetChar) and oldPlan(kind,item,target,muzzle,studs,check,current) or nil
+end
+sentCount,last=straight(true)
+check(sentCount==1 and last.Origin.Position==lineStart and asked[#asked] and not asked[1],
+    "the sheriff aura reaches a murderer between solid parts, after trying the open start points")
+tight=false
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position~=lineStart,"a click keeps using the normal search when that finds a start point")
+local oldBounds=workspace.GetPartBoundsInRadius
+workspace.GetPartBoundsInRadius=function() return {torso} end
+tight=true
+sentCount,last=fire(false)
+check(State.LastTargetSideScan.OpenOrigin==0,"between solid parts the normal search finds no start point")
+check(sentCount==1 and last.Origin.Position==lineStart and State.LastTargetSideScan.Enclosed,"and gets to that murderer as well when it does not")
+workspace.GetPartBoundsInRadius=oldBounds
+State.ExcludedPlayerInShotPath=function() return true end
+check(straight(true)==0,"but never through a protected player")
+State.ExcludedPlayerInShotPath=excludedInPath
+table.clear(asked)
+check(straight(false)==0 and not table.find(asked,true),"with magic bullet off it is not even tried")
+State.Config.TargetSideShot=true
+-- The aura may ask before the game shows the gun as ready, nobody else.
+State.ShotStartFree=function() return true end
+item.Enabled=false
+check(straight(true)==0,"a locked gun does not fire")
+State.EarlyGun=record
+check(straight(true)==1,"except for the aura's early shot")
+State.EarlyGun,item.Enabled=nil,true
 State.NearestOpponent,State.PlanVirtualShot,clearPath,State.ShotStartFree=nil,oldPlan,oldClear,oldFree
 State.Config.TargetSideShot=false
 aimPoint=oldAim
