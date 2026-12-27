@@ -29,7 +29,7 @@ local function setup(places,options)
     local char={FindFirstChildOfClass=function() return hum end,FindFirstChild=function() return root end,GetDescendants=function() return {arm} end}
     local marks={Alive=true}
     local player={Character=char,GetAttribute=function(_,k) return marks[k] end}
-    local State={Running=true,Config={CoinFarm=true,CoinFarmSpeed=22}}
+    local State={Running=true,Config={CoinFarm=true,FarmSpeed=options.Speed or 22}}
     installCoinFarm({State=State,Player=player,Workspace=world,Clock=function() return f.Now end,RunService={},Connect=function() end,
         Standable=function(p) return not (f.Solid and f.Solid(p)) end})
     f.State,f.Farm,f.Root,f.Humanoid,f.Arm,f.Coins,f.Marks,f.Bag,f.Top=State,State.CoinFarm,root,hum,arm,list,marks,0,0
@@ -56,6 +56,10 @@ f.Run(6)
 check(f.Bag==3 and f.Farm.Collected==3,"every coin is fetched")
 check(f.Top<=22.5,("it never moves faster than the chosen speed (%.1f)"):format(f.Top))
 check(f.Farm.Status=="On, waiting for coins" and f.Humanoid.PlatformStand==false,"without coins you can walk again")
+f=setup({new(60,3,0),new(60,3,60),new(0,3,60)},{Speed=100}); f.Run(2)
+check(f.Bag==3 and f.Top>95 and f.Top<=101,("at 100 it fetches the same coins much faster and stops on each one (%.0f)"):format(f.Top))
+f=setup({new(400,3,0)},{Speed=5000}); f.Run(1)
+check(f.Top<=201,("no setting goes past 200 (%.0f)"):format(f.Top))
 f=setup({new(60,3,0)}); f.Run(1)
 check(f.Humanoid.PlatformStand==true and f.Farm.Status:find("Collecting",1,true)==1 and f.Arm.CanCollide==false,"while gliding the body passes through walls")
 f.State.Config.CoinFarm=false; f.Farm.Step(1/60)
@@ -77,6 +81,6 @@ f=setup({new(60,3,0)}); f.Run(.5); f.State.Fling={Active=true}; f.Farm.Step(1/60
 check(f.Humanoid.PlatformStand==false and f.Farm.Status=="Paused while you fling","it makes room for a fling")
 f=setup({new(60,3,0)}); f.Run(.5); f.NoMap=true; f.Run(1.2)
 check(f.Humanoid.PlatformStand==false and f.Farm.Status=="On, waiting for coins","when the map leaves the body is free")
-f=setup({new(60,3,0)}); f.Run(.5); f.State.Config.CoinFarmSpeed="x"; f.Farm.Step(1/60)
+f=setup({new(60,3,0)}); f.Run(.5); f.State.Config.FarmSpeed="x"; f.Farm.Step(1/60)
 check(f.State.Config.CoinFarm==false and f.Farm.Status:find("Autofarm stopped",1,true)==1 and f.Humanoid.PlatformStand==false,"an error stops it and says why")
 print(("Coin autofarm tests passed: %d"):format(count))

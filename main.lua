@@ -17767,7 +17767,7 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
-        CoinFarm = false, CoinFarmSpeed = 22,
+        CoinFarm = false, FarmSpeed = 100,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
@@ -18083,7 +18083,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.123"
+State.Version = "1.0.0-rc.125"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -33910,7 +33910,7 @@ installAntiFling({State=State,Players=Players,Player=player,RunService=RunServic
 end
 
 do
--- Coin autofarm: glides from coin to coin at running pace, through walls. It only holds your body while there is a coin
+-- Coin autofarm: glides from coin to coin, through walls. It only holds your body while there is a coin
 -- to fetch; switched off, paused or without coins you walk normally again, never left inside a wall.
 local installCoinFarm=function(C)
     local State,player,world=C.State,C.Player,C.Workspace
@@ -34000,7 +34000,7 @@ local installCoinFarm=function(C)
         hum.PlatformStand=true
         local way=target.Position-root.Position
         local distance=way.Magnitude
-        local step=math.min(distance,math.clamp(cfg.CoinFarmSpeed,16,30)*math.min(dt,.1))
+        local step=math.min(distance,math.clamp(cfg.FarmSpeed,16,200)*math.min(dt,.1))
         if distance>.01 then root.CFrame+=way/distance*step end
         root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
         if distance-step<=.5 then
@@ -37070,7 +37070,7 @@ local createMobileUI = function(C)
         slider("Fly speed","FlySpeed",16,120)
         if State.CoinFarm then
             option(motion,"Coin autofarm","CoinFarm","Glides to every coin and collects it. Press C to start or stop.")
-            slider("Autofarm speed","CoinFarmSpeed",16,30)
+            slider("Autofarm speed","FarmSpeed",16,200)
             mobile.CoinFarmStatus=motion:Paragraph({Title="Coin autofarm",Desc=State.CoinFarm.Status})
         end
         mobile.MovementStatus=motion:Paragraph({Title="Status",Desc=State.Movement and State.Movement.Status or "Off"})

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.125 — 2026-12-27
+
+- **Coin autofarm is faster:** 100 studs/s instead of 22. The slider in the Movement menu now goes from 16 to 200.
+- Not tried at this speed in a real round yet.
+
 ## 1.0.0-rc.123 — 2026-12-27
 
 - **Coin bots and gliding players are led like everybody else.** They move their body directly, so the game reports speed 0 for them, and the script aimed as if they stood still. In one live server this was 6 of 8 players, five of them travelling at 17 to 22 studs/s. The sixth hopped along at about 90. Their speed now comes from how far they travelled in the last fifth of a second. In 1,875 comparisons on those players the old aim was 2.8 studs off after 0.12 s and this method 0.5.
