@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.126 — 2026-12-27
+
+- **Sheriff kill aura, key L.** With a gun in your hand or backpack it draws it and shoots the murderer the moment the gun is ready, through walls and at any distance. It switches magic bullet (P) on. Press L again or End to stop. With auto gun pickup on it also shoots as soon as you get the dropped gun. It is always off after loading.
+- Not tried in a real round yet.
+
 ## 1.0.0-rc.125 — 2026-12-27
 
 - **Coin autofarm is faster:** 100 studs/s instead of 22. The slider in the Movement menu now goes from 16 to 200.

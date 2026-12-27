@@ -17767,7 +17767,7 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
-        CoinFarm = false, FarmSpeed = 100,
+        SheriffAura = false, CoinFarm = false, FarmSpeed = 100,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
@@ -17856,7 +17856,7 @@ local installSettings=function(C)
     local folder,path="MM2Universal","MM2Universal/settings.json"
     local canRead=type(C.ReadFile)=="function" and type(C.IsFile)=="function"
     local canWrite=type(C.WriteFile)=="function" and type(C.MakeFolder)=="function" and type(C.IsFolder)=="function"
-    local unsaved={Ping=true,MapVoteRepeat=true,StreamerMode=true,CoinFarm=true} -- measured/session-only actions
+    local unsaved={Ping=true,MapVoteRepeat=true,StreamerMode=true,CoinFarm=true,SheriffAura=true} -- measured/session-only actions
     local function copy(value)
         if type(value)~="table" then return value end
         local out={}
@@ -18083,7 +18083,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.125"
+State.Version = "1.0.0-rc.126"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -28633,6 +28633,39 @@ function State.FireTrickshot()
     if gun then return sendGun(record,target,true,false,magic)==true and "shot" or nil end
     return startThrow(record,target,true,nil,magic) and "knife thrown" or nil
 end
+-- Sheriff kill aura: with a gun in hand or backpack it draws and shoots the nearest opponent (in Classic the murderer) the
+-- moment the gun is ready. Magic bullet comes on with it; with P off again only somebody in the open is shot.
+State.SheriffAura={Status="Off",NextTry=0}
+function State.StepSheriffAura()
+    local aura,cfg=State.SheriffAura,State.Config
+    if not State.Running then return end
+    if not cfg.SheriffAura then aura.Was,aura.Status=nil,"Off"; return end
+    if not aura.Was then
+        aura.Was=true
+        if not cfg.TargetSideShot then
+            if State.MobileUI and State.MobileUI.SetOption then State.MobileUI.SetOption("TargetSideShot",true)
+            else cfg.TargetSideShot=true end
+        end
+    end
+    local char=player.Character
+    local hum=char and char:FindFirstChildOfClass("Humanoid")
+    if not hum or hum.Health<=0 then aura.Status="On, waiting for a round"; return end
+    local bag=player:FindFirstChildOfClass("Backpack")
+    local gun=char:FindFirstChild("Gun") or bag and bag:FindFirstChild("Gun")
+    if not gun then aura.Status="On, waiting for a gun"; return end
+    local target=State.NearestOpponent and State.NearestOpponent("Gun")
+    if not target then aura.Status="On, no target"; return end
+    local now=os.clock()
+    if now<aura.NextTry then return end
+    if gun.Parent~=char then aura.NextTry=now+.05; hum:EquipTool(gun); syncWeapons(); return end
+    local record=State.WeaponHandlers[gun]
+    if not record or not gun.Enabled or record.GunSending then return end
+    if now-record.LastGun<State.GunReload then aura.Status="Reloading"; return end
+    aura.NextTry=now+.08
+    aura.Status="Shooting "..target.Name
+    sendGun(record,target,true,false,cfg.TargetSideShot)
+end
+connect(RunService.Heartbeat,State.StepSheriffAura)
 connect(UIS.TouchTapInWorld, function(_, processed)
     if processed or mobileBlocked() then return end
     local item = equippedWeapon()
@@ -32562,6 +32595,7 @@ local installEmergencyStop = function(C)
             local ok,message=State.StopKillAura("Emergency stop")
             if ok==false then error(message or "Aura cleanup failed") end
         end end)
+        run("sheriff kill aura",function() State.Config.SheriffAura=false end)
         run("coin autofarm",function() if State.StopCoinFarm then State.StopCoinFarm() end end)
         run("auto attack",function() if State.StopAutoAttack then State.StopAutoAttack("Emergency stop") end end)
         run("triggerbot",function() if State.StopTriggerbot then State.StopTriggerbot("Emergency stop") end end)
@@ -36046,6 +36080,7 @@ local installKeybinds=function(C)
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
         {Id="Noclip",Title="Noclip",Default="N",Run=function() return flip("Noclip") end},
+        {Id="SheriffAura",Title="Sheriff kill aura",Default="L",Group="Combat",Run=function() return toggle("SheriffAura") end},
         {Id="CoinFarm",Title="Coin autofarm",Default="C",Group="Movement",Run=function() return toggle("CoinFarm") end},
         {Id="SpeedBoost",Title="Speed boost",Default="G",Run=function() return flip("SpeedBoost") end},
         {Id="JumpBoost",Title="Jump boost",Default="None",Run=function() return flip("JumpBoost") end},

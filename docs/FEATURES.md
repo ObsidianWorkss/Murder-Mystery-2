@@ -169,6 +169,7 @@ Settings are saved automatically to `MM2Universal/settings.json` in your executo
 | Aim assist / Gun aim / Invisibility / Hitbox extension | F6 / F7 / F8 / F10 |
 | Fly / Noclip / Speed boost / Infinite jump | F / N / G / J |
 | Coin autofarm (start and stop) | C |
+| Sheriff kill aura | L |
 | Kill aura / Player ESP / X-ray | K / V / X |
 | Universal triggerbot (gun + knife) | T |
 | Open menu / Emergency stop | Right Shift / End |
