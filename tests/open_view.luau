@@ -144,4 +144,14 @@ clear()
 check(State.ShotStopText(vec(0,0,0),vec(0,0,-10),vec(0,0,-4))==", 6.0 studs before them","an obstacle in front of the target is reported as one")
 check(State.ShotStopText(vec(0,0,0),vec(0,0,-10),vec(0,0,-30))==", 20.0 studs past their position","a bullet that passed them is not blamed on the wall behind")
 check(State.ShotStopText(vec(0,0,0),vec(0,0,-10),nil)=="","without an end point nothing is claimed")
+do
+    local part={ClassName="Part",Name="UpperTorso"}
+    local shot={LeadTime=.079,Origin=vec(86,0,0),BodyPoint=vec(40.2,0,0),Velocity=vec(17,0,0)}
+    local text=State.ShotTimingText(shot,vec(45.3,0,0),part,true,.063)
+    check(text:find("aimed 0.079 s ahead",1,true) and text:find("real delay",1,true),"a hit on somebody running along the bullet shows the real delay: "..text)
+    check(not State.ShotTimingText(shot,vec(20,0,0),part,false,.063):find("real delay",1,true),"a miss never claims a real delay")
+    shot.Velocity=vec(0,0,17)
+    check(not State.ShotTimingText(shot,vec(40.7,0,0),part,true,.063):find("real delay",1,true),"a sideways runner does not show a delay")
+    check(State.ShotTimingText({},vec(1,0,0),part,true,.063)=="","without a lead nothing is written")
+end
 print(("Plain view checks passed: %d"):format(passed))

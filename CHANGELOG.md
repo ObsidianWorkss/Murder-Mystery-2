@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.122 — 2026-12-27
+
+- **Cover beside the target no longer ends the search for a start point.** The script tried its 14 best lines, which mostly come from one side, and gave up when that side was blocked. In a live server this happened for 2 of 10 targets that had 28 and 53 of 72 other sides open. It now moves on to the other sides. In tests with cover on the best side it finds a line in 48 of 48 cases, 31 of 48 before.
+- **Gun shots prepare for a later arrival.** One recorded hit met its target 0.27 s after the shot although the script aimed 0.08 s ahead. Lines are now also compared for arriving 0.14 and 0.19 s later than expected, so a start point along the way somebody runs is preferred.
+- **Saved rounds record the timing of every gun shot the server answers:** how far ahead it aimed, how fast the answer came and, when a hit shows it, the real delay.
+- How far ahead a shot aims is unchanged. One measured hit is not enough to change it.
+- Not tried in a real round yet.
+
 ## 1.0.0-rc.121 — 2026-12-27
 
 - **Gun shots use the start point beside the target again.** What the target wears or holds counted as an obstacle, so the search for a start point threw out nearly every line and the shot left from your gun across the whole distance. On real characters it was used in 0 of 72 tries before and in 25 of 72 now; the rest keep the line from the gun. In the recorded rounds all 27 bullets that met a target's hat, hair or held item were kills.

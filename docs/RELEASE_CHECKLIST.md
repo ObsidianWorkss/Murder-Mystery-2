@@ -1,6 +1,13 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.121**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.122**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Cover beside the target and late shots (rc.122)
+
+- [x] Runners at three speeds with cover on the best side: a line in 48 of 48 test cases, 31 of 48 before.
+- [x] A straight runner stays on the line when the server judges the shot up to 0.19 s later than expected.
+- [ ] Real delays from saved rounds ("Gun timing" events), then decide whether every shot should aim further ahead.
+- [ ] Hits in real rounds.
 
 ## Easy targets (rc.121)
 

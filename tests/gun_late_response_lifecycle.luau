@@ -16,6 +16,7 @@ local State={
     MatchGunFeedback=function() return 1,"Heuristic" end,
     RecordGunResponseLatency=function() end,
     ClassifyGunServerHit=function() return "NoReportedHit" end,
+    ShotTimingText=function() return "" end,
 }
 local gunFired={OnClientEvent={}}
 function gunFired:IsA(kind) return kind=="RemoteEvent" end

@@ -90,6 +90,42 @@ check(refused==nil,"no shot is planned when every line is blocked")
 local tested=0
 local second=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function() tested+=1; return tested==3 end})
 check(second~=nil and tested==3,"a blocked line falls through to the next best one")
+-- The best lines all come from one side. With a wall there, the other sides must still be looked at.
+local first=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10})
+local blockedSide=(first.Finish-first.Origin).Unit
+local whole=body(here); State.PrepareShotBoxes(whole,places)
+for _,open in ipairs({.6,.2,-.2,-.6}) do
+    local other=State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function(line)
+        return (line.Finish-line.Origin).Unit:Dot(blockedSide)<open end})
+    check(other~=nil and hits(other,runner(lead)),("cover on the best side, open only past %.1f: another side is used"):format(open))
+    check(other~=nil and other.Coverage>=State.ShotLineCoverage(other.Origin,other.Finish,whole,places)-.001,
+        ("open only past %.1f: that side is scored in full"):format(open))
+end
+-- Seen in a live server: 14 lines tried, all from nearly the same side and all blocked, with other sides wide open.
+local cases,found=0,0
+for _,speed in ipairs({7,16,23}) do for _,shortLead in ipairs({.08,.176}) do
+    local function fast(t) return new(speed*t,3,0) end
+    local spots=State.ShotHypotheses(fast,here,shortLead,1,G,true,16)
+    for turn=0,7 do
+        local from=new(math.cos(turn*math.pi/4),0,math.sin(turn*math.pi/4))
+        local best=State.PlanShotLine(body(here),spots,{Toward=from,MaxStuds=10})
+        local side=(best.Finish-best.Origin).Unit
+        cases+=1
+        if State.PlanShotLine(body(here),spots,{Toward=from,MaxStuds=10,Clear=function(line)
+            return (line.Finish-line.Origin).Unit:Dot(side)<.5 end}) then found+=1 end
+    end
+end end
+check(found==cases,("runners with cover on the best side still get a line (%d of %d)"):format(found,cases))
+local asked=0
+State.PlanShotLine(body(here),places,{Toward=toward,MaxStuds=10,Clear=function() asked+=1; return false end})
+check(asked>14 and asked<=40,("a target behind cover on every side costs a limited number of checks (%d)"):format(asked))
+-- The server can judge a gun shot much later than expected. Somebody running straight must still be on the line.
+for _,shortLead in ipairs({.08,.12,.176}) do
+    local late=State.PlanShotLine(body(here),State.ShotHypotheses(runner,here,shortLead,1,G,true,16,{.14,.19}),{Toward=toward,MaxStuds=10})
+    local kept=0
+    for _,extra in ipairs({0,.05,.1,.14,.19}) do if hits(late,runner(shortLead+extra)) then kept+=1 end end
+    check(kept==5,("aimed %.3f s ahead, a straight runner is hit up to .19 s later (%d of 5)"):format(shortLead,kept))
+end
 print(("Shot line tests passed: %d"):format(count))
 -- A thrown blade is checked in steps, one per frame, while they keep running.
 local function thrown(line,phase)

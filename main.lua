@@ -18082,7 +18082,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.121"
+State.Version = "1.0.0-rc.122"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -20750,6 +20750,7 @@ local function observeScriptState(now)
         recorder.LastGunShot=gun
         pushEvent("Gun feedback",gun.Target or player.Name,
             ("From %s: %s"):format(player.Name,gun.Message or "Gun response"),now)
+        if (gun.Timing or "")~="" then pushEvent("Gun timing",gun.Target or player.Name,gun.Timing,now) end
     end
     local request=State.LastRequest
     if request and recorder.LastRequest~=request then
@@ -21447,6 +21448,23 @@ function State.ShotStopText(origin,body,endpoint)
     if way.Magnitude<.01 then return "" end
     local past=(endpoint-origin):Dot(way.Unit)-way.Magnitude
     return past<-1.5 and (", %.1f studs before them"):format(-past) or (", %.1f studs past their position"):format(past)
+end
+-- For the saved round log only: how far ahead the shot aimed, how fast the answer came, and for a hit on somebody moving
+-- along the bullet's path, how long after the click they really were where the server's bullet met them.
+function State.ShotTimingText(pending,endpoint,hitPart,hitTarget,response)
+    if type(pending.LeadTime)~="number" or type(response)~="number" then return "" end
+    local text=("aimed %.3f s ahead, answer after %.3f s"):format(pending.LeadTime,response)
+    local origin,body,velocity=pending.Origin,pending.BodyPoint,pending.Velocity
+    if typeof(origin)=="Vector3" and typeof(body)=="Vector3" and typeof(velocity)=="Vector3" and typeof(endpoint)=="Vector3"
+        and (endpoint-origin).Magnitude>.1 then
+        local direction=(endpoint-origin).Unit
+        local along=velocity:Dot(direction)
+        if hitTarget and typeof(hitPart)=="Instance" and (hitPart.Name:find("Torso$") or hitPart.Name=="Head") and math.abs(along)>=8 then
+            text..=(", real delay %.3f s"):format(((endpoint-body):Dot(direction)+.55)/along)
+        end
+        text..=(", %.0f studs/s of %.0f along the bullet"):format(along,velocity.Magnitude)
+    end
+    return text
 end
 function State.ClassifyGunServerHit(hitPart,targetChar)
     if isDirectBodyHit(hitPart,targetChar) then return "TargetHit" end
@@ -24409,6 +24427,7 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         State.LastGunFeedback = {Target = pending.Target and pending.Target.Name,
             TargetHit = hitTarget, Correlation = correlation, ShotId = pending.ShotId, Endpoint = endpoint, HitPart = typeof(hitPart) == "Instance" and hitPart.Name or nil,
             SentAt = pending.SentAt,UpdatedAt=now,
+            Timing=State.ShotTimingText(pending,endpoint,hitPart,hitTarget,responseTime),
             ActualHitPlayer=otherHitPlayer and otherHitPlayer.Name,
             Message = hitTarget and "Reported ray hit target (heuristic match)"
                 or pending.Target and (otherHitPlayer and ("Reported ray struck "..otherHitPlayer.Name..
@@ -24876,7 +24895,7 @@ do
 -- One shot, many positions. The server judges a shot against where the target is by then, and nobody can know
 -- which way they turn in between. So list every place they could be (early, late, stopped, reversed, strafed,
 -- jumped) and pick the one line that passes through the most of them.
-function State.ShotHypotheses(positionAt, base, lead, late, gravity, grounded, walkSpeed)
+function State.ShotHypotheses(positionAt, base, lead, late, gravity, grounded, walkSpeed, delayed)
     local list = {}
     local function add(point, weight)
         if point and point.X == point.X and point.Y == point.Y and point.Z == point.Z then
@@ -24888,6 +24907,8 @@ function State.ShotHypotheses(positionAt, base, lead, late, gravity, grounded, w
     for _, offset in ipairs({{-.03, 2}, {.03, 2}, {-.06, 1.2}, {.06, 1.5}, {.1, 1}}) do
         add(positionAt(math.max(0, lead + offset[1] * late)), offset[2])
     end
+    -- A gun shot can be judged much later than the ping suggests: one recorded hit was .19 s behind the estimate.
+    for _, offset in ipairs(delayed or {}) do add(positionAt(lead + offset), 1) end
     local ahead = positionAt(.05) - base
     local flat = Vector3.new(ahead.X, 0, ahead.Z)
     local moving = flat.Magnitude > .1
@@ -25118,7 +25139,8 @@ function State.PlanShotLine(boxes, hypotheses, options)
             best = math.max(best, coverage)
             table.insert(lines, {Origin = origin, Point = hit, Finish = finish,
                 Coverage = coverage, Timed = timed, Score = coverage - (penalty or 0), Box = box,
-                Moved = drift * (length * at - driftAt)})
+                Moved = drift * (length * at - driftAt), From = origin + drift * driftAt,
+                To = finish - drift * (length - driftAt), Closing = closing})
         end
         return coverage - (penalty or 0)
     end
@@ -25184,8 +25206,23 @@ function State.PlanShotLine(boxes, hypotheses, options)
         end
     end
     table.sort(lines, function(a, b) return a.Score > b.Score end)
-    for index = 1, math.min(#lines, options.Checks or 14) do
-        if not options.Clear or options.Clear(lines[index]) then return lines[index] end
+    -- The best lines mostly come from one side. Once that side is blocked, look at the others instead of giving up.
+    local refused, checks = {}, 0
+    for _, line in ipairs(lines) do
+        local direction, same = (line.Finish - line.Origin).Unit, 0
+        for _, other in ipairs(refused) do if other:Dot(direction) > .93 then same += 1 end end
+        if same < 3 then
+            if not options.Clear or options.Clear(line) then
+                if line.Coverage < best - .25 then -- counting stopped early for this one
+                    local coverage, _, _, timed = State.ShotLineCoverage(line.From, line.To, boxes, hypotheses)
+                    line.Coverage, line.Timed = coverage / (1 + line.Closing), timed
+                end
+                return line
+            end
+            table.insert(refused, direction)
+            checks += 1
+            if checks >= (options.Checks or 40) then break end
+        end
     end
     return nil
 end
@@ -25259,7 +25296,7 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     if type(lead) ~= "number" or type(positionAt) ~= "function" then return nil end
     local gravity, base = workspace.Gravity, body.Position
     local places = State.ShotHypotheses(function(t) return (positionAt(t)) end, base, lead, kind == "Knife" and 1.4 or 1,
-        gravity, not airborne, hum.WalkSpeed)
+        gravity, not airborne, hum.WalkSpeed, kind == "Gun" and {.14, .19} or nil)
     local trail = shotTrails[other]
     if trail and trail.Root == root then
         State.ShotFutures(places, trail, started, lead, kind == "Knife" and 1.4 or 1, gravity,
