@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.0.0-rc.123 — 2026-12-27
+
+- **Coin bots and gliding players are led like everybody else.** They move their body directly, so the game reports speed 0 for them, and the script aimed as if they stood still. In one live server this was 6 of 8 players, five of them travelling at 17 to 22 studs/s. The sixth hopped along at about 90. Their speed now comes from how far they travelled in the last fifth of a second. In 1,875 comparisons on those players the old aim was 2.8 studs off after 0.12 s and this method 0.5.
+- Used by gun aim, knife throws, magic bullet, magic throw and both triggerbots. Players whose speed is reported are aimed at as before.
+- **Fast fliers and faked speeds.** Steady flight up to 200 studs/s is led. Somebody hopping from spot to spot is aimed at where they are, because the next hop cannot be known. A reported speed no player can have is ignored and replaced by real travel.
+- **Coin autofarm, key C.** Glides to every coin through walls at 22 studs/s (16 to 30 in the Movement menu). Press C again to stop; End and unloading stop it too. It lets you walk when there is no coin, the bag is full or the round is over, pauses while you fly, fling, are invisible or run kill all, and never leaves you inside a wall. It is always off after loading.
+- Not tried in a whole real round yet.
+
 ## 1.0.0-rc.122 — 2026-12-27
 
 - **Cover beside the target no longer ends the search for a start point.** The script tried its 14 best lines, which mostly come from one side, and gave up when that side was blocked. In a live server this happened for 2 of 10 targets that had 28 and 53 of 72 other sides open. It now moves on to the other sides. In tests with cover on the best side it finds a line in 48 of 48 cases, 31 of 48 before.

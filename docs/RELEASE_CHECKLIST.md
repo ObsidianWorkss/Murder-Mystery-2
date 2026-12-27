@@ -1,6 +1,15 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.122**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.123**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Gliding players (rc.123)
+
+- [x] Speed from real travel compared on moving players in a live server without firing.
+- [x] Standing, just stopped, teleporting and normally walking players in tests.
+- [ ] Hits on gliding players in real rounds.
+- [x] Faked speeds, steady flight at 90 studs/s and hopping in tests.
+- [x] Coin autofarm in a small test world: start, stop, full bag, coins that do not count, walls, death, round end, fling.
+- [ ] A whole round of coin autofarm in the game.
 
 ## Cover beside the target and late shots (rc.122)
 

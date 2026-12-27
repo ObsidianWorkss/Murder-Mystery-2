@@ -17767,6 +17767,7 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
+        CoinFarm = false, CoinFarmSpeed = 22,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
@@ -17855,7 +17856,7 @@ local installSettings=function(C)
     local folder,path="MM2Universal","MM2Universal/settings.json"
     local canRead=type(C.ReadFile)=="function" and type(C.IsFile)=="function"
     local canWrite=type(C.WriteFile)=="function" and type(C.MakeFolder)=="function" and type(C.IsFolder)=="function"
-    local unsaved={Ping=true,MapVoteRepeat=true,StreamerMode=true} -- measured/session-only actions
+    local unsaved={Ping=true,MapVoteRepeat=true,StreamerMode=true,CoinFarm=true} -- measured/session-only actions
     local function copy(value)
         if type(value)~="table" then return value end
         local out={}
@@ -18082,7 +18083,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.122"
+State.Version = "1.0.0-rc.123"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -18143,7 +18144,7 @@ function State.GetSupportSnapshot()
     local flags = {}
     for _, name in ipairs({"Aim", "MagicBullet", "FollowUpShots", "NativeGunIntercept", "HybridGunRaycast", "ConservativeGun", "KnifeAim", "KnifeFullBodyRaycast", "KnifeAllDirections",
         "RequireClearKnifeTarget", "StabAssist", "StabSweep", "ESP", "AutoKnifeDodge", "KillAura", "Triggerbot", "KnifeTriggerbot", "InsaneTrigger",
-        "SpeedBoost", "JumpBoost", "InfiniteJump", "Noclip", "Fly", "XRay", "AntiFling"}) do
+        "SpeedBoost", "JumpBoost", "InfiniteJump", "Noclip", "Fly", "XRay", "AntiFling", "CoinFarm"}) do
         flags[name] = State.Config[name] == true
     end
     local stats = {}
@@ -22324,7 +22325,39 @@ function State.GetJumpPredictionDiagnostics()
         ModelConfidence=motion.Confidence or 0,
     }
 end
+-- Coin bots and gliding cheats move their body directly: the game reports speed 0 for them while they travel at 20
+-- studs/s, in small pulses. Their travel over the last fifth of a second is the only usable speed.
+function State.GlideVelocity(root)
+    local reported = root.AssemblyLinearVelocity
+    -- Nobody runs past 60 studs/s here. A cheat that reports such a speed is judged by its travel as well.
+    local faked = Vector3.new(reported.X, 0, reported.Z).Magnitude > 60
+    if reported.Magnitude >= 1 and not faked then return nil end
+    local unknown = faked and Vector3.new(0, 0, 0) or nil
+    local other = Players:GetPlayerFromCharacter(root.Parent)
+    local trail = other and State.ShotTrails and State.ShotTrails[other]
+    if not trail or trail.Root ~= root then return unknown end
+    local now, recent = os.clock(), nil
+    for index = #trail, 1, -1 do
+        local entry = trail[index]
+        local age = now - entry.At
+        if age > .35 then return unknown end
+        if not recent and age >= .1 then recent = entry end
+        if age >= .18 then
+            local velocity = (root.Position - entry.Position) / age
+            local speed = velocity.Magnitude
+            if speed < 3 or speed > 200 then return unknown end
+            local lately = (root.Position - recent.Position) / (now - recent.At)
+            -- They have just stopped.
+            if lately.Magnitude < speed * .25 then return unknown end
+            -- Hopping from spot to spot: the next hop cannot be known, so aim where they are. Steady flight is led.
+            if speed > 60 and (lately - velocity).Magnitude > speed * .35 then return unknown end
+            return velocity
+        end
+    end
+    return unknown
+end
 local function motionPredictor(part, root, samplePosition, wallAware, historyOverride)
+    local glide = State.GlideVelocity and State.GlideVelocity(root)
     local hum = root.Parent:FindFirstChildOfClass("Humanoid")
     local cap = math.max(hum and hum.WalkSpeed or 16, 16) * 1.5
     local other = Players:GetPlayerFromCharacter(root.Parent)
@@ -22361,18 +22394,19 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
     local freshKnifeTurn=wallAware=="CeilingOnly"
         and source:find("FreshReportedTurn",1,true)~=nil
     local observedRecord=record
-    if freshKnifeTurn then observedRecord=nil end
+    if glide then velocity, source, airborne = glide, "Glide", false end
+    if freshKnifeTurn or glide then observedRecord=nil end
     local observed = State.ResolveObservedAimMotion(
         observedRecord,velocity,cap,airborne,os.clock(),gravity)
     if freshKnifeTurn then source ..= "+LiveTurn" end
-    velocity,cap = observed.Velocity,observed.Cap
+    velocity,cap = glide or observed.Velocity,observed.Cap
     if observed.Fast then source ..= "+VerifiedFast" end
     if observed.ControlledVertical then source ..= "+ControlledVertical" end
     State.LastAimMotionPolicy = {Fast=observed.Fast,ControlledVertical=observed.ControlledVertical,Cap=cap}
     local ballistic = airborne and not observed.ControlledVertical
     -- Knives need the same turn/brake estimate as guns: disabling map sweeps
     -- must not also disable motion history for thrown projectiles.
-    local model = State.FitHorizontalMotion(velocity, record and record.History, os.clock(), cap)
+    local model = not glide and State.FitHorizontalMotion(velocity, record and record.History, os.clock(), cap)
     if model then
         source ..= "+" .. model.Kind
         State.LastMotionPrediction = {Kind = model.Kind, Confidence = model.Confidence, TurnRate = model.Rate,
@@ -22410,7 +22444,7 @@ local function motionPredictor(part, root, samplePosition, wallAware, historyOve
             end
         end
         local blocked = false
-    if wallAware==true then
+    if wallAware==true and not glide then -- gliders pass through walls
         local rootDesired = point - (partPosition - rootPosition)
         local constrained
         constrained, blocked = constrainGunMotion(rootFrame, rootSize, rootDesired, params)
@@ -25248,7 +25282,7 @@ connect(RunService.Heartbeat, function()
                 trail = {Root = root}
                 shotTrails[other] = trail
             end
-            local velocity = root.AssemblyLinearVelocity
+            local velocity = State.GlideVelocity(root) or root.AssemblyLinearVelocity
             table.insert(trail, {At = now, Position = root.Position, Velocity = velocity,
                 Grounded = math.abs(velocity.Y) < 4 and not State.IsBallisticAimState(hum:GetState())})
             if #trail > 160 then table.remove(trail, 1) end
@@ -25300,7 +25334,7 @@ function State.PlanVirtualShot(kind, item, other, muzzle, maxStuds, clear, curre
     local trail = shotTrails[other]
     if trail and trail.Root == root then
         State.ShotFutures(places, trail, started, lead, kind == "Knife" and 1.4 or 1, gravity,
-            root.AssemblyLinearVelocity, not airborne)
+            State.GlideVelocity(root) or root.AssemblyLinearVelocity, not airborne)
     end
     keepInsideWalls(places, base)
     local plan = State.PlanShotLine(boxes, places, {Toward = (base - muzzle).Unit, MaxStuds = math.min(maxStuds, 12),
@@ -30250,6 +30284,7 @@ function State.Destroy(hotReload)
     if State.StopStyleMove then State.StopStyleMove("Unloaded") end
     if State.StopXRay then State.StopXRay() end
     if State.StopAntiFling then State.StopAntiFling() end
+    if State.StopCoinFarm then State.StopCoinFarm() end
     if State.StopTriggerbot then State.StopTriggerbot("Unloaded") end
     if State.StopGunCameraLock then State.StopGunCameraLock("Unloaded") end
     if State.StopWeaponEquipRecovery then State.StopWeaponEquipRecovery() end
@@ -32527,6 +32562,7 @@ local installEmergencyStop = function(C)
             local ok,message=State.StopKillAura("Emergency stop")
             if ok==false then error(message or "Aura cleanup failed") end
         end end)
+        run("coin autofarm",function() if State.StopCoinFarm then State.StopCoinFarm() end end)
         run("auto attack",function() if State.StopAutoAttack then State.StopAutoAttack("Emergency stop") end end)
         run("triggerbot",function() if State.StopTriggerbot then State.StopTriggerbot("Emergency stop") end end)
         run("camera lock",function() if State.StopGunCameraLock then State.StopGunCameraLock("Emergency stop") end end)
@@ -33871,6 +33907,151 @@ local installAntiFling=function(C)
 end
 
 installAntiFling({State=State,Players=Players,Player=player,RunService=RunService,Connect=connect})
+end
+
+do
+-- Coin autofarm: glides from coin to coin at running pace, through walls. It only holds your body while there is a coin
+-- to fetch; switched off, paused or without coins you walk normally again, never left inside a wall.
+local installCoinFarm=function(C)
+    local State,player,world=C.State,C.Player,C.Workspace
+    local clock=C.Clock or os.clock
+    local cfg=State.Config
+    local farm={Status="Off",Collected=0}
+    State.CoinFarm=farm
+    local container,listedAt,target,arrivedAt=nil,-math.huge,nil,nil
+    local skipped,full,ignored={},{},0
+    local body,safe=nil,nil
+    local function busy()
+        if State.Fling and State.Fling.Active or State.FlingQueue and State.FlingQueue.Active then return "Paused while you fling" end
+        if State.SpotShuttle and State.SpotShuttle.Flight then return "Paused during your own fling spot" end
+        if State.Invis and (State.Invis.Active or State.Invis.Busy) then return "Paused while invisible" end
+        if State.KillAll and State.KillAll.Active then return "Paused during kill all" end
+        if cfg.Fly then return "Paused while you fly" end
+        return nil
+    end
+    local function letGo()
+        local held=body
+        body,target,arrivedAt=nil,nil,nil
+        if not held then return end
+        for part in pairs(held.Solid) do part.CanCollide=true end
+        if not held.Root.Parent then return end
+        held.Humanoid.PlatformStand=held.Stood
+        if held.Humanoid.Health<=0 then return end
+        held.Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
+        if safe and not C.Standable(held.Root.Position,held.Character) then
+            held.Root.CFrame+=safe-held.Root.Position
+        end
+    end
+    local function listCoins(now)
+        if container and container.Parent and now-listedAt<1 then return end
+        listedAt=now
+        local found
+        for _,map in ipairs(world:GetChildren()) do found=found or map:FindFirstChild("CoinContainer") end
+        if found~=container then container,skipped,full,ignored,target=found,{},{},0,nil end
+    end
+    local function wanted(coin,now)
+        return coin.Parent==container and coin.Name=="Coin_Server" and not coin:GetAttribute("Collected")
+            and not full[coin:GetAttribute("CoinID") or "Coin"] and (skipped[coin] or 0)<=now
+    end
+    local function nearest(position,now)
+        local best,bestDistance
+        for _,coin in ipairs(container:GetChildren()) do
+            if wanted(coin,now) then
+                local distance=(coin.Position-position).Magnitude
+                if distance<=600 and (not bestDistance or distance<bestDistance) then best,bestDistance=coin,distance end
+            end
+        end
+        return best
+    end
+    -- The server's own count: which kind of coin, how many you carry and how many fit.
+    function farm.OnCollected(id,amount,limit)
+        if type(amount)~="number" or type(limit)~="number" then return end
+        ignored,farm.Bag=0,amount.." of "..limit
+        if cfg.CoinFarm then farm.Collected+=1 end
+        if limit>0 and amount>=limit then full[type(id)=="string" and id or "Coin"]=true end
+    end
+    local function work(dt)
+        if not cfg.CoinFarm then letGo(); farm.Status=farm.Error or "Off"; return end
+        farm.Error=nil
+        local char=player.Character
+        local hum=char and char:FindFirstChildOfClass("Humanoid")
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        if body and body.Character~=char then letGo(); safe=nil end
+        if not (hum and root and hum.Health>0) or player:GetAttribute("Alive")~=true then
+            letGo(); safe=nil; farm.Status="On, waiting for a round"; return
+        end
+        local pause=busy() or hum.SeatPart and "Paused while seated"
+        if pause then letGo(); farm.Status=pause; return end
+        local now=clock()
+        listCoins(now)
+        if target and (not container or not wanted(target,now)) then
+            if arrivedAt then safe=target.Position+Vector3.new(0,1.5,0) end
+            target,arrivedAt=nil,nil
+        end
+        if ignored>=4 then letGo(); farm.Status="Coins no longer count, your bag may be full"; return end
+        target=target or container and nearest(root.Position,now)
+        if not target then
+            letGo(); farm.Status=next(full) and "Bag full" or "On, waiting for coins"; return
+        end
+        if not body then
+            body={Character=char,Humanoid=hum,Root=root,Stood=hum.PlatformStand,Solid={}}
+            if C.Standable(root.Position,char) then safe=root.Position end
+        end
+        hum.PlatformStand=true
+        local way=target.Position-root.Position
+        local distance=way.Magnitude
+        local step=math.min(distance,math.clamp(cfg.CoinFarmSpeed,16,30)*math.min(dt,.1))
+        if distance>.01 then root.CFrame+=way/distance*step end
+        root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
+        if distance-step<=.5 then
+            arrivedAt=arrivedAt or now
+            if now-arrivedAt>1 then
+                skipped[target],ignored=now+15,ignored+1
+                target,arrivedAt=nil,nil
+            end
+        end
+        farm.Status="Collecting"..(farm.Bag and "  ·  bag "..farm.Bag or "")
+    end
+    function farm.Step(dt)
+        if not State.Running then return end
+        local ok,err=pcall(work,dt)
+        if not ok then
+            cfg.CoinFarm=false; farm.Error="Autofarm stopped: "..tostring(err)
+            pcall(letGo)
+            farm.Status=farm.Error
+        end
+    end
+    -- The body switches its own collisions back on every frame, so this runs right before each physics step.
+    function farm.StepGhost()
+        if not body or not State.Running then return end
+        for _,part in ipairs(body.Character:GetDescendants()) do
+            if part:IsA("BasePart") and part.CanCollide then body.Solid[part]=true; part.CanCollide=false end
+        end
+    end
+    function State.StopCoinFarm()
+        cfg.CoinFarm=false
+        letGo()
+        farm.Error,farm.Status=nil,"Off"
+        return true
+    end
+    C.Connect(C.RunService.Stepped,farm.StepGhost)
+    C.Connect(C.RunService.Heartbeat,farm.Step)
+    if C.CoinCollected then C.Connect(C.CoinCollected.OnClientEvent,farm.OnCollected) end
+end
+
+local gameplay=RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Gameplay")
+installCoinFarm({State=State,Player=player,Workspace=workspace,RunService=RunService,Connect=connect,
+    CoinCollected=gameplay and gameplay:FindFirstChild("CoinCollected"),
+    Standable=function(position,character)
+        local around=OverlapParams.new()
+        around.FilterType,around.FilterDescendantsInstances=Enum.RaycastFilterType.Exclude,{character}
+        around.RespectCanCollide,around.MaxParts=true,1
+        if #workspace:GetPartBoundsInRadius(position,1,around)>0 then return false end
+        local down=RaycastParams.new()
+        down.FilterType,down.FilterDescendantsInstances=Enum.RaycastFilterType.Exclude,{character}
+        down.RespectCanCollide=true
+        return workspace:Raycast(position,Vector3.new(0,-15,0),down)~=nil
+    end})
 end
 
 
@@ -35865,6 +36046,7 @@ local installKeybinds=function(C)
         {Id="XRay",Title="X-ray",Default="X",Run=function() return flip("XRay") end},
         {Id="Fly",Title="Fly",Default="F",Run=function() return flip("Fly") end},
         {Id="Noclip",Title="Noclip",Default="N",Run=function() return flip("Noclip") end},
+        {Id="CoinFarm",Title="Coin autofarm",Default="C",Group="Movement",Run=function() return toggle("CoinFarm") end},
         {Id="SpeedBoost",Title="Speed boost",Default="G",Run=function() return flip("SpeedBoost") end},
         {Id="JumpBoost",Title="Jump boost",Default="None",Run=function() return flip("JumpBoost") end},
         {Id="InfiniteJump",Title="Infinite jump",Default="J",Run=function() return flip("InfiniteJump") end},
@@ -36886,6 +37068,11 @@ local createMobileUI = function(C)
         option(motion,"Noclip","Noclip","Walk through walls.")
         option(motion,"Fly","Fly","Fly where you look. E or Space to rise, Q or Ctrl to sink.")
         slider("Fly speed","FlySpeed",16,120)
+        if State.CoinFarm then
+            option(motion,"Coin autofarm","CoinFarm","Glides to every coin and collects it. Press C to start or stop.")
+            slider("Autofarm speed","CoinFarmSpeed",16,30)
+            mobile.CoinFarmStatus=motion:Paragraph({Title="Coin autofarm",Desc=State.CoinFarm.Status})
+        end
         mobile.MovementStatus=motion:Paragraph({Title="Status",Desc=State.Movement and State.Movement.Status or "Off"})
     end
     if State.AntiFling then
@@ -38285,6 +38472,7 @@ local createMobileUI = function(C)
         end
         if mobile.StreamerStatus and State.Streamer then updateDescription(mobile.StreamerStatus,"Streamer",State.Streamer.Status) end
         if State.Movement and mobile.MovementStatus then updateDescription(mobile.MovementStatus,"Movement",State.Movement.Status) end
+        if State.CoinFarm and mobile.CoinFarmStatus then updateDescription(mobile.CoinFarmStatus,"CoinFarm",State.CoinFarm.Status) end
         if State.AntiFling and mobile.AntiFlingStatus then updateDescription(mobile.AntiFlingStatus,"AntiFling",State.AntiFling.Status) end
         if mobile.PackPicker then
             -- Keep the picker honest when a pose, F9 or a respawn changes the active pack.
