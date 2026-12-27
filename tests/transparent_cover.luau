@@ -34,7 +34,7 @@ end
 local invisibleRoot=part(char,1,true)
 local torso=part(char,0,true)
 local wall=part(workspace,0,true)
-local tool={Parent=char}
+local tool={Parent=char,IsA=function(_,name) return name=="Tool" end}
 local handle=part(tool,0,true)
 local scene={invisibleRoot,torso}
 function workspace:Raycast(_,_,params)

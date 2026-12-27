@@ -4,14 +4,17 @@ local function check(ok,message) assert(ok,message);passed+=1 end
 local COMBAT_QUERY_LIMIT=14000
 local State,player,Players,weapon
 local delayed={}
-local task={delay=function(_,callback) table.insert(delayed,callback) end}
+local spawned={}
+local task={delay=function(_,callback) table.insert(delayed,callback) end,
+    spawn=function(callback) table.insert(spawned,callback) end,
+    wait=function(seconds) local till=os.clock()+seconds; while os.clock()<till do end end}
 local ready,alive,chooseTarget,aimPoint,clearPath,trimPendingGun
 local sampleMotion=function() end
 local bodyHit=true
 local blockAlternate=false
 local blockRealMuzzle=false
 local env={}
-State={Config={},Stats={}}
+State={Config={},Stats={},OpenView=function(point,from,char) return clearPath(from,point,char) end,SeenTarget=function() return nil end,BulletLineClean=function() return true end}
 local function sampleRayHitsBody() return bodyHit end
 -- INSERT_TIMING_EVIDENCE
 local RaycastParams={new=function() return {} end}
@@ -433,6 +436,44 @@ sentCount,last=straight(false)
 check(sentCount==1 and last.Origin.Position==lineStart,"in the open the best start point is still used")
 wall=true
 check(clear(lineStart,torso.Position,lineEnd,targetChar)==false,"but never one on the other side of a wall")
+-- Invisible parts stop the server's bullet.
+wall=false; aimPoint=aimed
+local clean,tried={},0
+State.BulletLineClean=function(from) tried+=1; return clean[from.X]==true end
+State.PlanVirtualShot=function(kind,item,target,muzzle,studs,check,current)
+    for _,spot in ipairs({lineStart,lineStart+Vector3.new(1,0,0)}) do
+        if check(spot,torso.Position,lineEnd,targetChar) then
+            local plan=oldPlan(kind,item,target,muzzle,studs,check,current)
+            plan.Origin,plan.Frame=spot,CFrame.new(spot)
+            return plan
+        end
+    end
+end
+clean[lineStart.X+1]=true
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position.X==lineStart.X+1,"a start point with nothing invisible in the way is preferred")
+clean[lineStart.X+1]=nil
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position==lineStart,"when there is none the shot still leaves")
+State.BulletLineClean=function() return true end
+State.PlanVirtualShot=function(kind,item,target,muzzle,studs,check,current)
+    clear=check
+    return check(lineStart,torso.Position,lineEnd,targetChar) and oldPlan(kind,item,target,muzzle,studs,check,current) or nil
+end
+-- Somebody you can see, while a hat, a coin or another player spoils the line from the gun itself.
+local seenArgs
+State.SeenTarget=function(kind,preferred,onScreen) seenArgs={kind,preferred,onScreen}; return other end
+wall=false; aimPoint=function() return nil end
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position==lineStart and seenArgs[1]=="Gun" and seenArgs[2]==nil and seenArgs[3]==true,
+    "a click at somebody in plain view fires from beside them when the gun has no clean line")
+sentCount,last=straight(false)
+check(sentCount==1 and seenArgs[2]==other,"an automatic shot does the same, at its own target only")
+wall=true
+check(straight(false)==0,"an automatic shot never starts on the other side of a wall")
+sentCount,last=fire(false)
+check(sentCount==1 and last.Origin.Position.Magnitude<.001,"and a click then leaves from the gun, at your cursor")
+State.SeenTarget=function() return nil end
 State.NearestOpponent=function(kind) return kind=="Gun" and other or nil end
 State.Config.TargetSideShot,aimPoint=true,function() return nil end
 sentCount,last=fire(false)
@@ -440,6 +481,28 @@ check(sentCount==1 and last.Origin.Position==lineStart,"a click with magic bulle
 State.NearestOpponent,State.PlanVirtualShot,clearPath,State.ShotStartFree=nil,oldPlan,oldClear,oldFree
 State.Config.TargetSideShot=false
 aimPoint=oldAim
+-- The server drops a shot sent while the gun reloads.
+local reload=State.GunReload
+check(reload>=2.308 and reload<=2.5,"the reload covers the 2.308 s the server was measured to need")
+State.GunReload=.2
+local function click(...) local before=#shots; sendGun(record,...); return #shots-before end
+record.LastGun=-math.huge
+check(click()==1,"a click with a loaded gun fires")
+local firedAt=record.LastGun
+task.wait(.11)
+check(click()==0 and record.LastGun==firedAt,"a click during the reload is not wasted on the server and does not restart the wait")
+click(); click()
+check(#spawned==1,"more clicks do not line up more shots")
+check(click(other,true)==0 and click(nil,nil,true)==0 and #spawned==1,"automatic shots wait for the reload by themselves")
+local before=#shots
+spawned[1]()
+check(#shots==before+1 and record.LastGun-firedAt>=.2 and record.LastGun-firedAt<.3,"the click fires the moment the gun is ready")
+task.wait(.11); click(); before=#shots
+check(#spawned==2,"the next click waits again")
+record.LastGun=os.clock()
+spawned[2]()
+check(#shots==before,"a click does not fire late when another shot used the reloaded gun")
+State.GunReload=reload; record.LastGun=-math.huge
 State.PlanVirtualShot,State.GunPathClear=nil,pathClear
 State.Config.HybridGunRaycast,torso.CFrame=nil,plainFrame
 print(passed.." target-side gun sending assertions passed")

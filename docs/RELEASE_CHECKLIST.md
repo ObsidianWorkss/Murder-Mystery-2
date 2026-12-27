@@ -1,6 +1,13 @@
 # Release candidate checklist
 
-Version: **1.0.0-rc.120**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+Version: **1.0.0-rc.121**. Do not describe this candidate as fully verified until the pending live checks have been completed.
+
+## Easy targets (rc.121)
+
+- [x] Hats, coins, other players, low crates and invisible parts in a small test world; walls and protected players still count.
+- [x] A click during the reload is not sent and leaves once when the gun is ready.
+- [x] Start points for gun shots compared on real characters in a live server without firing: 0 of 72 used before, 25 of 72 now.
+- [ ] Hits in real rounds.
 
 ## No held shots (rc.120)
 

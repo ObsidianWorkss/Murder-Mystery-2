@@ -12,7 +12,7 @@ source = (ROOT / "main.lua").read_text(encoding="utf-8")
 fixture = (ROOT / "tests" / "knife_throw_recovery.luau").read_text(encoding="utf-8")
 
 start = source.index("    local experimental=State.Config.KnifeTargetSideShot and State.Config.KnifeAim")
-end = source.index("    if not chosen and strict and not deferred then", start)
+end = source.index("    local seen=strict and not chosen", start)
 fixture = fixture.replace("-- INSERT_CHARGE_PRESELECTION", source[start:end])
 start = source.index("local function knifeThrowRetrySeconds(")
 end = source.index("local function startThrow(", start)

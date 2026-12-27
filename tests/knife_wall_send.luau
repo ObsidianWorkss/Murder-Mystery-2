@@ -79,6 +79,13 @@ end
 State_order=order
 State.KnifeShotLine=function() return nil end -- no open spot beside anybody until a test says so
 State.TrickTarget=function() return nil end
+State.SeenTarget=function() return nil end
+State.OpenPart=function(char,from)
+    for _,name in ipairs({"UpperTorso","Torso","Head","LowerTorso","LeftUpperArm","RightUpperArm","Left Arm","Right Arm"}) do
+        local part=char:FindFirstChild(name)
+        if part and clearPath(from,part.Position,char) then return part end
+    end
+end
 -- INSERT_THROW_CONTACT
 -- INSERT_START_THROW
 local ok=startThrow(record,victim,true)
@@ -191,9 +198,28 @@ reset(); screenOnly=true
 startThrow(record)
 check(#contacts==1,"and is only looked for on screen when the aim is limited to the screen")
 screenOnly=false
+reset(); before=#shots
+startThrow(record)
+check(#shots==before+1 and (shots[#shots].Origin.Position-Vector3.new(18,5,3)).Magnitude<.001
+    and State.LastRequest.Target==runner.Name and not State.LastRequest.ManualFallback,
+    "a throw by hand goes at whoever is in plain view, not at the cursor")
+reset(); lane=false
+startThrow(record)
+check(#contacts==1 and State.LastRequest.ManualFallback,"without a spot beside them the blade follows the cursor and the contact still goes out")
+lane=true
 reset(); local choose=chooseTarget; chooseTarget=function() return nil end
 startThrow(record,nil,true)
 check(#contacts==0,"an automatic throw without a target of its own touches nobody")
+local asked
+State.SeenTarget=function(kind,wanted,onScreen) asked={kind,wanted,onScreen}; return runner end
+reset(); before=#shots
+check(startThrow(record,nil,true) and #shots==before+1 and #contacts==1 and State.LastRequest.Target==runner.Name,
+    "an automatic throw takes somebody in plain view when the knife has no clean line")
+check(asked[1]=="Knife" and asked[2]==nil and asked[3]==true,"and looks for them on your screen")
+reset(); lane=false; before=#shots
+startThrow(record,nil,true)
+check(#shots==before and #contacts==0,"but is cancelled when there is no spot beside them")
+lane=true; State.SeenTarget=function() return nil end
 chooseTarget=choose
 predicted=true
 reset(); State.Config.MaxRange=50

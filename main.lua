@@ -18082,7 +18082,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.120"
+State.Version = "1.0.0-rc.121"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -21421,8 +21421,12 @@ local function isCharacterEquipmentPart(part)
     end
     return false
 end
+-- You never bump into a coin, but the server's bullet stops at it: 12 of 12 reported ones ended there.
+function State.IsCoinPart(part)
+    return part.Name=="Coin_Server" or part.Name=="CoinVisual"
+end
 local function isTransparentGunMapHitbox(part)
-    if not part or not part:IsA("BasePart") or part.Transparency<1
+    if not part or not part:IsA("BasePart") or part.Transparency<1 or State.IsCoinPart(part)
         or isCharacterEquipmentPart(part) then return false end
     if not part.CanCollide then return true end
     -- Only large collision shells get the new solid-transparent exemption.
@@ -21435,6 +21439,14 @@ local function isTransparentGunMapHitbox(part)
     end
     local size=part.Size
     return size and math.max(size.X,size.Y,size.Z)>=6 or false
+end
+-- Did something stop the bullet on its way, or did it pass them and hit whatever is behind? Only the first is an obstacle.
+function State.ShotStopText(origin,body,endpoint)
+    if typeof(origin)~="Vector3" or typeof(body)~="Vector3" or typeof(endpoint)~="Vector3" then return "" end
+    local way=body-origin
+    if way.Magnitude<.01 then return "" end
+    local past=(endpoint-origin):Dot(way.Unit)-way.Magnitude
+    return past<-1.5 and (", %.1f studs before them"):format(-past) or (", %.1f studs past their position"):format(past)
 end
 function State.ClassifyGunServerHit(hitPart,targetChar)
     if isDirectBodyHit(hitPart,targetChar) then return "TargetHit" end
@@ -21487,8 +21499,11 @@ clearPath = function(origin, position, char, ignoreTarget, gunInvisibleHitboxes)
         local result = workspace:Raycast(origin, position - origin, params)
         if not result then return true end
         if result.Instance:IsDescendantOf(char) then
-            -- Equipped knives and accessory handles are not avatar hitboxes.
-            if not isDirectBodyHit(result.Instance, char) then return false end
+            -- Their hat and hair are as good as the body: the server counted 27 of 27 bullets that met one as a kill.
+            if not isDirectBodyHit(result.Instance, char) then
+                local worn = result.Instance.Parent
+                if not worn or not worn:IsA("Accessory") then return false end
+            end
             -- MM2 WeaponService skips fully transparent hits even when the
             -- invisible HumanoidRootPart is queryable and collidable. Keep
             -- casting so the actual torso or any wall behind it is checked.
@@ -21505,6 +21520,51 @@ clearPath = function(origin, position, char, ignoreTarget, gunInvisibleHitboxes)
     end
     return false
 end
+-- The game's own aiming code looks through invisible parts, but the server's bullet does not: in the recorded rounds it
+-- stopped at coins, at map parts nobody sees and at an invisible HumanoidRootPart.
+function State.BulletLineClean(origin, position, char)
+    table.clear(ignored)
+    if player.Character then table.insert(ignored, player.Character) end
+    if char then table.insert(ignored, char) end
+    for instance in pairs(passthrough) do table.insert(ignored, instance) end
+    params.FilterDescendantsInstances = ignored
+    return workspace:Raycast(origin, position - origin, params) == nil
+end
+-- Is there no wall between two points? clearPath asks what a bullet could meet on its way. This asks whether you can see
+-- somebody: people, what they wear, bodies on the floor, coins and invisible parts do not hide anyone.
+function State.OpenWay(origin, position, char)
+    table.clear(ignored)
+    if player.Character then table.insert(ignored, player.Character) end
+    if char then table.insert(ignored, char) end
+    for instance in pairs(passthrough) do table.insert(ignored, instance) end
+    for _ = 1, 40 do
+        params.FilterDescendantsInstances = ignored
+        local result = workspace:Raycast(origin, position - origin, params)
+        if not result then return true end
+        local part, body = result.Instance, result.Instance.Parent
+        while body and body ~= workspace and not (body:IsA("Model")
+            and (body:FindFirstChildOfClass("Humanoid") or Players:GetPlayerFromCharacter(body))) do body = body.Parent end
+        if body and body ~= workspace then table.insert(ignored, body)
+        elseif part:IsA("BasePart") and (part.Transparency >= .95 or State.IsCoinPart(part)) then table.insert(ignored, part)
+        else return false end
+    end
+    return false
+end
+end
+-- Open from your weapon, or on your screen.
+function State.OpenView(point, from, char)
+    if State.OpenWay(from, point, char) then return true end
+    local camera = workspace.CurrentCamera
+    return camera ~= nil and select(2, camera:WorldToViewportPoint(point)) == true
+        and State.OpenWay(camera.CFrame.Position, point, char)
+end
+function State.OpenPart(char, from)
+    for _, name in ipairs({"UpperTorso", "Torso", "Head", "LowerTorso", "LeftUpperArm", "RightUpperArm", "Left Arm", "Right Arm",
+        "LeftUpperLeg", "RightUpperLeg", "Left Leg", "Right Leg"}) do
+        local part = char:FindFirstChild(name)
+        if part and State.OpenView(part.Position, from, char) then return part end
+    end
+    return nil
 end
 -- Local-only geometry probe for the gun's optional transparent-hitbox rule.
 -- This runs only when requested; all temporary parts are destroyed before return.
@@ -22908,8 +22968,9 @@ function State.IsAimPointOnScreen(position,char,ignoreTargetEquipment)
     -- gun selection, an opaque weapon handle or accessory on the *intended*
     -- target must not make a visible torso look hidden. Map cover is still
     -- raycasted, and the outgoing shot separately checks other avatars.
-    return not char or clearPath(camera.CFrame.Position,position,char,
-        ignoreTargetEquipment,ignoreTargetEquipment)
+    if not char then return true end
+    if ignoreTargetEquipment then return State.OpenWay(camera.CFrame.Position,position,char) end
+    return clearPath(camera.CFrame.Position,position,char)
 end
 -- Convert fullscreen mouse coordinates to Camera.ViewportSize's DEVICE-safe
 -- coordinates. GetGuiInset also includes the Roblox top bar, which must NOT
@@ -24315,7 +24376,7 @@ if gunFired and gunFired:IsA("RemoteEvent") then
         local targetRoot = targetChar and targetChar:FindFirstChild("HumanoidRootPart")
         local hitPath = typeof(hitPart) == "Instance" and hitPart:GetFullName() or nil
         local outcome=State.ClassifyGunServerHit(hitPart,targetChar)
-        local hitTarget=outcome=="TargetHit"
+        local hitTarget=outcome=="TargetHit" or outcome=="TargetEquipment"
         local otherHitPlayer
         if outcome=="OtherAvatar" and typeof(hitPart)=="Instance" then
             local node=hitPart.Parent
@@ -24352,7 +24413,8 @@ if gunFired and gunFired:IsA("RemoteEvent") then
             Message = hitTarget and "Reported ray hit target (heuristic match)"
                 or pending.Target and (otherHitPlayer and ("Reported ray struck "..otherHitPlayer.Name..
                     " instead of "..pending.Target.Name.." (heuristic match)")
-                or hitPath and ("Reported ray hit " .. hitPart.Name .. " instead of target (heuristic match)")
+                or hitPath and ("Reported ray hit " .. hitPart.Name .. " instead of target (heuristic match)"
+                    .. State.ShotStopText(pending.Origin,pending.BodyPoint or pending.AimPoint,endpoint))
                 or "Reported ray missed target (heuristic match)") or "Server shot received"}
         end
         local angle
@@ -24786,18 +24848,15 @@ local installGunPathGuard=function(C)
                         return false
                     end
                     for _,entry in ipairs(group.Parts) do
-                        -- The intended body may be intersected, but a held
-                        -- tool/accessory is not proof of body damage. It can
-                        -- intercept the ray just like unrelated equipment.
-                        local targetEquipment=group.Character==targetCharacter
-                            and entry.Part.Parent~=targetCharacter
-                        if (group.Character~=targetCharacter or targetEquipment)
+                        -- What the target wears or holds never protects them:
+                        -- the server counted every reported hit on it as a kill.
+                        if group.Character~=targetCharacter
                             and entry.Part:IsDescendantOf(group.Character) then
                             local elapsed=math.max(0,now-(entry.Time or snapshot.Time))
                             local horizon=snapshot.Horizon or snapshot.Times[4]
                             if sweptIntersects(origin,point,entry,elapsed,horizon) then
                                 State.LastGunPathBlock={Player=group.Name,Part=entry.Part.Name,
-                                    Kind=targetEquipment and "TargetEquipment" or "OtherAvatar",
+                                    Kind="OtherAvatar",
                                     LookAhead=horizon,SnapshotAge=elapsed,Continuous=true}
                                 return false
                             end
@@ -25730,6 +25789,12 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     if not record or record.GunSending or not State.Config.MagicBullet then return end
     if State.ExitUndergroundForAttack and not State.ExitUndergroundForAttack("Gun") then return end
     if not State.Config.MagicBullet or not ready(record) or os.clock()-record.LastGun<0.1 then return end
+    -- The server drops a shot sent while the gun reloads, and sending it anyway only started the wait again. Your click
+    -- leaves the moment the gun is ready instead.
+    if os.clock()-record.LastGun<State.GunReload then
+        if preferred==nil and strict~=true and onScreenOnly~=true then State.ShootWhenReady(record) end
+        return false
+    end
     -- P alone opts into 360-degree selection; ordinary F7 shots keep their
     -- existing cursor, viewport and trigger-only restrictions unchanged.
     local requestedTrigger=onScreenOnly==true
@@ -25856,15 +25921,19 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     -- Both paths still enforce eligible opponents and final shot safety.
     local smartNormal=State.ShouldUseSmartNormalGun(requestedTrigger,strict)
     local alternateFrame,alternateTarget,alternateName,alternateSolution,alternateMuzzleBlocked
-    local function planLine(target,studs,current)
-        return State.PlanVirtualShot("Gun",record.Item,target,muzzleFrame.Position,studs,function(from,point,finish,char)
-            return State.ShotStartFree(from,char)
-                and (State.Config.TargetSideShot or clearPath(muzzleFrame.Position,from,char,true,true))
+    local planLine
+    function planLine(target,studs,current,anyLine)
+        local plan=State.PlanVirtualShot("Gun",record.Item,target,muzzleFrame.Position,studs,function(from,point,finish,char)
+            return State.ShotStartFree(from,char) and (anyLine or State.BulletLineClean(from,point,char))
+                and (State.Config.TargetSideShot or State.OpenView(from,muzzleFrame.Position,char))
                 and (not onScreenOnly or State.IsAimPointOnScreen(point,char,true))
                 and clearPath(from,point,char,true,true) and clearPath(point,from,char,true,true)
                 and (not State.GunPathClear or State.GunPathClear(snapshot,from,finish,char))
                 and not State.ExcludedPlayerInShotPath(from,finish)
         end,current)
+        -- Only when every line has something invisible in it, take the best of those.
+        if anyLine or plan and plan.Coverage>=.5 then return plan end
+        return planLine(target,studs,current,true) or plan
     end
     -- Magic bullet goes straight for the nearest opponent. The slower search below is only for when no line is open.
     local magicTarget=direct or State.Config.TargetSideShot and not sheriffScreenOnly
@@ -26090,17 +26159,29 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
     if State.PlanVirtualShot and not State.Config.TargetSideShot and not direct
         and targetFrame and solution and solution.Player then
         local plan=planLine(solution.Player,10,{Origin=originFrame.Position,Point=targetFrame.Position})
-        if plan and plan.Coverage>=plan.Current+.02 then
+        if plan and (plan.Coverage>=plan.Current+.02
+            or not State.BulletLineClean(originFrame.Position,targetFrame.Position,solution.Character)) then
             alternateFrame,targetFrame,targetName,solution=
                 plan.Frame,CFrame.new(plan.Point),plan.Solution.Player.Name,plan.Solution
             originFrame=alternateFrame
         end
     end
+    -- No clean line from the gun itself, because of a hat, a coin or somebody in between. An opponent in plain view can
+    -- still be shot from beside them.
+    if not targetFrame and not direct and not State.Config.TargetSideShot then
+        local seen=State.SeenTarget("Gun",strict and preferred or nil,true)
+        local plan=seen and planLine(seen,10)
+        if plan and plan.Coverage>=.5 then
+            alternateFrame,targetFrame,targetName,solution=
+                plan.Frame,CFrame.new(plan.Point),plan.Solution.Player.Name,plan.Solution
+            originFrame,alternateMuzzleBlocked=alternateFrame,false
+        end
+    end
     if alternateFrame and alternateMuzzleBlocked==nil then
         -- One real-muzzle test for the chosen alternate origin, rather than
         -- a redundant test for every rejected overhead/side candidate.
-        alternateMuzzleBlocked=not clearPath(muzzleFrame.Position,
-            alternateFrame.Position,solution and solution.Character,true,true)
+        alternateMuzzleBlocked=not State.OpenView(alternateFrame.Position,
+            muzzleFrame.Position,solution and solution.Character)
     end
     -- A virtual origin behind the shooter's cover is useful when the real
     -- muzzle has no shot. If the actual muzzle *does* have a qualified body
@@ -26249,10 +26330,7 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
         snapshot=State.CreateGunPathSnapshot()
     end
     if not manual and State.GunPathClear and not State.GunPathClear(snapshot,origin,targetFrame.Position,targetCharacter) then
-        local blocker=State.LastGunPathBlock
-        return skip(blocker and blocker.Kind=="TargetEquipment"
-            and "Shot skipped: target equipment may obstruct the body"
-            or "Shot skipped: another player may cross the firing path")
+        return skip("Shot skipped: another player may cross the firing path")
     end
     if not manual and solution then
         -- The muzzle may have changed since target selection. Prove that the
@@ -26379,6 +26457,18 @@ local function sendGun(record, preferred, strict, onScreenOnly, direct)
         TargetMode=solution and solution.TargetMode}
     if explicitClick and not manual and targetPlayer and State.FollowUp then State.FollowUp(record,targetPlayer) end
     return true
+end
+
+function State.ShootWhenReady(record)
+    if record.ClickWaiting then return end
+    record.ClickWaiting=true
+    local shotBefore=record.LastGun
+    task.spawn(function()
+        while ready(record) and os.clock()-shotBefore<State.GunReload do task.wait(.03) end
+        record.ClickWaiting=nil
+        -- A follow-up or the triggerbot may have used the reloaded gun already.
+        if record.LastGun==shotBefore and ready(record) then sendGun(record) end
+    end)
 end
 
 -- Native GunClient interception is an alternative to replacing GunClient.
@@ -27173,7 +27263,7 @@ function State.KnifeShotLine(record,muzzleFrame,target,maxStuds,current)
     return State.PlanVirtualShot("Knife",record.Item,target,muzzleFrame.Position,maxStuds,function(from,point,finish,char)
         -- Without magic throw a wall between you and the start point still counts.
         return State.ShotStartFree(from,char) and clearPath(from,point,char,true,true)
-            and (State.Config.KnifeTargetSideShot or clearPath(muzzleFrame.Position,from,char,true,true))
+            and (State.Config.KnifeTargetSideShot or State.OpenView(from,muzzleFrame.Position,char))
             and knifeProjectilePathClear(from,point,char,true)
             and not State.ExcludedPlayerInShotPath(from,finish)
     end,current)
@@ -27616,14 +27706,16 @@ local function startThrow(record, preferred, strict, canRelease, direct)
         and chooseTarget("Knife",handle.Position,record.Item,preferred,true)
     local deferred=strict and (experimental or direct) and preferred and alive(preferred)
         and not State.IsPlayerExcluded(preferred) and State.IsCombatTarget("Knife",preferred)
-    if not chosen and strict and not deferred then
+    local seen=strict and not chosen and not deferred and State.Config.KnifeAim
+        and State.SeenTarget("Knife",preferred,not State.Config.KnifeAllDirections)
+    if not chosen and strict and not deferred and not seen then
         State.Stats.SkippedKnifeThrows += 1
         knifeFeedback("No clear throw target"); return false
     end
     record.Charging=true
     record.ThrowToken+=1
     local token=record.ThrowToken
-    local chargedTarget=chosen and chosen.Player or deferred and preferred
+    local chargedTarget=chosen and chosen.Player or deferred and preferred or seen or nil
     local chargedCharacter=chargedTarget and chargedTarget.Character
     record.ThrowTargetUserId=chargedTarget and chargedTarget.UserId
     record.LastThrow=os.clock()
@@ -27743,6 +27835,18 @@ local function startThrow(record, preferred, strict, canRelease, direct)
                 local plan=State.KnifeShotLine(record,originFrame,solution.Player,10)
                 if plan and plan.Coverage>=.5 then
                     originFrame,targetFrame,solution=plan.Frame,CFrame.new(plan.Point),plan.Solution
+                    usingAlternate,selectedAt=true,handle.Position
+                    sourceMode,sourceStuds="KnifeTargetSideExperimental",math.floor(plan.Studs+.5)
+                end
+            end
+            -- Nobody has a clean line from the knife itself, for example because of a hat or a player in between. Whoever
+            -- is in plain view is still the target, not the spot under your cursor.
+            local handTarget
+            if not targetFrame and State.Config.KnifeAim then
+                handTarget=chargedTarget or not strict and State.TrickTarget("Knife",magic,State.MModeScreenOnly(false)) or nil
+                local plan=handTarget and State.KnifeShotLine(record,originFrame,handTarget,10)
+                if plan and plan.Coverage>=.5 then
+                    originFrame,targetFrame,solution,targetName=plan.Frame,CFrame.new(plan.Point),plan.Solution,handTarget.Name
                     usingAlternate,selectedAt=true,handle.Position
                     sourceMode,sourceStuds="KnifeTargetSideExperimental",math.floor(plan.Studs+.5)
                 end
@@ -27885,7 +27989,6 @@ local function startThrow(record, preferred, strict, canRelease, direct)
             end
             -- An automatic throw that fails a late check is cancelled. One you make yourself always leaves your hand: at the
             -- target if it is in the open, or where you point.
-            local handTarget
             local function throwByHand(reason)
                 if not strict then
                     originFrame=handle.CFrame
@@ -28413,18 +28516,14 @@ function State.ThrowContact(record, handle, target, magic)
     local events=record.Item:FindFirstChild("Events")
     local touched=events and events:FindFirstChild("HandleTouched")
     if not touched or not touched:IsA("RemoteEvent") then return false end
-    for _,name in ipairs({"UpperTorso","Torso","Head","LowerTorso","LeftUpperArm","RightUpperArm","Left Arm","Right Arm"}) do
-        local part=char:FindFirstChild(name)
-        if part and (magic or (State.Config.UnlimitedCombatRange
-            or (part.Position-handle.Position).Magnitude<=State.Config.MaxRange)
-            and clearPath(handle.Position,part.Position,char)) then
-            touched:FireServer(part)
-            State.Stats.StabContactReports+=1
-            State.LastStabContact={Target=target.Name,Part=name,Source="Throw",RemoteSent=true,DamageConfirmed=false}
-            return true
-        end
-    end
-    return false
+    local part=magic and (char:FindFirstChild("UpperTorso") or char:FindFirstChild("Torso") or char:FindFirstChild("Head"))
+        or State.OpenPart(char,handle.Position)
+    if not part or not magic and not State.Config.UnlimitedCombatRange
+        and (part.Position-handle.Position).Magnitude>State.Config.MaxRange then return false end
+    touched:FireServer(part)
+    State.Stats.StabContactReports+=1
+    State.LastStabContact={Target=target.Name,Part=part.Name,Source="Throw",RemoteSent=true,DamageConfirmed=false}
+    return true
 end
 -- Called during a trick on Y. Takes whoever you look at most among the opponents with a clear line to you, on screen or
 -- not. With magic on it takes the nearest one, walls or not.
@@ -28438,12 +28537,19 @@ function State.TrickTarget(kind,magic,onScreen)
         local part=other~=player and alive(other) and other.Character:FindFirstChild("HumanoidRootPart")
         if part and not State.IsPlayerExcluded(other) and State.IsCombatTarget(kind,other)
             and (not onScreen or select(2,camera:WorldToViewportPoint(part.Position)))
-            and clearPath(root.Position,part.Position,other.Character) then
+            and State.OpenPart(other.Character,root.Position) then
             local facing=camera.CFrame.LookVector:Dot((part.Position-camera.CFrame.Position).Unit)
             if not best or facing>bestFacing then best,bestFacing=other,facing end
         end
     end
     return best
+end
+-- The opponent an attack may go for without magic: `preferred` if given, otherwise the one you look at most.
+function State.SeenTarget(kind,preferred,onScreen)
+    if not preferred then return State.TrickTarget(kind,false,onScreen) end
+    local root=player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+    return root and alive(preferred) and not State.IsPlayerExcluded(preferred) and State.IsCombatTarget(kind,preferred)
+        and State.OpenPart(preferred.Character,root.Position) and preferred or nil
 end
 function State.FireTrickshot()
     local item=equippedWeapon()

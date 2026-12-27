@@ -83,13 +83,13 @@ check(State.GunPathClear(snapshot({held}),origin,destination,target)==true,
     "selected target's real body remains hittable")
 table.insert(held.Parts,{Part=targetEquipment,Frame=identity,
     Size=vec(1,1,1),Velocity=vec(0,0,0),Time=10})
-check(State.GunPathClear(snapshot({held}),origin,destination,target)==false
-    and State.LastGunPathBlock.Part=="KnifeHandle" and State.LastGunPathBlock.Kind=="TargetEquipment",
-    "selected target's equipped weapon blocks a shot through it")
+check(State.GunPathClear(snapshot({held}),origin,destination,target)==true,
+    "what the selected target holds or wears does not protect them")
 held.Parts[2].Velocity=vec(16,0,0)
-check(State.GunPathClear(snapshot({held}),origin,destination,target)==false
-    and State.LastGunPathBlock.Kind=="TargetEquipment",
-    "moving target equipment remains part of the swept-ray obstruction check")
+check(State.GunPathClear(snapshot({held}),origin,destination,target)==true,
+    "nor does it while they move")
+check(State.GunPathClear(snapshot({held}),origin,destination,other)==false,
+    "a bystander's equipment still blocks the shot")
 now=10.3
 check(State.GunPathClear(snapshot({known}),origin,destination,target)==false,
     "stale bystander snapshot blocks rather than firing blind")

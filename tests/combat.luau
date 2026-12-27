@@ -117,7 +117,7 @@ do
     check(State.ClassifyGunServerHit(torso,character)=="TargetHit",
         "server ray contact with intended body is classified as target hit")
     check(State.ClassifyGunServerHit(knifeHandle,character)=="TargetEquipment",
-        "server ray contact with target weapon is not classified as direct hit")
+        "server ray contact with target weapon is told apart from a body hit")
     check(State.ClassifyGunServerHit(part(otherCharacter),character)=="OtherAvatar",
         "server ray hitting a bystander is recorded separately from prediction misses")
     check(State.ClassifyGunServerHit(mapPart,character)=="CoverOrObject",
@@ -755,6 +755,7 @@ do
     -- INSERT_M_MODE_POLICY
     -- Planned lines and contacts have their own tests; here nobody has an open spot beside them.
     State.PlanVirtualShot=function() return nil end
+    State.SeenTarget=function() return nil end
     State.TrickTarget=function() return nil end
     State.ThrowContact=function() return false end
     -- INSERT_THROW
@@ -1006,6 +1007,7 @@ do
     local function record() return {Item=item,LastGun=-math.huge} end
     -- INSERT_PENDING_ACCOUNTING
     -- INSERT_P_MODE_POLICY
+    State.SeenTarget,State.BulletLineClean=function() return nil end,function() return true end
     -- INSERT_GUN
     move=.1
     local firstGunSent=sendGun(record())
@@ -1052,13 +1054,13 @@ do
     check(sendGun(record(),nil,false,true) and seenScreenPolicy==true and State.LastRequest.Mode=="OnScreenAssist",
         "screen-only shot uses the assisted pipeline and records its policy")
     State.GunPathClear=function()
-        State.LastGunPathBlock={Kind="TargetEquipment"}
+        State.LastGunPathBlock={Kind="OtherAvatar"}
         return false
     end
     payloadOrigin=nil
     check(not sendGun(record(),nil,false,true) and payloadOrigin==nil
-        and State.LastGunSkip.Message=="Shot skipped: target equipment may obstruct the body",
-        "automatic gun skips equipped-weapon interceptions with a specific reason")
+        and State.LastGunSkip.Message=="Shot skipped: another player may cross the firing path",
+        "automatic gun skips a lane somebody else may cross with a specific reason")
     State.GunPathClear=nil
     coverage=.8; passes=4; payloadOrigin=nil
     check(sendGun(record(),nil,false,true) and payloadOrigin~=nil,

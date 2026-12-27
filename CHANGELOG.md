@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.0.0-rc.121 — 2026-12-27
+
+- **Gun shots use the start point beside the target again.** What the target wears or holds counted as an obstacle, so the search for a start point threw out nearly every line and the shot left from your gun across the whole distance. On real characters it was used in 0 of 72 tries before and in 25 of 72 now; the rest keep the line from the gun. In the recorded rounds all 27 bullets that met a target's hat, hair or held item were kills.
+- **Throws by hand** go at whoever is in plain view. A hat, another player, a low crate or an invisible part in between made the script see nobody, and the knife then flew at your cursor. In the last two days 18 of 19 throws with a target killed and 1 of 33 at the cursor.
+- **Knife triggerbot** takes somebody in plain view the same way.
+- A **click during the reload** is no longer sent. The server drops it, and it restarted the script's own wait for the next shot. The click now leaves the moment the gun is ready.
+- **Coins and invisible parts** stop the server's bullet, so a line without them is preferred.
+- The shot result now says whether a bullet stopped before the target or flew past.
+- Without magic bullet and magic throw, walls still protect. Protected players are never attacked.
+- Not tried in a real round yet.
+
 ## 1.0.0-rc.120 — 2026-12-26
 
 - **Sure shot** is gone. It held a click back for up to a second to wait for a better moment, and when the target slipped out of sight in that time the click was lost. Nothing waits any more: a gun click fires at once and a throw leaves as soon as its charge is over.
