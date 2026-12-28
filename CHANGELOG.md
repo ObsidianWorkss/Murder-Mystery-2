@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.0.0-rc.129 — 2026-12-28
+
+- **Flinging should no longer reset you.** One bounce off a player covers hundreds of studs in a frame. If it went down, you ended up below the void and Roblox removed your body. In a live MM2 client, 7 of 30 local test bodies were removed that way at a height of 300; with the fall check off 0 of 30. It is off only while a fling runs and back on once you stand on your spot again. Not tried in a real fling yet.
+- The fling report counts your own deaths while flinging.
+
 ## 1.0.0-rc.128 — 2026-12-28
 
 - **The game no longer freezes when somebody joins or leaves.** The menu set the font of every label it ever made again for each new one, and rebuilt all four player lists twice on every join and leave. Measured live in rc.127: freezes of 3.1 to 4.6 s, 15.05 of 15.33 s of them in that one function, growing with every round. A label now sets only its own font, deleted rows are forgotten, and the lists are built only while the menu is open.

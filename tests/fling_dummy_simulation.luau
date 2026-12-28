@@ -402,6 +402,63 @@ local function run_replaced_root_case()
     target_character:Destroy()
 end
 
+-- Real maps lie a few hundred studs above the void, and one bounce of a fling is longer than that. A real player is
+-- moved by their own PC, so here the target stands still however hard it is hit, and you are the one who bounces.
+-- Their head collides too: it hangs over the spot you hit, so some bounces go straight down.
+local function run_void_case(height, tries, indoors)
+    local deaths, farthest, unreturned = 0, 0, 0
+    for try = 1, tries do
+        local base = Vector3.new(30000, height, 41000 + try * 100)
+        local ground = floor:Clone()
+        ground.CFrame = CFrame.new(base - Vector3.new(0, 6, 0))
+        ground.Parent = folder
+        local roof = ground:Clone()
+        roof.CFrame += Vector3.new(0, indoors and 18 or 4000, 0)
+        roof.Parent = folder
+        local angle = try / tries * 2 * math.pi
+        local own_character, own_humanoid, own_root = create_dummy(
+            "VoidOwn", base + Vector3.new(math.cos(angle)*8,0,math.sin(angle)*8), Enum.HumanoidRigType.R6, true)
+        local target_character, _, target_root = create_dummy(
+            "VoidTarget", base, Enum.HumanoidRigType.R6, true)
+        local own={Name="VoidOwn",UserId=70001601,Character=own_character,CharacterRemoving=remote_signal()}
+        local target={Name="VoidTarget",UserId=70001602,Character=target_character}
+        local state={Running=true,Build="LocalDummyPhysics",Config={FlingSpinContact=true,FlingAdaptivePursuit=true},
+            IsPlayerExcluded=function() return false end}
+        local before=#active_connections
+        installPlayerFling({
+            State=state,Player=own,Players={GetPlayers=function() return {own,target} end,PlayerRemoving=remote_signal()},
+            RunService=run_service,Workspace=workspace,Clock=clock,Connect=track,
+            RoleFor=function() return "Innocent" end,IsAlive=function() return true end,
+            GetMapBounds=function() return nil end,IsEliminated=function() return false end
+        })
+        target_character.Head.CanCollide = true
+        for _=1,20 do run_service.Heartbeat:Wait() end
+        local start, standing = own_root.Position, target_root.CFrame
+        track(run_service.PreSimulation, function()
+            target_root.CFrame = standing
+            target_root.AssemblyLinearVelocity, target_root.AssemblyAngularVelocity = Vector3.zero, Vector3.zero
+        end)
+        assert(state.FlingPlayer(target.UserId), "void case did not start")
+        for _=1,120 do
+            run_service.PostSimulation:Wait()
+            if not own_root.Parent then break end
+            farthest=math.max(farthest,start.Y-own_root.Position.Y)
+        end
+        state.StopFling("Void case finished")
+        for _=1,10 do run_service.PostSimulation:Wait() end
+        if own_humanoid.Health<=0 or not own_root.Parent then deaths+=1
+        elseif (own_root.Position-start).Magnitude>6 then unreturned+=1 end
+        for index=#active_connections,before+1,-1 do active_connections[index]:Disconnect(); active_connections[index]=nil end
+        own_character:Destroy(); target_character:Destroy(); ground:Destroy(); roof:Destroy()
+    end
+    table.insert(outputs,{Case="Void"..height..(indoors and "Indoors" or ""),Accepted=true,LeftoverSpinners=0,
+        Status=("died %d of %d, not back %d, lowest %.0f below start, fall check back %s"):format(
+            deaths,tries,unreturned,farthest,tostring(workspace.FallHeightEnabled))})
+    assert(deaths==0, ("height %d: the flinger died %d of %d times"):format(height,deaths,tries))
+    assert(unreturned==0, ("height %d: %d of %d times not back on the spot"):format(height,unreturned,tries))
+    assert(workspace.FallHeightEnabled, "the fall check must be back on after a fling")
+end
+
 local success, failure = xpcall(function()
     run_case("R6Spin", "Spin", Enum.HumanoidRigType.R6, true, false)
     run_case("R15Spin", "Spin", Enum.HumanoidRigType.R15, true, false)
@@ -428,6 +485,9 @@ local success, failure = xpcall(function()
     run_release_case("Launched")
     run_release_case("Unreachable")
     run_release_case("Moved")
+    run_void_case(45, 12)
+    run_void_case(300, 12)
+    run_void_case(300, 12, true)
 end, debug.traceback)
 
 for _, connection in ipairs(active_connections) do connection:Disconnect() end

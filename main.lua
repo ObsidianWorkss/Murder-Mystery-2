@@ -18093,7 +18093,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.128"
+State.Version = "1.0.0-rc.129"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -31069,6 +31069,22 @@ local installPlayerFling = function(C)
         State.Config.FlingAdaptivePursuit = fling.AdaptivePursuit
     end
     State.Fling = fling
+    -- One bounce at contact speed covers hundreds of studs in a frame, further than a map lies above the void, and
+    -- Roblox removes a body down there at once: you died and were reset. So the fall check is off while a fling runs.
+    local fallCheck
+    local function pauseFallCheck()
+        if fallCheck ~= nil then return end
+        local ok, message = pcall(function()
+            local was = C.Workspace.FallHeightEnabled
+            C.Workspace.FallHeightEnabled = false
+            fallCheck = was
+        end)
+        fling.FallCheckError = not ok and tostring(message) or nil
+    end
+    local function resumeFallCheck()
+        if fallCheck == nil then return end
+        C.Workspace.FallHeightEnabled, fallCheck = fallCheck, nil
+    end
     local saved, returning
     local function put(object, property, value)
         pcall(function() object[property] = value end)
@@ -31101,6 +31117,8 @@ local installPlayerFling = function(C)
             "Fast/flying tracking: " .. tostring(fling.AdaptivePursuit),
             "Motion source: " .. tostring(fling.MotionSource or "none"),
             "Return: " .. tostring(fling.ReturnStatus or "not captured"),
+            "Your deaths while flinging: " .. tostring(fling.SelfDeaths or 0),
+            "Fall check: " .. (fling.FallCheckError or "off while a fling runs"),
             ("Measured movement speed: %.2f studs/s"):format(fling.MeasuredSpeed or 0),
             ("Root-center gap after position write: %.2f studs"):format(fling.ContactGap or 0),
             "Session bursts: " .. tostring(saved and saved.Bursts or last.Bursts or 0),
@@ -31306,6 +31324,7 @@ local installPlayerFling = function(C)
         local record = saved
         saved = nil
         fling.Active, fling.Target, fling.Phase = false, nil, "Idle"
+        if record and record.Humanoid.Health <= 0 then fling.SelfDeaths = (fling.SelfDeaths or 0) + 1 end
         fling.BlockedReason = nil
         if record then
             local targetChar = record.Target.Character
@@ -31322,6 +31341,7 @@ local installPlayerFling = function(C)
                 TargetDied = record.TargetDied == true}
             restore(record, true)
         end
+        resumeFallCheck()
         if record and fling.ReturnStatus and fling.ReturnStatus:find("Return failed:",1,true) then
             describe("Fling stopped | "..fling.ReturnStatus)
         else describe(message or (record and "Fling stopped; returned to starting spot" or "Idle")) end
@@ -31809,6 +31829,7 @@ local installPlayerFling = function(C)
             end
         end
         fling.Active, fling.Target = true, target.UserId
+        pauseFallCheck()
         fling.ContactSteps, fling.TargetDisplacement, fling.MaxTargetSpeed, fling.SpinPulses = 0, 0, 0, 0
         fling.StrongResponse,fling.TargetCollisionless = false,nil
         fling.ContactPath = "not checked"
