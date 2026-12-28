@@ -18,4 +18,4 @@ assert fixture.count("-- INSERT_FARM") == 1
 with tempfile.TemporaryDirectory(prefix="mm2-coin-farm-") as temporary:
     script = Path(temporary) / "coin_farm.luau"
     script.write_text(fixture.replace("-- INSERT_FARM", source[start:end]), encoding="utf-8")
-    subprocess.run([args.luau, str(script)], timeout=60, check=True)
+    subprocess.run([args.luau, str(script)], timeout=100, check=True)

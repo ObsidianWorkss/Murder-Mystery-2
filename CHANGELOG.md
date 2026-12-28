@@ -1,5 +1,17 @@
 # Changelog
 
+## 1.0.0-rc.128 — 2026-12-28
+
+- **The game no longer freezes when somebody joins or leaves.** The menu set the font of every label it ever made again for each new one, and rebuilt all four player lists twice on every join and leave. Measured live in rc.127: freezes of 3.1 to 4.6 s, 15.05 of 15.33 s of them in that one function, growing with every round. A label now sets only its own font, deleted rows are forgotten, and the lists are built only while the menu is open.
+- **Coin autofarm teleports to a coin, then waits below the floor** for 2 seconds before the next one. Nonstop teleporting got you removed with "Invalid position" after about 10 s, and nonstop sliding at 100 studs/s after about 19 s. Players who teleport every 2 s or more and stand still in between stayed for whole rounds.
+- **It also waits after a teleport it did not make itself,** for example when the round puts you on the map or another feature moves you. Switched off right after a teleport you stand up at that coin; it never jumps back.
+- **Settings in the Movement menu:** "Teleport to coins", "Seconds between teleports" (2 to 6) and "Slide speed" (16 to 40, used when teleporting is off). In a copy of the server's check, 1 second was removed after 10 s and 48 studs/s after 40 s, so both can no longer be chosen. What is left lasted 10 minutes there.
+- **Put back by the server, it slows down by itself:** 20 percent for each time, down to 40 percent, until the next map.
+- **Sliding wastes less time:** it leaves a coin right after touching it instead of waiting for the server, and switches when a closer coin appears.
+- **It stays under the floor** and comes up only to touch a coin. "Farm under the floor" in the Movement menu switches this off.
+- **It keeps away from whoever can kill you:** 30 studs by default (0 to 80 in the menu). Coins beside them and ways past them are left alone, and it moves away when they come closer. As murderer it avoids the sheriff.
+- In one real round at 27 studs/s it collected 22 coins in 55 s without a kick. Teleporting with the pause is not tried in a real round yet.
+
 ## 1.0.0-rc.127 — 2026-12-27
 
 - **Magic bullet reaches a murderer who hides inside or tightly between solid parts.** Before, it refused with "No locally clear origin around an eligible target". In one recorded round that refusal came 0.67 s before that murderer killed everybody from the lobby.

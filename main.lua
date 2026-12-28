@@ -2655,15 +2655,24 @@ r.SafeCallback(z,u,v)
 end
 end
 
+-- Changed from WindUI: it set the font of every label ever made again for each new one, which froze
+-- the game for seconds whenever a list was rebuilt. A new label needs only its own font.
 function r.AddFontObject(u)
-table.insert(r.FontObjects,u)
-r.UpdateFont(r.Font)
+r.FontObjects[u]=true
+u.FontFace=Font.new(r.Font,u.FontFace.Weight,u.FontFace.Style)
+end
+
+function r.Forget(u)
+r.FontObjects[u],r.Objects[u]=nil,nil
+for v,x in next,u:GetDescendants()do
+r.FontObjects[x],r.Objects[x]=nil,nil
+end
 end
 
 function r.UpdateFont(u)
 r.Font=u
-for v,x in next,r.FontObjects do
-x.FontFace=Font.new(u,x.FontFace.Weight,x.FontFace.Style)
+for v in next,r.FontObjects do
+v.FontFace=Font.new(u,v.FontFace.Weight,v.FontFace.Style)
 end
 end
 
@@ -10295,6 +10304,7 @@ end
 
 for aw,ax in next,ap.UIElements.Menu.Frame.ScrollingFrame:GetChildren()do
 if not ax:IsA"UIListLayout"then
+ak.Forget(ax)
 ax:Destroy()
 end
 end
@@ -17767,7 +17777,7 @@ local State = {
         MobileShortcuts = true, MobileShowStatus = false, MobileStartClosed = true, StreamerMode = false,
         TradeValuesEnabled = true, InventoryValuesEnabled = true,
         MageAnimations = true, AnimationPack = "Mage", PoseEnabled = false, PoseAssetId = 616006778,
-        SheriffAura = false, CoinFarm = false, FarmSpeed = 100,
+        SheriffAura = false, CoinFarm = false, FarmHop = true, FarmRest = 2, FarmPace = 27, FarmUnder = true, FarmKeepAway = 30,
         AutoPickup = false, MapVoteRepeat = false, AutoKnifeDodge = true, Invisibility = false, ExperimentalInvisibility = false, KnifeSpeed = 96,
         FakeLagWalk = false, FakeLagWalkSpeed = 1,
         MaxRange = 1000, MaxLead = 8, Ping = 0.04, UnlimitedCombatRange = true,
@@ -18083,7 +18093,7 @@ env.MM2Assist = State
 State.InstanceToken = game:GetService("HttpService"):GenerateGUID(false)
 player:SetAttribute("MM2UniversalInstance", State.InstanceToken)
 State.MobileUI = {MenuOpen = true, InputUntil = 0}
-State.Version = "1.0.0-rc.127"
+State.Version = "1.0.0-rc.128"
 State.ReleaseChannel = "Release candidate"
 State.Build = "MM2Universal/" .. State.Version
 State.Startup = {Phase="Initializing",UIReady=false}
@@ -33977,17 +33987,28 @@ installAntiFling({State=State,Players=Players,Player=player,RunService=RunServic
 end
 
 do
--- Coin autofarm: glides from coin to coin, through walls. It only holds your body while there is a coin
--- to fetch; switched off, paused or without coins you walk normally again, never left inside a wall.
+-- Coin autofarm: teleports to a coin, then waits in the gap under the floor before the next one. The server counts a
+-- coin only when you are at it. It removed you ("Invalid position") for moving without a stop: 10 s of teleporting,
+-- 19 s at 100 studs/s. Players who teleport every 2 s or more and stand still in between stayed for whole rounds.
+-- Sliding under the floor is the other way. It keeps away from whoever can kill you.
 local installCoinFarm=function(C)
     local State,player,world=C.State,C.Player,C.Workspace
     local clock=C.Clock or os.clock
     local cfg=State.Config
     local farm={Status="Off",Collected=0}
     State.CoinFarm=farm
-    local container,listedAt,target,arrivedAt=nil,-math.huge,nil,nil
+    local DEPTH,HOP=4.5,8
+    local container,listedAt,target,arrivedAt,emptyAt=nil,-math.huge,nil,nil,nil
     local skipped,full,ignored={},{},0
-    local body,safe=nil,nil
+    local threats,threatsAt,refuge,refugeAt={},-math.huge,nil,-math.huge
+    -- rushed: coins left right after the touch, before the server answered. Two that did not count end the hurry.
+    local rushed,lost,lookedAt={},0,-math.huge
+    -- leftAt: where the last frame left you. Far from there now: the server or another feature teleported you.
+    local hopAt,leftAt=-math.huge,nil
+    -- trail: where you were in the last seconds. Back at one of these without us: the server undid the way, so go slower.
+    local trail,trailAt,slower={},-math.huge,1
+    -- safe: the last free place to stand. level: how high a coin lies on the floor you are at.
+    local body,safe,safeAt,level=nil,nil,-math.huge,0
     local function busy()
         if State.Fling and State.Fling.Active or State.FlingQueue and State.FlingQueue.Active then return "Paused while you fling" end
         if State.SpotShuttle and State.SpotShuttle.Flight then return "Paused during your own fling spot" end
@@ -33996,39 +34017,121 @@ local installCoinFarm=function(C)
         if cfg.Fly then return "Paused while you fly" end
         return nil
     end
-    local function letGo()
+    local function free()
         local held=body
-        body,target,arrivedAt=nil,nil,nil
+        body,target,arrivedAt,refuge=nil,nil,nil,nil
         if not held then return end
         for part in pairs(held.Solid) do part.CanCollide=true end
         if not held.Root.Parent then return end
         held.Humanoid.PlatformStand=held.Stood
         if held.Humanoid.Health<=0 then return end
+        C.Lay(held.Root,held.Root.Position,false)
         held.Humanoid:ChangeState(Enum.HumanoidStateType.GettingUp)
-        if safe and not C.Standable(held.Root.Position,held.Character) then
-            held.Root.CFrame+=safe-held.Root.Position
+    end
+    local function glide(goal,dt,flat,jump)
+        local root=body.Root
+        local way=goal-root.Position
+        local distance=way.Magnitude
+        local step=jump and distance or math.min(distance,math.clamp(cfg.FarmPace,16,40)*slower*math.min(dt,.1))
+        C.Lay(root,distance>.01 and root.Position+way/distance*step or goal,flat)
+        root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
+        return distance-step
+    end
+    local function resting(now) return now-hopAt<math.clamp(cfg.FarmRest,2,6)/slower end
+    -- True once your body is yours again. A far place is glided to, because the server refuses a sudden jump.
+    local function land(dt)
+        if not body then return true end
+        if dt and safe and (safe-body.Root.Position).Magnitude>HOP then
+            target,arrivedAt=nil,nil
+            glide(safe,dt,true)
+            return false
         end
+        if safe then C.Lay(body.Root,safe,false) end
+        free()
+        return true
+    end
+    -- The round is over or you were moved: never pull you back to a place from before.
+    local function drop()
+        if body and safe and (safe-body.Root.Position).Magnitude>HOP then safe=nil end
+        land()
+        safe=nil
     end
     local function listCoins(now)
         if container and container.Parent and now-listedAt<1 then return end
         listedAt=now
         local found
         for _,map in ipairs(world:GetChildren()) do found=found or map:FindFirstChild("CoinContainer") end
-        if found~=container then container,skipped,full,ignored,target=found,{},{},0,nil end
+        if found~=container then container,skipped,full,ignored,target,rushed,lost,slower=found,{},{},0,nil,{},0,1 end
     end
     local function wanted(coin,now)
         return coin.Parent==container and coin.Name=="Coin_Server" and not coin:GetAttribute("Collected")
             and not full[coin:GetAttribute("CoinID") or "Coin"] and (skipped[coin] or 0)<=now
     end
+    local function danger(position)
+        local nearest=math.huge
+        for _,at in ipairs(threats) do nearest=math.min(nearest,(at-position).Magnitude) end
+        return nearest
+    end
+    -- A coin beside an opponent is left alone, and so is a way that leads past one.
+    local function guarded(from,to)
+        local keep=cfg.FarmKeepAway
+        if danger(to)<keep then return true end
+        if cfg.FarmHop then return false end
+        local way=to-from
+        local length=way.Magnitude
+        for _,at in ipairs(threats) do
+            local off=at-from
+            local along=length>0 and math.clamp((off.X*way.X+off.Y*way.Y+off.Z*way.Z)/(length*length),0,1) or 0
+            if (at-(from+way*along)).Magnitude<math.min(keep*.6,off.Magnitude-.5) then return true end
+        end
+        return false
+    end
     local function nearest(position,now)
-        local best,bestDistance
+        local best,bestDistance,anyGuarded
         for _,coin in ipairs(container:GetChildren()) do
             if wanted(coin,now) then
                 local distance=(coin.Position-position).Magnitude
-                if distance<=600 and (not bestDistance or distance<bestDistance) then best,bestDistance=coin,distance end
+                if distance<=600 and (not bestDistance or distance<bestDistance) then
+                    if guarded(position,coin.Position) then anyGuarded=true
+                    else best,bestDistance=coin,distance end
+                end
             end
         end
-        return best
+        return best,anyGuarded
+    end
+    -- Straight down, along under the floor to right below the coin, and up. True as second answer: that bit at once.
+    local function route(from,coin)
+        if cfg.FarmHop then return cfg.FarmUnder and coin.Position-Vector3.new(0,coin.Size.Y/2+.2,0) or coin.Position,true end
+        if not cfg.FarmUnder then return coin.Position end
+        local at=coin.Position
+        local dx,dz=at.X-from.X,at.Z-from.Z
+        local height=at.Y-coin.Size.Y/2-.2
+        if dx*dx+dz*dz<=.25 then return Vector3.new(at.X,height,at.Z),height-from.Y<=DEPTH end
+        local below=math.min(level,at.Y)-DEPTH
+        local gap=math.abs(from.Y-below)
+        if gap>.2 then return Vector3.new(from.X,below,from.Z),gap<=DEPTH end
+        return Vector3.new(at.X,below,at.Z)
+    end
+    -- Away from the closest opponent, but only to where there is floor, so never out of the map.
+    local function hide(from,now)
+        if refuge and now-refugeAt<.25 then return refuge end
+        local closest
+        for _,at in ipairs(threats) do
+            if not closest or (at-from).Magnitude<(closest-from).Magnitude then closest=at end
+        end
+        local height=cfg.FarmUnder and level-DEPTH or level+1
+        refuge,refugeAt=Vector3.new(from.X,height,from.Z),now
+        if not closest or danger(from)>=cfg.FarmKeepAway then return refuge end
+        local angle=math.atan2(from.Z-closest.Z,from.X-closest.X)
+        for _,turn in ipairs({0,.8,-.8,1.6,-1.6,2.4,-2.4}) do
+            local x,z=from.X+math.cos(angle+turn)*8,from.Z+math.sin(angle+turn)*8
+            local floor=C.Ground(Vector3.new(x,level+1,z))
+            if floor and math.abs(floor.Y-level-1)<=2.5 and danger(floor)>danger(from) then
+                refuge=Vector3.new(x,height,z)
+                break
+            end
+        end
+        return refuge
     end
     -- The server's own count: which kind of coin, how many you carry and how many fit.
     function farm.OnCollected(id,amount,limit)
@@ -34038,41 +34141,98 @@ local installCoinFarm=function(C)
         if limit>0 and amount>=limit then full[type(id)=="string" and id or "Coin"]=true end
     end
     local function work(dt)
-        if not cfg.CoinFarm then letGo(); farm.Status=farm.Error or "Off"; return end
+        if not cfg.CoinFarm then farm.Status=land(dt) and (farm.Error or "Off") or "Coming up"; return end
         farm.Error=nil
         local char=player.Character
         local hum=char and char:FindFirstChildOfClass("Humanoid")
         local root=char and char:FindFirstChild("HumanoidRootPart")
-        if body and body.Character~=char then letGo(); safe=nil end
+        if body and body.Character~=char then safe=nil; free() end
         if not (hum and root and hum.Health>0) or player:GetAttribute("Alive")~=true then
-            letGo(); safe=nil; farm.Status="On, waiting for a round"; return
+            drop(); farm.Status="On, waiting for a round"; return
         end
         local pause=busy() or hum.SeatPart and "Paused while seated"
-        if pause then letGo(); farm.Status=pause; return end
+        if pause then land(); farm.Status=pause; return end
         local now=clock()
         listCoins(now)
+        if now-threatsAt>=.1 then threats,threatsAt=cfg.FarmKeepAway>0 and C.Threats() or {},now end
         if target and (not container or not wanted(target,now)) then
-            if arrivedAt then safe=target.Position+Vector3.new(0,1.5,0) end
+            if arrivedAt then level=target.Position.Y end
             target,arrivedAt=nil,nil
+        elseif target and guarded(root.Position,target.Position) then
+            target,arrivedAt=nil,nil
+        elseif target and not arrivedAt and now-lookedAt>=.25 then
+            lookedAt=now
+            local closer=nearest(root.Position,now)
+            if closer and (closer.Position-root.Position).Magnitude<(target.Position-root.Position).Magnitude*.7 then target=closer end
         end
-        if ignored>=4 then letGo(); farm.Status="Coins no longer count, your bag may be full"; return end
-        target=target or container and nearest(root.Position,now)
-        if not target then
-            letGo(); farm.Status=next(full) and "Bag full" or "On, waiting for coins"; return
+        for coin,at in pairs(rushed) do
+            if at and now-at>=.7 then
+                rushed[coin]=false
+                if wanted(coin,now) then lost+=1 end
+            end
+        end
+        if ignored>=4 then
+            farm.Status=land(dt) and "Coins no longer count, your bag may be full" or "Coming up"
+            return
+        end
+        local watched
+        if not target and container then
+            target,watched=nearest(root.Position,now)
+        end
+        if not target and not body then
+            farm.Status=watched and "On, the coins left are too close to an opponent" or next(full) and "Bag full" or "On, waiting for coins"
+            return
         end
         if not body then
             body={Character=char,Humanoid=hum,Root=root,Stood=hum.PlatformStand,Solid={}}
-            if C.Standable(root.Position,char) then safe=root.Position end
+            safe=C.Ground(root.Position)
+            level=(safe or root.Position).Y-1
         end
         hum.PlatformStand=true
-        local way=target.Position-root.Position
-        local distance=way.Magnitude
-        local step=math.min(distance,math.clamp(cfg.FarmSpeed,16,200)*math.min(dt,.1))
-        if distance>.01 then root.CFrame+=way/distance*step end
-        root.AssemblyLinearVelocity,root.AssemblyAngularVelocity=Vector3.zero,Vector3.zero
-        if distance-step<=.5 then
+        if now-safeAt>=.1 then
+            safeAt=now
+            local floor=C.Ground(Vector3.new(root.Position.X,level+1,root.Position.Z))
+            if floor and math.abs(floor.Y-level-1)<=2.5 and C.Standable(floor,char) then safe=floor end
+        end
+        if not target then
+            if watched or danger(root.Position)<cfg.FarmKeepAway then
+                emptyAt=nil
+                glide(hide(root.Position,now),dt,cfg.FarmUnder)
+                farm.Status="Keeping away from an opponent"
+                return
+            end
+            emptyAt=emptyAt or now
+            if now-emptyAt<1.5 and not next(full) then
+                glide(hide(root.Position,now),dt,cfg.FarmUnder)
+                farm.Status="Waiting for the next coin"
+                return
+            end
+            farm.Status=not land(dt) and "Coming up" or next(full) and "Bag full" or "On, waiting for coins"
+            return
+        end
+        emptyAt=nil
+        if cfg.FarmHop and not arrivedAt then
+            if resting(now) then
+                glide(hide(root.Position,now),dt,cfg.FarmUnder)
+                farm.Status="Collecting"..(farm.Bag and "  ·  bag "..farm.Bag or "")
+                return
+            end
+            -- Coins lie where players walk, so you can always stand up there. Going back would be a second jump.
+            local at=target.Position+Vector3.new(0,1,0)
+            hopAt,safeAt,safe,level=now,-math.huge,C.Ground(at) or at,target.Position.Y
+        end
+        refuge=nil
+        -- Touched from below for a moment; if that does not count, right in the middle of the coin.
+        local goal,jump=route(root.Position,target)
+        if arrivedAt and now-arrivedAt>.4 then goal,jump=target.Position,false end
+        local left=glide(goal,dt,cfg.FarmUnder,jump)
+        local dx,dz=target.Position.X-root.Position.X,target.Position.Z-root.Position.Z
+        if arrivedAt or left<=.1 and dx*dx+dz*dz<=.25 and math.abs(target.Position.Y-root.Position.Y)<=2 then
             arrivedAt=arrivedAt or now
-            if now-arrivedAt>1 then
+            if not cfg.FarmHop and lost<2 and rushed[target]==nil and now-arrivedAt>=.1 then
+                rushed[target],skipped[target],level=now,now+.7,target.Position.Y
+                target,arrivedAt=nil,nil
+            elseif now-arrivedAt>1.2 then
                 skipped[target],ignored=now+15,ignored+1
                 target,arrivedAt=nil,nil
             end
@@ -34081,10 +34241,30 @@ local installCoinFarm=function(C)
     end
     function farm.Step(dt)
         if not State.Running then return end
+        local char=player.Character
+        local root=char and char:FindFirstChild("HumanoidRootPart")
+        local now=clock()
+        local off=root and leftAt and (root.Position-leftAt).Magnitude or 0
+        if off>20 then hopAt=now end
+        if off>4 and body then
+            for _,place in ipairs(trail) do
+                if (place-root.Position).Magnitude<6 then
+                    slower,target,arrivedAt=math.max(.4,slower*.8),nil,nil
+                    farm.PutBack=(farm.PutBack or 0)+1
+                    break
+                end
+            end
+        end
+        if root and now-trailAt>=.25 then
+            trailAt=now
+            table.insert(trail,1,root.Position)
+            trail[17]=nil
+        end
         local ok,err=pcall(work,dt)
+        leftAt=root and root.Position
         if not ok then
             cfg.CoinFarm=false; farm.Error="Autofarm stopped: "..tostring(err)
-            pcall(letGo)
+            pcall(land)
             farm.Status=farm.Error
         end
     end
@@ -34097,7 +34277,7 @@ local installCoinFarm=function(C)
     end
     function State.StopCoinFarm()
         cfg.CoinFarm=false
-        letGo()
+        land()
         farm.Error,farm.Status=nil,"Off"
         return true
     end
@@ -34107,17 +34287,47 @@ local installCoinFarm=function(C)
 end
 
 local gameplay=RS:FindFirstChild("Remotes") and RS.Remotes:FindFirstChild("Gameplay")
+local farmYaw=0
+local function farmRay(position,length)
+    local down=RaycastParams.new()
+    local bodies={}
+    for _,other in ipairs(Players:GetPlayers()) do table.insert(bodies,other.Character) end
+    down.FilterType,down.FilterDescendantsInstances=Enum.RaycastFilterType.Exclude,bodies
+    down.RespectCanCollide=true
+    return workspace:Raycast(position,Vector3.new(0,-length,0),down)
+end
 installCoinFarm({State=State,Player=player,Workspace=workspace,RunService=RunService,Connect=connect,
     CoinCollected=gameplay and gameplay:FindFirstChild("CoinCollected"),
     Standable=function(position,character)
         local around=OverlapParams.new()
         around.FilterType,around.FilterDescendantsInstances=Enum.RaycastFilterType.Exclude,{character}
         around.RespectCanCollide,around.MaxParts=true,1
-        if #workspace:GetPartBoundsInRadius(position,1,around)>0 then return false end
-        local down=RaycastParams.new()
-        down.FilterType,down.FilterDescendantsInstances=Enum.RaycastFilterType.Exclude,{character}
-        down.RespectCanCollide=true
-        return workspace:Raycast(position,Vector3.new(0,-15,0),down)~=nil
+        return #workspace:GetPartBoundsInRadius(position,1,around)==0
+    end,
+    -- Where you would stand on the floor below this place.
+    Ground=function(position)
+        local hit=farmRay(position,60)
+        return hit and hit.Position+Vector3.new(0,3,0) or nil
+    end,
+    Lay=function(root,position,flat)
+        if root.CFrame.UpVector.Y>.7 then
+            local _,yaw=root.CFrame:ToOrientation()
+            farmYaw=yaw
+        end
+        root.CFrame=CFrame.new(position)*CFrame.Angles(0,farmYaw,0)*CFrame.Angles(flat and math.pi/2 or 0,0,0)
+    end,
+    -- Everybody who can kill you now. As murderer that is whoever has the gun.
+    Threats=function()
+        local found={}
+        for _,other in ipairs(Players:GetPlayers()) do
+            local role=other~=player and roleFor(other)
+            if role and alive(other) and (State.GameContext.Threat(player,other)
+                or roleFor(player)=="Murderer" and (role=="Sheriff" or role=="Hero")) then
+                local root=other.Character and other.Character:FindFirstChild("HumanoidRootPart")
+                if root then table.insert(found,root.Position) end
+            end
+        end
+        return found
     end})
 end
 
@@ -36606,6 +36816,7 @@ local createMobileUI = function(C)
     end
     window:OnOpen(function()
         mobile.MenuOpen = true; mobile.MoreOpen=false; suppressInput()
+        if mobile.ListsStale then mobile.FillLists() end
         if mobile.UpdatePhoneControls then mobile.UpdatePhoneControls() end
     end)
     window:OnClose(function()
@@ -37137,8 +37348,12 @@ local createMobileUI = function(C)
         option(motion,"Fly","Fly","Fly where you look. E or Space to rise, Q or Ctrl to sink.")
         slider("Fly speed","FlySpeed",16,120)
         if State.CoinFarm then
-            option(motion,"Coin autofarm","CoinFarm","Glides to every coin and collects it. Press C to start or stop.")
-            slider("Autofarm speed","FarmSpeed",16,200)
+            option(motion,"Coin autofarm","CoinFarm","Collects every coin. Press C to start or stop.")
+            option(motion,"Teleport to coins","FarmHop","Jumps to a coin, then waits below the floor. Off slides there instead.")
+            slider("Seconds between teleports","FarmRest",2,6)
+            slider("Slide speed","FarmPace",16,40)
+            option(motion,"Farm under the floor","FarmUnder","Stays below the floor and comes up only for a coin.")
+            slider("Distance to opponents","FarmKeepAway",0,80)
             mobile.CoinFarmStatus=motion:Paragraph({Title="Coin autofarm",Desc=State.CoinFarm.Status})
         end
         mobile.MovementStatus=motion:Paragraph({Title="Status",Desc=State.Movement and State.Movement.Status or "Off"})
@@ -37378,6 +37593,18 @@ local createMobileUI = function(C)
     repairs:Button({Title = "Repair character (respawns)", Callback = function() State.RepairCharacter() end})
     settings:Button({Title = "Close menu", Callback = function() window:Close() end})
     settings:Button({Title = "Unload and restore", Callback = function() State.Destroy() end})
+    -- Player lists are only built while the menu is open, and only when their names changed.
+    mobile.Lists={}
+    function mobile.FillList(dropdown,labels,chosen)
+        if not dropdown then return end
+        if not mobile.MenuOpen then mobile.ListsStale=true; return end
+        if dropdown.Value==chosen and table.concat(dropdown.Values,"\n")==table.concat(labels,"\n") then return end
+        dropdown.Value=chosen; dropdown:Refresh(labels)
+    end
+    function mobile.FillLists()
+        mobile.ListsStale=false
+        for _,fill in ipairs(mobile.Lists) do fill() end
+    end
     if State.FlingPlayer then
         -- Register configuration containers after the primary target/actions below.
         local contactOptions,diagnostics
@@ -37436,8 +37663,8 @@ local createMobileUI = function(C)
             end
             if not selectedLabel then selectedId = nil end
             selecting=true
-            if picker then picker:Refresh(labels); picker:Select(selectedLabel) end
-            if flingPicker then flingPicker:Refresh(labels); flingPicker:Select(selectedLabel) end
+            mobile.FillList(picker,labels,selectedLabel)
+            mobile.FillList(flingPicker,labels,selectedLabel)
             selecting=false
             if State.SetSelectedPlayer then State.SetSelectedPlayer(selectedId) end
             return labels
@@ -37455,6 +37682,7 @@ local createMobileUI = function(C)
             SearchBarEnabled = true, Callback = selectPlayer})
         flingPicker=flingTab:Dropdown({Title="Fling target",Values=roster(),Multi=false,AllowNone=true,
             SearchBarEnabled=true,Callback=selectPlayer})
+        table.insert(mobile.Lists,roster)
         if State.PlayerActions then
             local selectedActions=playersTab
             mobile.PlayerActionStatus = selectedActions:Paragraph({Title = "Status", Desc = State.PlayerActions.Status})
@@ -37529,8 +37757,8 @@ local createMobileUI = function(C)
             end
             if not addLabel then addId = nil end
             if not removeLabel then removeId = nil end
-            if addPicker then addPicker:Refresh(addLabels); addPicker:Select(addLabel) end
-            if removePicker then removePicker:Refresh(removeLabels); removePicker:Select(removeLabel) end
+            mobile.FillList(addPicker,addLabels,addLabel)
+            mobile.FillList(removePicker,removeLabels,removeLabel)
             mobile.LastExclusionsRevision = State.ExclusionsRevision
             return addLabels, removeLabels
         end
@@ -37553,6 +37781,7 @@ local createMobileUI = function(C)
         end})
         exclusionsTab:Button({Title = "Clear exclusions", Callback = function() change(State.ClearPlayerExclusions) end})
         mobile.RefreshExclusions = refreshExclusions
+        table.insert(mobile.Lists,refreshExclusions)
         if C.Players then
             local function rosterChanged() task.defer(function() if State.Running and not mobile.Destroyed then refreshExclusions() end end) end
             connect(C.Players.PlayerAdded, rosterChanged)
